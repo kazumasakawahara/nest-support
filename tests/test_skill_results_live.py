@@ -255,6 +255,158 @@ def test_insight_overview_returns_clients_without_recent_logs(driver, admin, fic
         assert (row["state"], row["logs"], row["lastLog"]) == want
 
 
+@pytest.fixture(scope="module")
+def household(driver, admin):
+    """resilience-checker 用の架空の世帯。役割 11 に、担い手と代わりの組み合わせを一つずつ置く。返り値は ID と仮名"""
+    from nest import mcp_guard
+    from nest.gate import approve as ga
+    from nest.gate import write as gw
+    mark = uuid.uuid4().hex[:8]
+    day = lambda n: str(TODAY + dt.timedelta(days=n))  # noqa: E731
+    out = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
+                     "nodes": [{"ref": "c", "label": "Client", "origin": "Human", "properties": {"familyName": "架空"}}],
+                     "relationships": []}, driver)
+    assert out["ok"], out["errors"]
+    client = {"label": "Client", "id": out["ids"]["c"]}
+    h = lambda ref, label, props: {"ref": ref, "label": label, "origin": "Human", "properties": props}  # noqa: E731
+    roles = {"meal": "食事の用意", "medicine": "服薬", "money": "金銭の管理", "ride": "送迎", "bath": "入浴",
+             "watch": "見守り", "calm": "パニックのときの対応", "daily": "身の回り", "laundry": "洗濯", "shopping": "買い物",
+             "clinic": "通院の付き添い"}
+    people = ("mother", "father", "exparent", "nodate", "sibling", "exhelper", "untied", "aunt", "stepparent", "future", "voided")
+    nodes = [h("rec", "Record", _rec("架空の話 %s：母によると、家のことは母がしている" % mark))]
+    nodes += [h(p, "Person", {}) for p in people]
+    nodes += [h(ref, "CareRole", {"name": name, "priority": "High" if ref == "meal" else "Medium"}) for ref, name in roles.items()]
+    nodes += [h("lapsed", "Involvement", {"kind": "ServiceProvision", "howEnded": "Lapsed", "certainty": "Hearsay"}),
+              h("unknown", "Involvement", {"kind": "ServiceProvision", "howEnded": "Unknown", "certainty": "Hearsay"}),
+              h("soon", "Involvement", {"kind": "ServiceProvision", "howEnded": "Ongoing", "certainty": "Hearsay",
+                                        "startDate": day(1)}),
+              h("org", "Organization", {"orgId": ORG})]
+    staff = {"label": "Staff", "id": admin}
+    rel = lambda who, kind, **more: {"type": "RELATED_TO", "from": who, "to": client, "properties": dict(  # noqa: E731
+        {"kind": kind, "certainty": "Hearsay", "evidenceRecordIds": ["rec"], "status": "Active"}, **more)}
+    rels = [{"type": "ABOUT", "from": "rec", "to": client}, {"type": "AUTHORED_BY", "from": "rec", "to": staff},
+            {"type": "TOLD_BY", "from": "rec", "to": "untied"},
+            rel("mother", "Parent"), rel("father", "Parent", until=day(1)),
+            rel("exparent", "Parent", status="Inactive", until=day(0)), rel("nodate", "Parent", status="Inactive"),
+            rel("sibling", "Sibling"), rel("sibling", "KeyPerson", rank=1),
+            rel("exhelper", "Helper", status="Inactive", until=day(-1)),
+            rel("aunt", "OtherRelative", status="Inactive", until=day(-1)),
+            rel("stepparent", "Parent", status="Inactive", until=day(-1)), rel("stepparent", "KeyPerson", rank=2),
+            rel("future", "Helper", since=day(1)), rel("voided", "Parent", status="Inactive", until=day(1))]
+    rels += [{"type": "ROLE_FOR", "from": ref, "to": client} for ref in roles]
+    rels += [{"type": "CONCERNS", "from": i, "to": client} for i in ("lapsed", "unknown", "soon")]
+    rels += [{"type": "HAS_INVOLVEMENT", "from": "org", "to": i} for i in ("lapsed", "unknown", "soon")]
+    performs = {"meal": {}, "medicine": {}, "money": {}, "ride": {"until": day(-1)}, "watch": {"until": day(1)}, "calm": {},
+                "daily": {}}  # 入浴（bath）は担い手の登録なし
+    rels += [{"type": "PERFORMS", "from": "mother", "to": ref, "properties": props} for ref, props in performs.items()]
+    # 続柄がすべて終わった人（aunt）、親の続柄だけ終わった人（stepparent）、続柄の登録が無い人（untied）、開始前の人（future）
+    rels += [{"type": "PERFORMS", "from": who, "to": ref, "properties": props} for who, ref, props in (
+        ("aunt", "laundry", {}), ("stepparent", "shopping", {}), ("untied", "clinic", {}), ("future", "clinic", {"since": day(1)}))]
+    backups = [("meal", "sibling"), ("meal", "mother"), ("medicine", "father"), ("money", "mother"), ("ride", "lapsed"),
+               ("ride", "exhelper"), ("watch", "unknown"), ("calm", "untied"), ("laundry", "stepparent"), ("shopping", "future"),
+               ("clinic", "soon")]  # 身の回り（daily）は代わりの登録なし
+    rels += [{"type": "CAN_BE_PERFORMED_BY", "from": ref, "to": who} for ref, who in backups]
+    out = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin, "nodes": nodes, "relationships": rels},
+                    driver)
+    assert out["ok"], out["errors"]
+    ids = dict(out["ids"], client=client["id"])
+    # AI 由来の人（親の続柄つき）を入浴の代わりに結び、却下する：人も続柄も Inactive になる（正典 v0.14 §7）
+    out2 = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
+                      "nodes": [{"ref": "ai", "label": "Person", "origin": "AiExtracted", "properties": {}}],
+                      "relationships": [{"type": "RELATED_TO", "from": "ai", "to": client,
+                                         "properties": {"kind": "Parent", "certainty": "Hearsay", "evidenceRecordIds": [ids["rec"]]}},
+                                        {"type": "CAN_BE_PERFORMED_BY", "from": {"label": "CareRole", "id": ids["bath"]}, "to": "ai"}]},
+                     driver)
+    assert out2["ok"], out2["errors"]
+    ids["rejected"] = out2["ids"]["ai"]
+    gone = ga.reject(driver, admin, {"label": "Person", "id": ids["rejected"]}, "req-" + uuid.uuid4().hex)
+    assert gone["ok"], gone["errors"]
+    rows = mcp_guard.run_read(driver, "MATCH (c:Client {clientId: $id}) RETURN c.displayCode AS code", {"id": client["id"]},
+                              personal=True)
+    ids["code"] = rows[0]["code"]
+    return ids
+
+
+ROLES = ("meal", "medicine", "money", "ride", "bath", "watch", "calm", "daily", "laundry", "shopping", "clinic")
+
+
+def _resilience(driver, household, needle):
+    from nest import mcp_guard
+    [q] = [q for _, side, q in _queries("resilience-checker") if side == "personal" and needle in q]
+    return mcp_guard.run_read(driver, q, {"code": household["code"]}, personal=True)
+
+
+def test_resilience_parents_show_ended_relations_and_count_rejected_ones(driver, household):
+    # 2026-12-22 河原さん：終わった親の関係を落とさない。until が今日以前は終了、明日以降は続いている（終了予定あり）、
+    # 続柄だけ無効で日付が無ければ終了（日付の記入なし）。人も続柄も無効で日付が無いもの（却下とみられる）は件数だけ
+    [row] = _resilience(driver, household, "kind: 'Parent'")
+    states = {p.get("personId"): p.get("state") for p in row.get("parents") or []}
+    assert states == {household["mother"]: "Continuing", household["father"]: "ContinuingUntil",
+                      household["exparent"]: "Ended", household["nodate"]: "EndedNoDate",
+                      household["stepparent"]: "Ended", household["voided"]: "InactiveFutureEnd"}
+    assert row.get("rejectedParents") == 1
+    assert (row.get("roles"), row.get("pendingRoles"), row.get("inactiveRoles")) == (11, 0, 0)
+
+
+def test_resilience_roles_keep_those_without_a_current_performer(driver, household):
+    # 2026-12-22 河原さん：担い手の登録が無い役割と、担い手が終わった役割を落とさず、区分を付けて返す
+    rows = {r.get("id"): r for r in _resilience(driver, household, "CAN_BE_PERFORMED_BY")}
+    assert set(rows) == {household[k] for k in ROLES}
+    state = {k: rows[household[k]].get("performerState") for k in ("meal", "ride", "bath", "watch")}
+    assert state == {"meal": "Performed", "ride": "NoCurrentPerformer", "bath": "NotRecorded", "watch": "Performed"}
+    assert [p.get("state") for p in rows[household["watch"]].get("performers") or []] == ["ContinuingUntil"]
+    assert [p.get("state") for p in rows[household["ride"]].get("performers") or []] == ["Ended"]
+    assert rows[household["bath"]].get("performers") == []
+    assert all(r.get("status") == "Active" for r in rows.values())
+    assert next(iter(rows)) == household["meal"]  # 優先度の高い順
+
+
+def test_resilience_performers_are_checked_against_their_relation(driver, household):
+    # 2026-12-22 河原さん：担い手（PERFORMS）が続いていても、本人との続柄がすべて終了・無効なら今の担い手に数えない。
+    # 親の続柄だけ終わった人・続柄の登録が無い人は担い手に数え、添え書きを返す。since が明日以降の人は開始前
+    rows = {r.get("id"): r for r in _resilience(driver, household, "CAN_BE_PERFORMED_BY")}
+    seen = lambda k: sorted((p.get("personId"), p.get("state"), p.get("note")) for p in rows[household[k]].get("performers") or [])  # noqa: E731
+    assert {k: rows[household[k]].get("performerState") for k in ("laundry", "shopping", "clinic")} == {
+        "laundry": "PerformerRelationEnded", "shopping": "Performed", "clinic": "Performed"}
+    assert seen("laundry") == [(household["aunt"], "RelationEnded", None)]
+    assert seen("shopping") == [(household["stepparent"], "Continuing", "ParentRelationEnded")]
+    assert seen("clinic") == sorted([(household["untied"], "Continuing", "NoRelation"), (household["future"], "NotStarted", None)])
+    assert seen("meal") == [(household["mother"], "Continuing", None)]
+    [aunt] = rows[household["laundry"]]["performers"]
+    assert [(x.get("kind"), x.get("status"), x.get("until")) for x in aunt.get("relations") or []] == [
+        ("OtherRelative", "Inactive", str(TODAY - dt.timedelta(days=1)))]
+
+
+def test_resilience_verdict_is_decided_in_the_query(driver, household):
+    # 2026-12-22 河原さん：判定は照会の中で決める。有効な代わりがあれば Covered、要確認の代わりだけなら NeedsCheck、
+    # ほかは NotCovered。今の担い手と同じ人は代わりから除き、同じ人の続柄が複数あっても一人と数える
+    rows = {r.get("id"): r for r in _resilience(driver, household, "CAN_BE_PERFORMED_BY")}
+    got = {k: (rows[household[k]].get("verdict"), rows[household[k]].get("endedSubstitutes"),
+               rows[household[k]].get("invalidSubstitutes"), rows[household[k]].get("sameAsPerformer"))
+           for k in ROLES}
+    assert got == {"meal": ("Covered", 0, 0, 1), "medicine": ("NeedsCheck", 0, 0, 0), "money": ("NotCovered", 0, 0, 1),
+                   "ride": ("NotCovered", 2, 0, 0), "bath": ("NotCovered", 0, 1, 0), "watch": ("NeedsCheck", 0, 0, 0),
+                   "calm": ("NeedsCheck", 0, 0, 0), "daily": ("NotCovered", 0, 0, 0), "laundry": ("NeedsCheck", 0, 0, 0),
+                   "shopping": ("NeedsCheck", 0, 0, 0), "clinic": ("NeedsCheck", 0, 0, 0)}
+    people = lambda k: {p.get("personId"): p.get("state") for p in rows[household[k]].get("people") or []}  # noqa: E731
+    assert people("meal") == {household["sibling"]: "Valid", household["mother"]: "SameAsPerformer"}
+    assert len(rows[household["meal"]]["people"]) == 2  # きょうだいでキーパーソンの人は一人
+    assert people("medicine") == {household["father"]: "Parent"}
+    assert people("ride") == {household["exhelper"]: "RelationEnded"}
+    assert people("bath") == {household["rejected"]: "Invalid"}
+    assert people("calm") == {household["untied"]: "NoRelation"}
+    assert people("laundry") == {household["stepparent"]: "ParentRelationEnded"}  # 親の続柄が終わった人は有効にしない
+    assert people("shopping") == {household["future"]: "NotStarted"}  # 続柄の since が明日以降
+    tomorrow = str(TODAY + dt.timedelta(days=1))
+    assert [(i.get("state"), i.get("startDate")) for i in rows[household["clinic"]].get("involvements") or []] == [
+        ("NotStarted", tomorrow)]
+    assert [p.get("plannedEnds") for p in rows[household["medicine"]]["people"]] == [[tomorrow]]  # 終了予定あり
+    assert [p.get("plannedEnds") for p in rows[household["laundry"]]["people"]] == [[]]
+    assert [(i.get("state"), i.get("orgIds")) for i in rows[household["ride"]].get("involvements") or []] == [("Ended", [ORG])]
+    assert [i.get("state") for i in rows[household["watch"]].get("involvements") or []] == ["UnknownEnd"]
+    assert rows[household["daily"]].get("people") == [] and rows[household["daily"]].get("involvements") == []
+
+
 @pytest.mark.parametrize("skill", SKILLS)
 def test_other_skill_queries_run_with_the_fictional_code(driver, fictional, skill):
     from nest import mcp_guard
