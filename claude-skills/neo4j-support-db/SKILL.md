@@ -36,6 +36,8 @@ description: 親なき後支援の個人の側の DB（nest-support）を読む�
 
 ## 照会
 
+照会の「今日」は、どれも日本の日付（`Asia/Tokyo`）で決める。DB の時刻は UTC なので、引数の無い `date()` は使わない。
+
 ### 1. 本人の一覧
 
 ```cypher
@@ -144,11 +146,12 @@ RETURN collect(DISTINCT {type: ct.type, grade: ct.grade, issuedDate: ct.issuedDa
 
 ```cypher
 MATCH (c:Client)-[:HAS_CERTIFICATE]->(ct:Certificate)
+WITH c, ct, date({timezone: 'Asia/Tokyo'}) AS today
 WHERE ct.status = 'Active'
-  AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))
+  AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= today + duration({days: $days}))
 RETURN c.displayCode AS code, ct.type AS type, ct.nextRenewalDate AS nextRenewalDate,
        CASE WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'
-            WHEN ct.nextRenewalDate < date() THEN 'Overdue' ELSE 'Soon' END AS state
+            WHEN ct.nextRenewalDate < today THEN 'Overdue' ELSE 'Soon' END AS state
 ORDER BY nextRenewalDate, code
 ```
 

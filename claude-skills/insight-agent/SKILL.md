@@ -19,12 +19,15 @@ description: 支援記録（SupportLog）の積み重ねから、効果のなく
 
 ## 照会
 
+照会の「今日」は、どれも日本の日付（`Asia/Tokyo`）で決める。DB の時刻は UTC なので、引数の無い `date()` は使わない。
+
 ### 1. 効果の推移（直近の期間と、その前の同じ長さの期間）
 
 ```cypher
 MATCH (s:SupportLog)-[:ABOUT]->(c:Client {displayCode: $code})
-WHERE s.status = 'Active' AND s.date >= date() - duration({days: 2 * $days})
-WITH s, CASE WHEN s.date >= date() - duration({days: $days}) THEN 'Recent' ELSE 'Before' END AS period
+WITH s, date({timezone: 'Asia/Tokyo'}) AS today
+WHERE s.status = 'Active' AND s.date >= today - duration({days: 2 * $days})
+WITH s, CASE WHEN s.date >= today - duration({days: $days}) THEN 'Recent' ELSE 'Before' END AS period
 RETURN period, count(*) AS logs,
        sum(CASE s.effectiveness WHEN 'Effective' THEN 1 ELSE 0 END) AS effective,
        sum(CASE s.effectiveness WHEN 'Ineffective' THEN 1 ELSE 0 END) AS ineffective
@@ -35,7 +38,7 @@ ORDER BY period
 
 ```cypher
 MATCH (s:SupportLog)-[:ABOUT]->(c:Client {displayCode: $code})
-WHERE s.status = 'Active' AND s.effectiveness = 'Ineffective' AND s.date >= date() - duration({days: $days})
+WHERE s.status = 'Active' AND s.effectiveness = 'Ineffective' AND s.date >= date({timezone: 'Asia/Tokyo'}) - duration({days: $days})
 RETURN s.situation AS situation, count(*) AS times, collect(s.action)[0..5] AS actions, max(s.date) AS lastDate
 ORDER BY times DESC
 ```
@@ -61,7 +64,7 @@ ORDER BY times DESC
 
 ```cypher
 MATCH (s:SupportLog)-[:AUTHORED_BY]->(st:Staff)
-WHERE s.status = 'Active' AND s.date >= date() - duration({days: $days})
+WHERE s.status = 'Active' AND s.date >= date({timezone: 'Asia/Tokyo'}) - duration({days: $days})
 OPTIONAL MATCH (s)-[:ABOUT]->(c:Client)
 RETURN st.staffId AS staffId, count(DISTINCT s) AS logs, count(DISTINCT c) AS clients,
        sum(CASE s.effectiveness WHEN 'Ineffective' THEN 1 ELSE 0 END) AS ineffective
@@ -74,7 +77,7 @@ ORDER BY logs DESC
 MATCH (c:Client)
 WHERE c.status IN ['Active', 'Pending']
 OPTIONAL MATCH (s:SupportLog)-[:ABOUT]->(c) WHERE s.status IN ['Active', 'Pending']
-WITH c, s, s.date >= date() - duration({days: $days}) AS inPeriod
+WITH c, s, s.date >= date({timezone: 'Asia/Tokyo'}) - duration({days: $days}) AS inPeriod
 WITH c, sum(CASE WHEN inPeriod AND s.status = 'Active' THEN 1 ELSE 0 END) AS logs,
      sum(CASE WHEN inPeriod AND s.status = 'Active' AND s.effectiveness = 'Ineffective' THEN 1 ELSE 0 END) AS ineffective,
      sum(CASE WHEN s.status = 'Pending' THEN 1 ELSE 0 END) AS pendingLogs,

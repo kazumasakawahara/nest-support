@@ -123,9 +123,18 @@ def test_renewal_queries_keep_certificates_without_a_date():
     assert {skill for skill, _ in found} == {"neo4j-support-db", "data-quality-agent", "visit-prep"}
     for skill, q in found:
         flat = " ".join(q.split())
-        assert "(ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))" in flat, skill
+        assert "(ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= today + duration({days: $days}))" in flat, skill
+        assert "date({timezone: 'Asia/Tokyo'}) AS today" in flat, skill
         assert "WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'" in flat, skill
         assert "nextRenewalDate IS NOT NULL" not in flat, skill
+
+
+def test_read_skill_queries_do_not_take_today_from_the_db_clock():
+    """読み取りのスキルの照会は、「今日」「今」を DB の時刻（UTC）から取らない。引数の無い date()・datetime()・localdatetime() は
+    日本時間の 0 時から 9 時の間、1 日前を返す（2026-12-23 河原さん。台帳 G-107）。"""
+    found = [(skill, where, m.group(0)) for skill in SKILLS for where, _, q in _queries(skill)
+             for m in re.finditer(r"\b(?:date|datetime|localdatetime)\(\s*\)", STRING.sub("''", q), re.I)]
+    assert not found, found
 
 
 def test_insight_overview_starts_from_every_client():

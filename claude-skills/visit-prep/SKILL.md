@@ -27,6 +27,8 @@ description: 訪問・同行支援の前に、本人（仮名 displayCode、例 
 
 ## 照会
 
+照会の「今日」は、どれも日本の日付（`Asia/Tokyo`）で決める。DB の時刻は UTC なので、引数の無い `date()` は使わない。
+
 ### 1. 禁忌と推奨ケア（安全を先に）
 
 ```cypher
@@ -74,25 +76,25 @@ OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c)
     AND (i.endDate IS NULL OR i.endDate > today)
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
 OPTIONAL MATCH (q:Person)-[:HAS_INVOLVEMENT]->(i)
-WITH c, people, i, o, q,
+WITH c, today, people, i, o, q,
      CASE WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
           WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
           WHEN i.endDate IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS istate
-WITH c, people, collect(CASE WHEN i IS NULL THEN NULL ELSE {kind: i.kind, service: i.serviceTypeName, orgId: o.orgId,
+WITH c, today, people, collect(CASE WHEN i IS NULL THEN NULL ELSE {kind: i.kind, service: i.serviceTypeName, orgId: o.orgId,
        personId: q.personId, status: i.status, state: istate, startDate: i.startDate, endDate: i.endDate} END) AS involvements
 OPTIONAL MATCH (c)-[:HAS_CERTIFICATE]->(ct:Certificate)
   WHERE ct.status = 'Active'
-    AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))
+    AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= today + duration({days: $days}))
 WITH people, involvements, ct,
      CASE WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'
-          WHEN ct.nextRenewalDate < date() THEN 'Overdue' ELSE 'Soon' END AS state
+          WHEN ct.nextRenewalDate < today THEN 'Overdue' ELSE 'Soon' END AS state
 RETURN people, involvements, collect(DISTINCT CASE WHEN ct IS NULL THEN NULL
        ELSE {type: ct.type, nextRenewalDate: ct.nextRenewalDate, state: state} END) AS renewals
 ```
 
 `state` の区分と未記入（`NotRecorded`）の書き方は `neo4j-support-db` の照会 8 と同じ。`renewals` が空なのは、期限の迫ったものも未記入のものも無いか、手帳・受給者証の登録そのものが無いとき。「更新は不要」と書かない。
 
-支える人と関わりの「今日」は日本の日付（`Asia/Tokyo`）で決める。終わった続柄（`until` が今日以前）と、終わった関わり（終わり方が終了、または `endDate` が今日以前）は出さない。区分（`state`）を必ず添える：`ContinuingUntil` は「終了予定あり（日付）」、`NotStarted` は「開始前（日付）」、`UnknownEnd` は「終わったかどうか未確認（今回の訪問で確かめる）」。`orgId` も `personId` も無い関わりは「機関未確定」、`personId` がある関わりは個人が担っている（個人の後見人など）。
+支える人・関わり・更新期限の「今日」は日本の日付（`Asia/Tokyo`）で決める。終わった続柄（`until` が今日以前）と、終わった関わり（終わり方が終了、または `endDate` が今日以前）は出さない。区分（`state`）を必ず添える：`ContinuingUntil` は「終了予定あり（日付）」、`NotStarted` は「開始前（日付）」、`UnknownEnd` は「終わったかどうか未確認（今回の訪問で確かめる）」。`orgId` も `personId` も無い関わりは「機関未確定」、`personId` がある関わりは個人が担っている（個人の後見人など）。
 
 機関の名前（`orgId` から）：
 
