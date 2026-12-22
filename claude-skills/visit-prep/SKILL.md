@@ -66,9 +66,16 @@ OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c) WHERE i.status IN ['Active', 'Pe
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
 WITH c, people, collect(DISTINCT {kind: i.kind, service: i.serviceTypeName, orgId: o.orgId}) AS involvements
 OPTIONAL MATCH (c)-[:HAS_CERTIFICATE]->(ct:Certificate)
-  WHERE ct.status = 'Active' AND ct.nextRenewalDate <= date() + duration({days: $days})
-RETURN people, involvements, collect(DISTINCT {type: ct.type, nextRenewalDate: ct.nextRenewalDate}) AS renewals
+  WHERE ct.status = 'Active'
+    AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))
+WITH people, involvements, ct,
+     CASE WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'
+          WHEN ct.nextRenewalDate < date() THEN 'Overdue' ELSE 'Soon' END AS state
+RETURN people, involvements, collect(DISTINCT CASE WHEN ct IS NULL THEN NULL
+       ELSE {type: ct.type, nextRenewalDate: ct.nextRenewalDate, state: state} END) AS renewals
 ```
+
+`state` の区分と未記入（`NotRecorded`）の書き方は `neo4j-support-db` の照会 8 と同じ。`renewals` が空なのは、期限の迫ったものも未記入のものも無いか、手帳・受給者証の登録そのものが無いとき。「更新は不要」と書かない。
 
 機関の名前（`orgId` から）：
 
@@ -103,7 +110,7 @@ RETURN v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT
 ### 特性
 ### 支える人・関わっている機関（連絡先は連絡網で確かめる）
 ### 前回からの申し送り（直近 5 件）
-### 確認すべき期限（90 日以内の更新）
+### 確認すべき期限（期限切れ・90 日以内の更新・期限が未記入（要確認））
 ```
 
 ## 同行の追加の確認（外出・同行支援のとき）

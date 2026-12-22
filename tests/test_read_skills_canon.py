@@ -116,6 +116,18 @@ def test_skill_uses_the_new_read_tools_and_no_old_setup(skill):
                 assert not re.search(r"^\s*(import|from)\s+neo4j\b", body, re.M), path
 
 
+def test_renewal_queries_keep_certificates_without_a_date():
+    """更新期限で絞る照会は、期限が未記入の手帳・受給者証を落とさず、NotRecorded と分けて返す（2026-12-22 河原さん）。"""
+    found = [(skill, q) for skill in SKILLS for _, side, q in _queries(skill)
+             if side == "personal" and re.search(r"nextRenewalDate\s*<=", q)]
+    assert {skill for skill, _ in found} == {"neo4j-support-db", "data-quality-agent", "visit-prep"}
+    for skill, q in found:
+        flat = " ".join(q.split())
+        assert "(ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))" in flat, skill
+        assert "WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'" in flat, skill
+        assert "nextRenewalDate IS NOT NULL" not in flat, skill
+
+
 def test_the_checker_catches_old_queries():
     assert _problems("personal", "MATCH (c:Client {name: $name})-[:PROHIBITED]->(n:NgAction) RETURN n.action")
     assert _problems("personal", "MATCH (c:Client) SET c.status = 'Active'")
