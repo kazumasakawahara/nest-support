@@ -18,7 +18,7 @@ DB を起こす・DB を使う試験（試験は**試験用の DB だけ**で流
 ```bash
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d               # 試走（37474/37687）・資源（38474/38687）
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test    # 試験用（36474/36687。profile "test"）
-NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 06:15 JST が最後：1599 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後に変えたのは、スキルの説明の文言（`resilience-checker`・`provider-search`・`emergency-protocol`）・文言を見る試験・台帳・HANDOVER と、G-117 の歯止め。**G-117 で足した印の問い合わせ（`nest/db_marks.py`）は、実際の DB ではまだ流していない**（`tests/test_new_client_live.py`・`tests/test_guard_caller_live.py` が通る）
+NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 07:45 JST ごろが最後（G-117 の変更を含む）：1638 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後に変えたのは台帳と HANDOVER だけ
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test     # down だけでは試験用の DB は止まらない
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down                # --remove-orphans は使わない
 ```
@@ -136,7 +136,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - 2 つの commit に分けるとき、1 つ目（340c877）は「今日」の直しだけを戻した版から作った。その版で流したのは `tests/test_read_skills_canon.py` だけ（23 passed）。DB を使う試験の全部を流したのは 2 つ目（b61845d）の中身
 - 会話での確かめで見つかった直し（台帳 G-112）の実装で Claude が決めた 9 点は台帳 G-113（2026-12-23 河原さんが了承。(7) は書き分けを足したうえで）。主なもの：照会 2 の `services` を拠点ごとの `sites` の中に移した（返る項目の名前が変わる）。読み取りのスキルの試験が資源の側で許す名前に `ImportRun`・`IMPORTED_BY`・`retrievedAt` を足した（nest の正典には足していない）。「パニック」の印はこの一語だけで見る。`resilience-checker` の試験は決まりの文言があることだけを見る
 - はじめての方向けの一冊（`docs/MANUAL.md`）で Claude が決めた 6 点は台帳 G-116（2026-12-23 河原さんが承認）
-- 練習用と実データの取り違えの歯止め・緊急時の案内の直しで Claude が決めた 4 点は台帳 G-117（**承認の言葉はまだ無い**）
+- 練習用と実データの取り違えの歯止め・緊急時の案内の直しで Claude が決めた 4 点は台帳 G-117（2026-12-23 河原さんが承認）
 - 台帳の次の番号は G-118
 - 試験用のコンテナ `nest-redesign-test` は、無くなった Docker のネットワークを参照していて起動できず、同じ設定で作り直した（`up -d --no-deps --force-recreate neo4j-test`）。データの置き場所は同じ
 - G-102 の実装で Claude が決めたこと（報告済み・承認の言葉はまだ無い）：情報提供の書面（`ProvisionDocument`）の案に続柄があっても入口で止めない（書き込み受付が書面を受けないので今は害が無い）。人の承認は、続柄の根拠の記録がすべて差し戻し済みでも止まる（ほかの根拠と同じ扱い）
