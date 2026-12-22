@@ -20,7 +20,9 @@ class FakeDriver:
 
     def execute_query(self, query, parameters=None, **kw):
         self.calls.append(query)
-        return [], None, None
+        if "AS real" in query:
+            return [{"fictional": False, "real": False}], None, None
+        return [{"n": 0}], None, None
 
 
 @pytest.mark.parametrize("uri", ["bolt://127.0.0.1:7687", "bolt://127.0.0.1:38687", "bolt://127.0.0.1:27687",
@@ -35,9 +37,9 @@ def test_refuses_unless_the_trial_db(uri):
 def test_places_one_mark_on_the_trial_db():
     d = FakeDriver()
     live_mark.place_mark(d, "bolt://127.0.0.1:37687")
-    assert len(d.calls) == 1
-    q = d.calls[0]
-    assert "MERGE" in q and "NestLiveProbe" in q and "DELETE" not in q
+    [q] = [q for q in d.calls if "MERGE" in q]
+    assert "NestLiveProbe" in q
+    assert not any("DELETE" in q for q in d.calls)
 
 
 def test_the_trial_db_is_the_personal_side():

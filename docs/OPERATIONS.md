@@ -21,7 +21,7 @@
 導入した日に、まず一通り試す 5 つです。くわしい打ち方は 1〜10 の段にあります。**今は実データを Claude に渡さない**ので（台帳 G-80）、Claude を使う操作（2〜5）は、架空の事例の DB でだけ試します。**Claude を使う操作（2〜5）の前に、4.5 の段で Claude Desktop をつなぎます**（設定を写す・語りから案を作る・案を未確定で入れる）。
 
 1. **本人を登録する**：手元のターミナルで `scripts/new_client.py add` を打ち、仮名（`C-……`）を受け取ります（4 の段）。Claude には名前を伝えません。以後、Claude にも画面にも仮名で伝えます
-2. **緊急の情報を確かめる**：現場では SOS の画面（5 の段）で、仮名から確かめます。Claude に「C-…… の緊急時の情報」と頼むと `emergency-protocol` が、禁忌（命に関わる → パニックを招く → 不快）、推奨ケア、支える人、医療、後見・任意代理の順に出します。連絡先・氏名・住所は Claude からは出ないので、手元の緊急連絡カードと SOS の画面で確かめます
+2. **緊急の情報を確かめる**：**現場では、まず手元の緊急連絡カードで確かめます。** SOS の画面には、禁忌も連絡先も出ません（助けを呼ぶボタンだけの画面です）。架空の事例の DB では、Claude に「C-…… の緊急時の情報」と頼むと `emergency-protocol` が、禁忌（命に関わる → パニックを招く → 不快）、推奨ケア、支える人、医療、後見・任意代理の順に出します。連絡先・氏名・住所は Claude からは出ません
 3. **訪問の前の準備をする**：Claude に「C-…… の訪問準備」と頼みます（`visit-prep`）。前回の記録、禁忌、最近の変化、今回確かめることがまとまります
 4. **支援記録を残す**：field-ui の「支援記録の入力」（`/record`）で書きます（5 の段）。記録はゲートを通って入ります。語りから書き込みの案を作る `narrative-extractor` は、架空の事例でだけ使います
 5. **更新の期限を確かめる**：Claude に「C-…… の手帳・受給者証の期限」と頼みます（`data-quality-agent`）。更新の漏れは本人の不利益に直結するので、月に一度は確かめます
@@ -50,7 +50,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d
 DB つきの試験を流した DB には、試験が作った架空の職員・本人・未確定のものが残っています。試走を始める前に、架空の印を置いてから片づけます。**実データを入れた DB では打ちません**（印を置くと Claude の照会がその DB を読めるようになり、片づけは印のほかをすべて消します）。
 
 ```bash
-uv run python tests/live_mark.py       # 架空の印を置く（接続先が 37687 の個人の側でなければ止まる）
+uv run python tests/live_mark.py       # 架空の印を置く（接続先が 37687 の個人の側でなければ止まる。印が無いのに本人がいる DB でも止まる）
 uv run python tests/live_cleanup.py    # 印のノードのほかをすべて消す（印が無い DB では止まる）
 ```
 
@@ -113,6 +113,7 @@ uv run python scripts/new_client.py add --staff STF-… --family 氏 --given 名
 uv run python scripts/new_client.py find --family 氏 --given 名     # 名前から仮名を引く
 ```
 
+- **練習用の DB（架空の印のある DB）では、`--fictional` を付けないと登録できません。** 中身を Claude が読めるので、実際の利用者を入れないためです。「ここは練習用の DB」と出て止まったら、実際の利用者には `--fictional` を付けず、登録をやめて管理者に相談します。印の無い DB では、逆に `--fictional` を付けると止まります（台帳 G-117）
 - かなは `--family-kana`・`--given-kana` で入れられます。生年月日と住所は分かれば入れます
 - 住所を入れるときは、確度（`--address-certainty`）も必ず入れます。**確度は後から変えられない**ので、何で確かめた住所かで選びます（台帳 G-93）
 
@@ -281,7 +282,7 @@ uv run python scripts/backup.py list       # 世代の一覧
 ```bash
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d          # 止めていたら起こす
 uv run python scripts/backup.py count                                        # 起ききるまで待つ。戻す前の数（控える）
-uv run python scripts/new_client.py add --staff STF-… --family 確かめ --given 戻し     # 試走のときだけ：取った後に架空の本人を一人足す
+uv run python scripts/new_client.py add --staff STF-… --family 確かめ --given 戻し --fictional     # 試走のときだけ：取った後に架空の本人を一人足す
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 uv run python scripts/backup.py restore <日時>                               # list に出た名前をそのまま（例：20261110-114507）
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d

@@ -23,8 +23,8 @@ class FakeDriver:
 
     def execute_query(self, query, parameters=None, **kw):
         self.calls.append(query)
-        if "count(m)" in query:
-            return [_Record(marked=self.marked)], None, None
+        if "AS real" in query:
+            return [_Record(fictional=self.marked, real=False)], None, None
         return [_Record(n=0)], None, None
 
 

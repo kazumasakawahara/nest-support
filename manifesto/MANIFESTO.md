@@ -93,7 +93,7 @@ v4.0では、中核Skills（neo4j-support-db / provider-search / emergency-proto
 
 1. **禁忌事項 (NgAction / NgApproach)** - 二次被害を防ぐため
 2. **具体的対処 (CarePreference / EffectiveApproach)** - その場を落ち着かせるため
-3. **支える人（キーパーソン → 家族ほか）** - 順位の順（1 が最優先）。連絡先は Claude から出さず、手元の緊急連絡カードと SOS の画面で確かめる
+3. **支える人（キーパーソン → 家族ほか）** - 順位の順（1 が最優先）。連絡先は Claude から出さず、手元の緊急連絡カードで確かめる
 4. **医療**（医療の関わりと主治医の続柄の人）
 5. **後見・任意代理**
 

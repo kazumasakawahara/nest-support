@@ -48,7 +48,7 @@ def code(capsys):
         nc = _load("new_client_caller", REPO / "scripts" / "new_client.py")
         given = "画面" + uuid.uuid4().hex[:8]
         assert nc.main(["add", "--staff", records[0]["id"], "--family", "架空", "--given", given,
-                        "--birth", "1990-04-01"], driver=d) == 0
+                        "--birth", "1990-04-01", "--fictional"], driver=d) == 0
     out = capsys.readouterr().out
     return out.split("仮名：")[1][:8]
 
