@@ -43,7 +43,8 @@ OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction)
 OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(nr:Record)
 OPTIONAL MATCH (x:Record)-[k:CONTRADICTS]->(n) WHERE k.resolvedAt IS NULL
 WITH c, n, collect(DISTINCT nr.certainty) AS ngEvidence, count(DISTINCT k) AS ngOpen,
-     $situation <> '' AND (coalesce(n.action, '') CONTAINS $situation OR coalesce(n.reason, '') CONTAINS $situation) AS ngMatch
+     $situation <> '' AND (coalesce(n.action, '') CONTAINS $situation OR coalesce(n.reason, '') CONTAINS $situation
+                          OR ($situation CONTAINS 'パニック' AND n.riskLevel = 'Panic')) AS ngMatch
 ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, ngMatch DESC
 WITH c, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, reason: n.reason,
        status: n.status, evidence: ngEvidence, openContradictions: ngOpen, matchesSituation: ngMatch} END) AS ngActions
@@ -57,7 +58,7 @@ RETURN c.bloodType AS bloodType, ngActions,
        status: p.status, matchesSituation: cpMatch} END) AS carePreferences
 ```
 
-返った順のまま、全部出す。`ngActions` は危険度の順（生命に関わる → パニックを招く → 不快・ストレス）で、同じ危険度の中では状況に当てはまるものが先。`carePreferences` は状況に当てはまるものが先、次に優先度の順。
+状況の言葉に「パニック」が入っていれば、言葉が一致しなくても、危険度が「パニックを招く」（`Panic`）の禁忌に印が付く。返った順のまま、全部出す。`ngActions` は危険度の順（生命に関わる → パニックを招く → 不快・ストレス）で、同じ危険度の中では状況に当てはまるものが先。`carePreferences` は状況に当てはまるものが先、次に優先度の順。
 
 ### 2. 支える人・医療・法的な代理
 

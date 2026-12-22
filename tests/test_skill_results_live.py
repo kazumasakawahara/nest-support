@@ -234,6 +234,16 @@ def test_emergency_query_returns_every_ngaction_whatever_the_situation(driver, f
         assert [p["instruction"] for p in row["carePreferences"]] == ["献立を先に見せる"], situation
 
 
+def test_emergency_query_marks_panic_ngactions_when_the_situation_says_panic(driver, fictional):
+    # 2026-12-23 河原さん：状況の言葉に「パニック」があれば、危険度がパニックの禁忌にも印を付ける。全部出すことと並び順は変えない
+    from nest import mcp_guard
+    [q] = [q for _, side, q in _queries("emergency-protocol") if side == "personal" and "$situation" in q]
+    for situation in ("パニック", "パニックです", "外出先でパニックになった"):
+        [row] = mcp_guard.run_read(driver, q, {"code": fictional["code"], "situation": situation}, personal=True)
+        assert [n["riskLevel"] for n in row["ngActions"]] == ["LifeThreatening", "Panic"], situation
+        assert [n["riskLevel"] for n in row["ngActions"] if n["matchesSituation"]] == ["Panic"], situation
+
+
 def test_insight_overview_returns_clients_without_recent_logs(driver, admin, fictional):
     # 2026-12-22 河原さん：期間内に記録の無い本人と、記録が一度も無い本人を落とさない。読み取りの上限（500 行）に左右されないよう本人で絞る
     from nest import mcp_guard
