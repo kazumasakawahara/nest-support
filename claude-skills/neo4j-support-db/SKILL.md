@@ -126,15 +126,19 @@ RETURN collect(DISTINCT {type: ct.type, grade: ct.grade, issuedDate: ct.issuedDa
        collect(DISTINCT {type: pa.type, startDate: pa.startDate, endDate: pa.endDate, status: pa.status}) AS assistance
 ```
 
-### 8. 更新期限が近い手帳・受給者証（全員）
+### 8. 更新期限が近い・過ぎた・未記入の手帳・受給者証（全員）
 
 ```cypher
 MATCH (c:Client)-[:HAS_CERTIFICATE]->(ct:Certificate)
-WHERE ct.status = 'Active' AND ct.nextRenewalDate IS NOT NULL
-  AND ct.nextRenewalDate <= date() + duration({days: $days})
-RETURN c.displayCode AS code, ct.type AS type, ct.nextRenewalDate AS nextRenewalDate
-ORDER BY nextRenewalDate
+WHERE ct.status = 'Active'
+  AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))
+RETURN c.displayCode AS code, ct.type AS type, ct.nextRenewalDate AS nextRenewalDate,
+       CASE WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'
+            WHEN ct.nextRenewalDate < date() THEN 'Overdue' ELSE 'Soon' END AS state
+ORDER BY nextRenewalDate, code
 ```
+
+`state` は「期限切れ」（`Overdue`）・「期限が近い」（`Soon`）・「期限が未記入」（`NotRecorded`）と分けて出す。未記入は一覧の最後に並ぶ。書き漏れのことも、期限の定めが無いこともあるので、どちらかを決めつけず「期限が未記入（要確認）」と書く。
 
 ### 9. 確認の状況（0 件の判定に使う）
 

@@ -116,6 +116,28 @@ def test_skill_uses_the_new_read_tools_and_no_old_setup(skill):
                 assert not re.search(r"^\s*(import|from)\s+neo4j\b", body, re.M), path
 
 
+def test_renewal_queries_keep_certificates_without_a_date():
+    """更新期限で絞る照会は、期限が未記入の手帳・受給者証を落とさず、NotRecorded と分けて返す（2026-12-22 河原さん）。"""
+    found = [(skill, q) for skill in SKILLS for _, side, q in _queries(skill)
+             if side == "personal" and re.search(r"nextRenewalDate\s*<=", q)]
+    assert {skill for skill, _ in found} == {"neo4j-support-db", "data-quality-agent", "visit-prep"}
+    for skill, q in found:
+        flat = " ".join(q.split())
+        assert "(ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))" in flat, skill
+        assert "WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'" in flat, skill
+        assert "nextRenewalDate IS NOT NULL" not in flat, skill
+
+
+def test_insight_overview_starts_from_every_client():
+    """全員の見渡しは本人を起点にし、期間は件数を数えるときだけに使う。期間内に記録の無い本人を落とさない（2026-12-22 河原さん）。"""
+    [q] = [q for _, side, q in _queries("insight-agent") if side == "personal" and "lastLog" in q]
+    flat = " ".join(q.split())
+    assert flat.startswith("MATCH (c:Client) WHERE c.status IN ['Active', 'Pending'] OPTIONAL MATCH (s:SupportLog)-[:ABOUT]->(c)")
+    wheres = re.findall(r"\bWHERE\b(.*?)(?=\b(?:OPTIONAL|MATCH|WITH|RETURN|ORDER)\b)", flat)
+    assert not [w for w in wheres if "$days" in w or "s.date" in w]
+    assert "'NeverRecorded'" in flat and "'NoRecentLog'" in flat
+
+
 def test_the_checker_catches_old_queries():
     assert _problems("personal", "MATCH (c:Client {name: $name})-[:PROHIBITED]->(n:NgAction) RETURN n.action")
     assert _problems("personal", "MATCH (c:Client) SET c.status = 'Active'")

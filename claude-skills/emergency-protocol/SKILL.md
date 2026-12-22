@@ -24,7 +24,7 @@ description: 緊急時対応プロトコル。本人（仮名 displayCode、例 
 
 ## 安全の決まり
 
-1. **状況で絞る**：職員が状況（パニック・食事・入浴など）を言ったら、照会 1 の `$situation` に入れる。絞って 0 件なら、絞らずに全部出す（安全のため）
+1. **状況で絞らない。禁忌も推奨ケアも必ず全部出す**：職員が状況（パニック・食事・入浴など）を言ったら、照会 1 の `$situation` に入れる。当てはまるもの（`matchesSituation` が true）に「★今の状況」と印を付けるだけで、当てはまらないものも省かない。言葉の一致で見ているだけなので、印が無いものを「今は関係ない」と書かない
 2. **未確定**（`Pending`）の禁忌も出す。「未確定」と添える
 3. **禁忌が 0 件のとき「なし」と言わない**：禁忌の確認（`Review`、領域 `NgAction`）が無ければ「🚨 禁忌は未確認。登録が無いだけで、禁忌が無いとは確かめられていない。慎重に動き、キーパーソンに確かめる」と出す。確認があれば「✅ 確認済み（0 件）— 確認の日・情報源」。「禁忌なし」「登録なし」「特にありません」と書かない
 4. 確度は根拠の記録の確度を添える（表示名は `docs/SEMANTICS.md` SEM-ENUM-01）。食い違い（解決していない `CONTRADICTS`）があれば「食い違いあり」と添える
@@ -32,27 +32,32 @@ description: 緊急時対応プロトコル。本人（仮名 displayCode、例 
 
 ## 照会
 
-### 1. 緊急時の一括（禁忌・推奨ケア。状況で絞る）
+### 1. 緊急時の一括（禁忌・推奨ケア。全部出し、状況に当てはまるものに印を付ける）
 
-`$situation` は状況の言葉（無ければ空の文字列 `''`）。
+`$situation` は状況の言葉（無ければ空の文字列 `''`）。印を付けて並べるためだけに使い、絞り込みには使わない。
 
 ```cypher
 MATCH (c:Client {displayCode: $code})
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction)
-  WHERE n.status IN ['Active', 'Pending'] AND ($situation = '' OR n.action CONTAINS $situation OR n.reason CONTAINS $situation)
+  WHERE n.status IN ['Active', 'Pending']
 OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(nr:Record)
 OPTIONAL MATCH (x:Record)-[k:CONTRADICTS]->(n) WHERE k.resolvedAt IS NULL
-WITH c, n, collect(DISTINCT nr.certainty) AS ngEvidence, count(DISTINCT k) AS ngOpen
+WITH c, n, collect(DISTINCT nr.certainty) AS ngEvidence, count(DISTINCT k) AS ngOpen,
+     $situation <> '' AND (coalesce(n.action, '') CONTAINS $situation OR coalesce(n.reason, '') CONTAINS $situation) AS ngMatch
+ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, ngMatch DESC
 WITH c, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, reason: n.reason,
-       status: n.status, evidence: ngEvidence, openContradictions: ngOpen} END) AS ngActions
+       status: n.status, evidence: ngEvidence, openContradictions: ngOpen, matchesSituation: ngMatch} END) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference)
-  WHERE p.status IN ['Active', 'Pending'] AND ($situation = '' OR p.category CONTAINS $situation OR p.instruction CONTAINS $situation)
+  WHERE p.status IN ['Active', 'Pending']
+WITH c, ngActions, p,
+     $situation <> '' AND (coalesce(p.category, '') CONTAINS $situation OR coalesce(p.instruction, '') CONTAINS $situation) AS cpMatch
+ORDER BY cpMatch DESC, CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END
 RETURN c.bloodType AS bloodType, ngActions,
        collect(CASE WHEN p IS NULL THEN NULL ELSE {category: p.category, instruction: p.instruction, priority: p.priority,
-       status: p.status} END) AS carePreferences
+       status: p.status, matchesSituation: cpMatch} END) AS carePreferences
 ```
 
-`ngActions` を `riskLevel` の順（生命に関わる → パニックを招く → 不快・ストレス）に並べ替えて出す。
+返った順のまま、全部出す。`ngActions` は危険度の順（生命に関わる → パニックを招く → 不快・ストレス）で、同じ危険度の中では状況に当てはまるものが先。`carePreferences` は状況に当てはまるものが先、次に優先度の順。
 
 ### 2. 支える人・医療・法的な代理
 
@@ -95,7 +100,7 @@ RETURN v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT
 📇 連絡先・氏名・住所・年齢は、手元の緊急連絡カードと SOS の画面で確かめる。Claude からは出せない
 
 🚫 1. 禁忌（絶対にしないこと）
-⚠️🔴【生命に関わる】……（確度・未確定・食い違い）
+⚠️🔴【生命に関わる】……（確度・未確定・食い違い。状況に当てはまるものは頭に「★今の状況」）
 ⚠️🟡【パニックを招く】……
 ⚠️🟢【不快・ストレス】……
 （0 件の扱いは「安全の決まり」3）

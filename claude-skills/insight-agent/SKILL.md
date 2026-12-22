@@ -68,18 +68,23 @@ RETURN st.staffId AS staffId, count(DISTINCT s) AS logs, count(DISTINCT c) AS cl
 ORDER BY logs DESC
 ```
 
-### 5. 全員の一括の見渡し
+### 5. 全員の一括の見渡し（期間内に記録の無い本人も必ず出す）
 
 ```cypher
-MATCH (s:SupportLog)-[:ABOUT]->(c:Client)
-WHERE s.status = 'Active' AND s.date >= date() - duration({days: $days})
-RETURN c.displayCode AS code, count(*) AS logs,
-       sum(CASE s.effectiveness WHEN 'Ineffective' THEN 1 ELSE 0 END) AS ineffective,
-       max(s.date) AS lastLog
-ORDER BY ineffective DESC, logs DESC
+MATCH (c:Client)
+WHERE c.status IN ['Active', 'Pending']
+OPTIONAL MATCH (s:SupportLog)-[:ABOUT]->(c) WHERE s.status IN ['Active', 'Pending']
+WITH c, s, s.date >= date() - duration({days: $days}) AS inPeriod
+WITH c, sum(CASE WHEN inPeriod AND s.status = 'Active' THEN 1 ELSE 0 END) AS logs,
+     sum(CASE WHEN inPeriod AND s.status = 'Active' AND s.effectiveness = 'Ineffective' THEN 1 ELSE 0 END) AS ineffective,
+     sum(CASE WHEN s.status = 'Pending' THEN 1 ELSE 0 END) AS pendingLogs,
+     max(CASE WHEN s.status = 'Active' THEN s.date END) AS lastLog
+RETURN c.displayCode AS code, logs, ineffective, pendingLogs, lastLog,
+       CASE WHEN lastLog IS NULL THEN 'NeverRecorded' WHEN logs = 0 THEN 'NoRecentLog' ELSE 'Recorded' END AS state
+ORDER BY CASE WHEN lastLog IS NULL THEN 0 WHEN logs = 0 THEN 1 ELSE 2 END, ineffective DESC, logs DESC, lastLog, code
 ```
 
-記録の途切れ（`lastLog` が古い本人）も、予兆として挙げる。
+記録の途切れも予兆として、先に挙げる。`state` は「記録が一度も無い」（`NeverRecorded`）・「期間内に記録が無い」（`NoRecentLog`。最後の記録の日 `lastLog` を添える）・「記録あり」（`Recorded`）と分けて出す。`logs`・`ineffective`・`lastLog` は確定した記録だけを数える。`pendingLogs`（期間を問わない）が 1 以上なら「未確定の記録が … 件ある」と添え、記録が無いと言い切らない。記録が無いことを「変わりなし」「安定」と書かない。
 
 ## 報告の形
 
@@ -88,6 +93,7 @@ ORDER BY ineffective DESC, logs DESC
 #### 効果の推移（件数と、効果なしの数。記録が少なければそう書く）
 #### 同じ場面での不調の繰り返し
 #### 効果のあった関わり方（推奨ケアの候補。登録はしていない）
+#### 記録の途切れ（全体のとき。記録が一度も無い本人・期間内に記録の無い本人と、最後の記録の日）
 #### 職員の記録の偏り（全体のとき）
 #### 職員に確かめてほしいこと（判断は職員。危ないと判断したら emergency-protocol）
 ```

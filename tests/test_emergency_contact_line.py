@@ -10,3 +10,11 @@ def test_output_template_names_where_to_confirm_contacts():
     assert blocks, "出力の形が無い"
     lines = [l for b in blocks for l in b.splitlines() if "手元の緊急連絡カード" in l and "SOS の画面" in l]
     assert lines, "出力の形に、手元の緊急連絡カードと SOS の画面を一行で書く"
+
+
+def test_situation_never_filters_ngactions_or_care():
+    """2026-12-22 河原さん：状況の言葉は印と並べ替えにだけ使う。WHERE に入れると、生命に関わる禁忌が黙って落ちる。"""
+    [query] = [q for q in re.findall(r"```cypher\n(.*?)```", TEXT, re.S) if "$situation" in q]
+    wheres = re.findall(r"\bWHERE\b(.*?)(?=\b(?:OPTIONAL|MATCH|WITH|RETURN|ORDER)\b|\Z)", query, re.S)
+    assert wheres and not [w for w in wheres if "situation" in w.lower()]
+    assert "matchesSituation: ngMatch" in query and "matchesSituation: cpMatch" in query

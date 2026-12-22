@@ -19,7 +19,7 @@ description: 個人の側の DB（nest-support）の品質を点検し、更新�
 
 | # | 点検 | 深刻度 |
 |---|---|---|
-| 1 | 手帳・受給者証の更新期限（過ぎた・近い）、等級の書かれていない手帳 | 要対応／注意 |
+| 1 | 手帳・受給者証の更新期限（過ぎた・近い＝要対応、未記入＝注意）、等級の書かれていない手帳（注意） | 要対応／注意 |
 | 2 | 安全の情報の未確認（禁忌・キーパーソン・後見が 0 件で、その領域の確認が無い） | 要対応 |
 | 3 | たまった未確定（`Pending`）と、いちばん古いものの登録日 | 注意 |
 | 4 | 根拠の記録の無い事実（`EVIDENCED_BY` が無い） | 注意 |
@@ -36,11 +36,15 @@ description: 個人の側の DB（nest-support）の品質を点検し、更新�
 
 ```cypher
 MATCH (c:Client)-[:HAS_CERTIFICATE]->(ct:Certificate)
-WHERE ct.status = 'Active' AND ct.nextRenewalDate IS NOT NULL AND ct.nextRenewalDate <= date() + duration({days: $days})
+WHERE ct.status = 'Active'
+  AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))
 RETURN c.displayCode AS code, ct.type AS type, ct.nextRenewalDate AS nextRenewalDate,
-       CASE WHEN ct.nextRenewalDate < date() THEN 'Overdue' ELSE 'Soon' END AS state
-ORDER BY nextRenewalDate
+       CASE WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'
+            WHEN ct.nextRenewalDate < date() THEN 'Overdue' ELSE 'Soon' END AS state
+ORDER BY nextRenewalDate, code
 ```
+
+`state` の区分と未記入（`NotRecorded`）の書き方は `neo4j-support-db` の照会 8 と同じ。「期限が未記入（要確認）」と書き、書き漏れと決めつけない。
 
 ```cypher
 MATCH (c:Client)-[:HAS_CERTIFICATE]->(ct:Certificate)
@@ -158,6 +162,7 @@ ORDER BY label, status
 - 期限：……（仮名・種類・期限）
 - 安全の情報の未確認：……（仮名・どの領域）
 ### 注意
+- 期限が未記入（要確認）：……（仮名・種類）
 - 未確定：……件（いちばん古いもの：……）／根拠の無い事実／食い違い／キーパーソンの順位
 ### 参考
 - 機関未確定・終わり方未確認／列挙値の外れ
