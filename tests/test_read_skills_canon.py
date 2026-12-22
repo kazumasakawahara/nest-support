@@ -165,6 +165,15 @@ def test_resilience_report_says_who_performs_when_it_is_not_a_parent():
     assert len(resource) == 4  # 照会は変えていない（個人の側 3・資源の側 1）
 
 
+def test_emergency_protocol_writes_ngactions_in_the_words_of_the_db():
+    """禁忌は DB の文のまま書く。見出しが「絶対にしないこと」なので、言い換えると否定が二重になる（2026-12-23 河原さん）。"""
+    text = (REPO / "claude-skills" / "emergency-protocol" / "SKILL.md").read_text(encoding="utf-8")
+    rules = text[text.index("## 安全の決まり"):text.index("## 照会")]
+    [rule] = [line for line in rules.split("\n") if "禁忌は DB の文（`action`）のまま書く" in line]
+    for phrase in ("絶対にしないこと", "「〜しない」と言い換えない", "否定が二重になり"):
+        assert phrase in rule, phrase
+
+
 def test_insight_overview_starts_from_every_client():
     """全員の見渡しは本人を起点にし、期間は件数を数えるときだけに使う。期間内に記録の無い本人を落とさない（2026-12-22 河原さん）。"""
     [q] = [q for _, side, q in _queries("insight-agent") if side == "personal" and "lastLog" in q]
