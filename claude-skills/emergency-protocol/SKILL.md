@@ -63,27 +63,50 @@ RETURN c.bloodType AS bloodType, ngActions,
 
 ```cypher
 MATCH (c:Client {displayCode: $code})
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
-  WHERE rt.status IN ['Active', 'Pending'] AND rt.until IS NULL
-WITH c, p, rt ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 WHEN 'PrimaryDoctor' THEN 2 ELSE 1 END, rt.rank
-WITH c, collect(CASE WHEN p IS NULL THEN NULL ELSE {personId: p.personId, kind: rt.kind, rank: rt.rank,
-       status: rt.status} END) AS people
+  WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
+WITH c, today, p, rt,
+     CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 'NotStarted'
+          WHEN rt.until IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS rstate
+ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 WHEN 'PrimaryDoctor' THEN 2 ELSE 1 END, rt.rank
+WITH c, today, collect(CASE WHEN p IS NULL THEN NULL ELSE {personId: p.personId, kind: rt.kind, rank: rt.rank,
+       status: rt.status, state: rstate, since: rt.since, until: rt.until} END) AS people
 OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c)
   WHERE i.status IN ['Active', 'Pending'] AND i.howEnded IN ['Ongoing', 'Unknown']
+    AND (i.endDate IS NULL OR i.endDate > today)
     AND i.kind IN ['Medical', 'Guardianship', 'AgencyContract']
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
 OPTIONAL MATCH (q:Person)-[:HAS_INVOLVEMENT]->(i)
+WITH people, i, o, q,
+     CASE WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
+          WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
+          WHEN i.endDate IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS istate
 RETURN people, collect(CASE WHEN i IS NULL THEN NULL ELSE {kind: i.kind, guardianshipType: i.guardianshipType,
-       service: i.serviceTypeName, orgId: o.orgId, personId: q.personId, status: i.status} END) AS involvements
+       service: i.serviceTypeName, orgId: o.orgId, personId: q.personId, status: i.status, state: istate,
+       startDate: i.startDate, endDate: i.endDate} END) AS involvements
 ```
+
+「今日」は日本の日付（`Asia/Tokyo`）で決める。終わった続柄（`until` が今日以前）と、終わった関わり（終わり方が終了、または `endDate` が今日以前）は出さない。区分（`state`）は、人にも関わりにも必ず添える：
+
+| `state` | 書き方 |
+|---|---|
+| `Continuing` | そのまま出す |
+| `ContinuingUntil` | 「終了予定あり（日付）」と添える（続柄は `until`、関わりは `endDate`） |
+| `NotStarted` | 「開始前（日付）」と添える（続柄は `since`、関わりは `startDate`）。今は頼れないかもしれない |
+| `UnknownEnd` | 「終わったかどうか未確認」と添える（関わりだけ） |
+
+`orgId` も `personId` も無い関わりは「機関未確定」と出す。`personId` がある関わりは、個人が担っている（個人の後見人など）。
 
 機関の名前：
 
 ```cypher-resource
 MATCH (o:Organization)
 WHERE o.orgId IN $orgIds
-RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind
+RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, o.status AS status
 ```
+
+渡した `orgId` のうち返らなかったものは、「名前は資源の側に無い（orgId …）」と書いて、関わりそのものは出す。`status` が `Active` でない機関は「廃止・休止の届けあり」と添える。
 
 ### 3. 確認の状況（0 件のとき）
 

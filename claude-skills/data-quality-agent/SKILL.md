@@ -32,15 +32,18 @@ description: 個人の側の DB（nest-support）の品質を点検し、更新�
 
 ## 照会
 
+照会の「今日」は、どれも日本の日付（`Asia/Tokyo`）で決める。DB の時刻は UTC なので、引数の無い `date()` は使わない。
+
 ### 1. 更新期限
 
 ```cypher
 MATCH (c:Client)-[:HAS_CERTIFICATE]->(ct:Certificate)
+WITH c, ct, date({timezone: 'Asia/Tokyo'}) AS today
 WHERE ct.status = 'Active'
-  AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= date() + duration({days: $days}))
+  AND (ct.nextRenewalDate IS NULL OR ct.nextRenewalDate <= today + duration({days: $days}))
 RETURN c.displayCode AS code, ct.type AS type, ct.nextRenewalDate AS nextRenewalDate,
        CASE WHEN ct.nextRenewalDate IS NULL THEN 'NotRecorded'
-            WHEN ct.nextRenewalDate < date() THEN 'Overdue' ELSE 'Soon' END AS state
+            WHEN ct.nextRenewalDate < today THEN 'Overdue' ELSE 'Soon' END AS state
 ORDER BY nextRenewalDate, code
 ```
 
@@ -58,9 +61,12 @@ RETURN c.displayCode AS code, ct.type AS type, ct.certificateId AS id
 MATCH (c:Client) WHERE c.status = 'Active'
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
 WITH c, count(n) AS ng
-OPTIONAL MATCH (p:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c) WHERE rt.status IN ['Active', 'Pending'] AND rt.until IS NULL
-WITH c, ng, count(p) AS keyPersons
-OPTIONAL MATCH (i:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c) WHERE i.status IN ['Active', 'Pending']
+WITH c, ng, date({timezone: 'Asia/Tokyo'}) AS today
+OPTIONAL MATCH (p:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c)
+  WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
+WITH c, ng, today, count(p) AS keyPersons
+OPTIONAL MATCH (i:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c)
+  WHERE i.status IN ['Active', 'Pending'] AND i.howEnded IN ['Ongoing', 'Unknown'] AND (i.endDate IS NULL OR i.endDate > today)
 WITH c, ng, keyPersons, count(i) AS guardianship
 OPTIONAL MATCH (v:Review)-[:ABOUT]->(c) WHERE v.status = 'Active'
 WITH c, ng, keyPersons, guardianship, collect(DISTINCT v.domain) AS reviewed
@@ -70,7 +76,7 @@ RETURN c.displayCode AS code, ng, keyPersons, guardianship, reviewed
 ORDER BY code
 ```
 
-報告では「禁忌は未確認」のように書く。「禁忌なし」と書かない。
+報告では「禁忌は未確認」のように書く。「禁忌なし」と書かない。キーパーソンと後見は、今のものだけを数える（「今日」は日本の日付）。終了予定（先の日付の `until`・`endDate`）があるものは今のものに数え、終わった後見（終わり方が終了、または `endDate` が今日以前）は数えない。終わった後見しか無い本人は「後見は未確認」に出る。
 
 ### 3. たまった未確定
 
@@ -120,7 +126,7 @@ ORDER BY code
 
 ```cypher
 MATCH (p:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c:Client)
-WHERE rt.status = 'Active' AND rt.until IS NULL
+WHERE rt.status = 'Active' AND (rt.until IS NULL OR rt.until > date({timezone: 'Asia/Tokyo'}))
 WITH c, rt.rank AS rank, count(*) AS n
 WHERE rank IS NULL OR n > 1
 RETURN c.displayCode AS code, rank, n
