@@ -1,13 +1,13 @@
-# HANDOVER — 2026-12-22 fix/resilience-checker-silent-omissions（未 push。main は PR #22 まで取り込み済み：merge commit 8632cc9）
+# HANDOVER — 2026-12-22 fix/resilience-checker-silent-omissions（push 済み。PR #23 は未マージ。main は PR #22 まで取り込み済み：merge commit 8632cc9）
 
-> 2026-12-22 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）と、同じ観点での `resilience-checker` の修正（ブランチ `fix/resilience-checker-silent-omissions`。未 push）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
+> 2026-12-22 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）と、同じ観点での `resilience-checker` の修正（ブランチ `fix/resilience-checker-silent-omissions`。PR #23。未マージ）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
 > 前の HANDOVER（2026-11-10 stage-l、2026-11-12）は git 履歴にある。2026-08-03 の HANDOVER（ce627d9）に書かれた
 > `~/.config/nest/neo4j.env`・ポート 7687・`nest-support-neo4j` は**前の構成**で、使わない。
 
 ## 再開コマンド（pytest と check_drift は 2026-12-22 22:09 に作業ブランチで確かめた。doctor は 21:30 の main での結果。`git pull` と、試走・資源の DB の `up -d`・`down` は流していない）
 
 ```bash
-cd ~/Dev-Work/project/nest-support && git switch fix/resilience-checker-silent-omissions   # 未 push・未マージ。main に入った後は git switch main && git pull（main に commit しない）
+cd ~/Dev-Work/project/nest-support && git switch fix/resilience-checker-silent-omissions   # PR #23（未マージ）。main に入った後は git switch main && git pull（main に commit しない）
 uv run pytest -q                       # 1423 passed, 161 skipped（DB を使う試験は skip）
 uv run python scripts/check_drift.py   # ずれ 0 件
 ./scripts/doctor.sh                    # 33 passed, 2 warned, 0 failed（DB が止まっているとき）
@@ -35,7 +35,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 | 想定 | 確かめ方 | 最終確認日 |
 |---|---|---|
-| main は origin/main と同じ（8632cc9。PR #22 のマージ）。段階 L（e353f7e）と PR #21・#22 を含む。作業ブランチ `fix/resilience-checker-silent-omissions` は main から切り、**未 push**（`resilience-checker` の修正 0613b84 と、台帳・この HANDOVER の commit） | `git status -sb`、`git log origin/main -1`、`git log main..HEAD --oneline` | 2026-12-22 |
+| main は origin/main と同じ（8632cc9。PR #22 のマージ）。段階 L（e353f7e）と PR #21・#22 を含む。作業ブランチ `fix/resilience-checker-silent-omissions` は main から切り、origin に push 済み。**PR #23 は未マージ**（`resilience-checker` の修正 0613b84 と、台帳・この HANDOVER の commit） | `git status -sb`、`git log origin/main -1`、`git log main..HEAD --oneline`、`gh pr view 23` | 2026-12-22 |
 | **push・PR・マージは河原さん。** Claude は commit まで。main に commit しない（hook が止める）。12-22 は、河原さんの指示を受けて Claude が手元の main への取り込み・push・PR の作成を行い、GitHub でのマージは河原さんが行った。その場の指示によるもので、決まりを変えたわけではない | — | 2026-12-22 |
 | `~/.claude/skills` の読み取りのスキルはこのリポジトリへのリンク。**開いているブランチの内容がそのまま使われる**（作業ブランチを開いている間は直した `resilience-checker`、main を開くと直す前の版） | `ls -l ~/.claude/skills` | 2026-12-22 |
 | claude.ai の側の 8 本（`neo4j-support-db`・`data-quality-agent`・`visit-prep`・`emergency-protocol`・`onboarding-wizard`・`provider-search`・`ecomap-generator`・`insight-agent`）は、このリポジトリの版に置き換えた。リポジトリを直しても自動では変わらない。`narrative-extractor` と `resilience-checker` は claude.ai に無い | claude.ai のプラグインの画面で「ファイル」を見る | 2026-12-22 |
@@ -65,7 +65,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
     - `neo4j-support-db` 照会 8・`data-quality-agent` 照会 1・`visit-prep` 照会 3：更新期限が未記入の手帳・受給者証が落ちていた。`NotRecorded` と分けて出す
     - `insight-agent` 照会 5：期間内に支援記録の無い本人が落ちていた。本人を起点にし、`NeverRecorded`・`NoRecentLog` を先に出す
     - 試験は 5 件足した（毎回流れるもの 3、DB を使うもの 2）。DB を使う試験は、期限の修正の後に資源の側の DB を使うものとバックアップを除いて流し、1501 passed・1 failed（落ちたのは、止まっている 38687 に接続できないため）。緊急対応と見渡しの修正の後は `tests/test_skill_results_live.py` を中心に流し、落ち 0
-  - [x] **`resilience-checker` の同じ観点の修正**（2026-12-22。commit 0613b84。未 push。台帳 G-105・G-106。架空の世帯（役割 11）で修正の前後を比べた）：
+  - [x] **`resilience-checker` の同じ観点の修正**（2026-12-22。commit 0613b84。PR #23。台帳 G-105・G-106。架空の世帯（役割 11）で修正の前後を比べた）：
     - 照会 1：終わった親の続柄を落とさず、区分を付けて返す。役割の件数（登録済み・未確定・無効）を返す
     - 照会 2：役割を起点にし、担い手の登録が無い役割・担い手が終わった役割を落とさない。担い手・代わりの人・代わりの関わりに区分を付け、判定（`Covered`・`NeedsCheck`・`NotCovered`）を照会の中で返す
     - 照会 3（確認の状況）は役割の件数にかかわらず必ず流す。カバー率に「登録済みの役割 … 件のうち」と添える
@@ -119,7 +119,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 ## 次タスク（優先度順）
 
-- A：作業ブランチ `fix/resilience-checker-silent-omissions` の push・PR・マージ（河原さん）。DB を使う試験は全部流してある（1584 passed）
+- A：PR #23（作業ブランチ `fix/resilience-checker-silent-omissions`）のマージ（河原さん）。push と PR の作成は、12-22 に河原さんの指示を受けて Claude が行った。DB を使う試験は全部流してある（1584 passed）
 - A：残る 3 本（`onboarding-wizard`・`ecomap-generator`・`provider-search`）を「黙って落とす項目が無いか」の観点で点検する。直したら claude.ai にも反映する
 - A：`resilience-checker` を claude.ai に載せるかを決める（今は claude.ai に無い）。直した 6 本を会話で使って、区分の表示を確かめる
 - B：ほかのスキルの `date()` を日本の日付にそろえるか（台帳 G-107。先に DB の時刻の設定を確かめる）
