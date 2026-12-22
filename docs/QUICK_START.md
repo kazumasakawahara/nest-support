@@ -1,7 +1,8 @@
 # クイックスタート
 
 - 版：2026-11-06（計画 N-29。ADR-001 の作り直しの構成に合わせて書き直した。Mac で確かめた手順。Windows は確かめていない）
-- 詳しい手順は `docs/SETUP_GUIDE.md`
+- はじめての方は `docs/MANUAL.md`（導入ガイドと取扱説明書）。詳しい手順は `docs/SETUP_GUIDE.md`
+- 2026-12-23：DB を使う試験の向き先（試験用の DB だけ。台帳 G-103）、最初の管理者、Claude Desktop のつなぎ方を今の手順に合わせた
 
 ## 要るもの
 
@@ -12,6 +13,8 @@
 | Claude Desktop か Claude Code | スキルと読み取りの MCP |
 
 ## 手順
+
+枠の中の `#` から後ろは説明なので、打たないでください。
 
 ```bash
 # 1. 取ってきて、環境を作る
@@ -33,19 +36,24 @@ uv run python scripts/apply_schema.py --write
 # 5. 資源の側に tsunagu-net の配布の一式を読み込む（MANIFEST.json の指紋を確かめる）
 uv run python scripts/load_resource.py --bundle <配布の一式のフォルダ> --write
 
-# 6. 試験と点検
-./scripts/doctor.sh                   # 環境の点検
-uv run pytest -q                      # DB を使わない試験
-NEST_LIVE_DB=1 uv run pytest -q       # DB を使う試験（架空の事例だけ）
+# 6. 最初の管理者を作る（職員 ID が出る。一度だけ）
+uv run python scripts/bootstrap_admin.py --name "事務局"
 
-# 7. 使い終わったら止める
+# 7. 点検と試験
+./scripts/doctor.sh                   # 環境の点検（スキルのリンクを張ってから。下の「Claude からつなぐ」）
+uv run pytest -q                      # DB を使わない試験
+
+# 8. 使い終わったら止める
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 ```
+
+DB を使う試験は、試験用の DB だけで流します（手順は `docs/OPERATIONS.md` の 10）。
 
 ## Claude からつなぐ
 
 - Claude Code：リポジトリの `.mcp.json` に `nest-personal`・`nest-resource` がある。リポジトリで Claude Code を開けば使える
-- スキル：`claude-skills/` の中のスキルを `~/.claude/skills/` にリンクする（例：`ln -s "$PWD/claude-skills/neo4j-support-db" ~/.claude/skills/`）
+- Claude Desktop：`uv run python scripts/desktop_config.py add` で照会口と書き込み受付を足し、`uv run python scripts/gate_staff.py set --staff STF-…` で案を出す職員を決める（`docs/OPERATIONS.md` の 4.5）
+- スキル：`claude-skills/` の中のスキルを `~/.claude/skills/` にリンクする（コマンドは `docs/SETUP_GUIDE.md` の 7）
 - 個人の側の MCP は、外に送る前の確認（`docs/external-api.md` NEXT-02 の設定と記録）がそろうか、架空の印のある DB のときだけ動く
 
 ## 最初に話しかける例（架空）

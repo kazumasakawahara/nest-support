@@ -6,7 +6,7 @@
 
 - **バックエンド**: FastAPI (Python)
 - **通知**: LINE Messaging API（グループLINEへプッシュ通知）
-- **データベース**: 個人の側の Neo4j を、読み取りの包み（`nest.mcp_guard`）を通して読むだけ（本人の確認。仮名と「いるか」だけ）。SOS の文を作るのに DB は読まない
+- **データベース**: 個人の側の Neo4j を、読み取りの照会口（`nest.mcp_guard`）を通して読むだけ（本人の確認。仮名と「いるか」だけ）。SOS の文を作るのに DB は読まない
 - **フロントエンド**: PWA（スマートフォンのホーム画面に追加可能）
 
 ## セットアップ
@@ -20,6 +20,8 @@ cp .env.example .env
 2. `.env` を編集し、以下を設定（DB の接続は `~/.config/nest/neo4j-redesign.env` を `nest.connections` が読む。sos の `.env` には書かない）
    - `LINE_CHANNEL_ACCESS_TOKEN`: LINE Messaging API のチャネルアクセストークン
    - `LINE_GROUP_ID`: 通知先の LINE グループID
+   - `APP_ACCESS_TOKEN`: アプリに入るための共通のトークン。無ければ本人の確認の入口は 503 で止まる。値は人にも会話にも見せない
+   - `SESSION_COOKIE_SECURE`: http://127.0.0.1 で使うときは `false`。https を通すときは `true`
 
 LINE の認証情報が未設定の場合、自動的にモック送信モード（コンソール出力のみ）で動作します。
 
@@ -30,7 +32,7 @@ cd sos
 uv run python api_server.py
 ```
 
-サーバーはポート 8000 で起動します。
+サーバーはポート 8000 で起動します。ほかで使っているときは `PORT=8010 uv run python api_server.py` のように変えます。
 
 ## 使い方
 
@@ -77,7 +79,7 @@ GET /api/client/{client_id}
 認証が要ります。仮名（`displayCode`）だけで受け、`{"displayCode": "C-ZZZZZZ", "found": true}` のように仮名と「いるか」だけを返します。名前は返しません（計画 N-36、台帳 G-66）。
 
 - 仮名の形でなければ 400（DB を読まない）
-- 読み取りの包みが読まない（NEXT-02 の歯止めがそろわない）・DB が止まっているときは 503
+- DB が止まっているとき・`APP_ACCESS_TOKEN` が無いときは 503
 - アプリはこの入口を使いません。SOS の送信は、この入口の結果に関わらずできます
 
 ## SOS メッセージの内容

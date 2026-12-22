@@ -1,8 +1,11 @@
 # nest-support 導入ガイド
 
 - 版：2026-11-06（計画 N-38 で「0. 新しい Mac でゼロから」と最初の管理者・現場の画面の手順を足した。N-29 でADR-001 の作り直しの構成に合わせて書き直した。前の版の「ワンクリックインストーラー」「Node.js の MCP」「二つの層の DB」の手順はやめた）
+- 2026-12-23：Claude Desktop のつなぎ方（道具で足す・書き込み受付）、スキルのリンク、二人目からの職員、SOS のトークンを今の手順に合わせた
+- はじめての方は、先に `docs/MANUAL.md`（導入ガイドと取扱説明書）を読む
+- 枠の中の `#` から後ろは説明なので、打たない（Mac の標準のターミナルでは、一緒に貼るとエラーになることがある）
 - 確かめた環境：Mac（Apple シリコン）。Windows の手順は、まだ確かめていない
-- この文書を一つの正とする（前にあった HTML の写しは外した）
+- 導入の手順は、この文書を一つの正とする（前にあった HTML の写しは外した）
 
 ---
 
@@ -18,7 +21,7 @@
 6. `uv run python scripts/apply_schema.py --write` で正典の制約、`scripts/load_resource.py` で資源のデータ（6）
 7. `uv run python scripts/bootstrap_admin.py --name "…"` で最初の管理者（8）
 8. field-ui を使う職員ごとに `uv run python scripts/staff_token.py add STF-…`（8）
-9. `claude-skills/` を `~/.claude/skills` にリンクする（7）
+9. `claude-skills/` を `~/.claude/skills` にリンクする。Claude Desktop を使うなら、`desktop_config.py add` と `gate_staff.py set` も打つ（7）
 10. `./scripts/doctor.sh` が FAIL 0 で終わることを確かめる（10）
 11. 現場の画面 `field-ui/server.py` と `sos` を起動して確かめる（8）
 12. DB に書いた日の終わりは、DB を止めてから `uv run python scripts/backup.py dump`（5）
@@ -36,7 +39,7 @@
 ```
 
 - Claude は DB に書きません。書くのはゲート（`nest/gate/`）だけで、すべてに操作の記録が付きます
-- 本人は仮名（`displayCode`）で呼びます。読み取りの包みは実名・電話・住所・生年月日を返しません
+- 本人は仮名（`displayCode`）で呼びます。読み取りの照会口は実名・電話・住所・生年月日を返しません
 - 外に送る先と中身は `docs/external-api.md` に一覧があり、既定は送りません
 
 ---
@@ -119,7 +122,14 @@ uv run python scripts/load_resource.py --bundle <tsunagu-net の配布の一式>
 ### MCP（読み取りだけ）
 
 - Claude Code：リポジトリの `.mcp.json` に `nest-personal`（個人の側）と `nest-resource`（資源の側）がある
-- Claude Desktop：`configs/claude_desktop_config.json` を写し、`<nest-support のフォルダ>` を自分の場所に直して、Claude Desktop の設定に足す
+- Claude Desktop：設定の JSON は手で直さず、道具で足す。読み取りの照会口 `nest-personal`・`nest-resource` と、書き込み受付 `nest-gate` が入る（ひな形は `configs/claude_desktop_config.json`）。くわしくは `docs/OPERATIONS.md` の 4.5
+
+```bash
+uv run python scripts/desktop_config.py add              # 前の設定は .bak として残る
+uv run python scripts/gate_staff.py set --staff STF-…   # 案を出す職員の ID（8 で作る。DB を起こしてから）
+```
+
+  打った後、Claude Desktop を ⌘Q で終了して起動し直す。
 
 個人の側の MCP は、外に送る前の確認（`docs/external-api.md` NEXT-02 の設定と契約の確認の記録）がそろうか、架空の印のある DB のときだけ動きます。
 
@@ -128,6 +138,7 @@ uv run python scripts/load_resource.py --bundle <tsunagu-net の配布の一式>
 `claude-skills/` のスキルを `~/.claude/skills/` にリンクします。
 
 ```bash
+mkdir -p ~/.claude/skills
 for s in claude-skills/*/; do ln -sfn "$PWD/$s" ~/.claude/skills/"$(basename "$s")"; done
 ```
 
@@ -137,10 +148,11 @@ for s in claude-skills/*/; do ln -sfn "$PWD/$s" ~/.claude/skills/"$(basename "$s
 
 ### 最初の管理者
 
-個人の側に職員が一人もいないときだけ使えます。表示名は呼び名でかまいません。2 人目からは、管理者がゲートで登録します。
+個人の側に職員が一人もいないときだけ使えます。表示名は呼び名でかまいません。2 人目からは、管理者が `scripts/new_staff.py` で登録します。
 
 ```bash
 uv run python scripts/bootstrap_admin.py --name "事務局"    # 職員 ID（STF-…）が出る
+uv run python scripts/new_staff.py --admin STF-… --name "呼び名"    # 2 人目から
 ```
 
 ### 職員ごとのトークン（field-ui）
@@ -160,8 +172,9 @@ uv run python field-ui/server.py          # http://127.0.0.1:8001/  （ほかで
 cd sos && uv run python api_server.py     # http://127.0.0.1:8000/app/?id=C-……（設定は sos/README.md）
 ```
 
-- どちらも 127.0.0.1 だけで待ち受けます。DB は読みの包みとゲートを通して使います
-- https を通さずに手元で試すときだけ `SESSION_COOKIE_SECURE=false` を付けます
+- どちらも 127.0.0.1 だけで待ち受けます。DB は読み取りの照会口とゲートを通して使います
+- http://127.0.0.1 で使うときは、どちらも `SESSION_COOKIE_SECURE=false` を付けて起動します。https を通すときは付けません
+- SOS は共通のトークン（環境変数 `APP_ACCESS_TOKEN`）が要ります。値はリポジトリにも会話にも書きません（`docs/OPERATIONS.md` の 5）
 - field-ui の音声は `nest_voice_data/` に置かれます（権限 700・Time Machine の対象外。`scripts/purge_voice.py --write` で消す。`docs/VOICE_RECORDING_GUIDE.md`）
 
 ### 本人を作る・書き込む
@@ -174,7 +187,7 @@ uv run python scripts/new_client.py find --family 氏 --given 名     # 名前�
 ```
 
   この道具の出力（名前と仮名の対応）は、Claude の会話に貼りません。Claude には仮名だけを伝えます。同じ氏名の本人がいて、生年月日が同じか、どちらかに無ければ作りません（二重登録のおそれ）
-- 聞いた話は `narrative-extractor` で書き込みの案（JSON）にし、職員が確かめてゲートに通す（`nest/gate/`）。AI が作ったものは未確定で入り、職員が一つずつ承認する
+- 聞いた話は `narrative-extractor` で書き込みの案にし、職員が仮名を確かめてから書き込み受付（`nest-gate`）に出す。AI が作ったものは未確定で入り、職員が `scripts/review_proposals.py` で一つずつ承認する（`docs/OPERATIONS.md` の 4.5 と 5）。今は架空の事例だけで使う（台帳 G-80）
 - 「無い」と確かめたことは、職員が確認の記録を作る（`nest.gate.write.record_review`）
 
 ---

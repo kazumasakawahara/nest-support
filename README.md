@@ -4,14 +4,16 @@
 
 知的障害・精神障害のある方の支援の情報（禁忌・推奨ケア・支える人・関わる機関・支援の記録）を Neo4j に蓄え、Claude Desktop / Claude Code とスキルで読み書きの案を作ります。親が長年かけて蓄えてきた「我が子を守るための暗黙知」を、親なき後も働く形で引き継ぐためのものです。
 
-> **2026-11 の作り直し（ADR-001）について**：この README は、作り直しの枝（`redesign/adr-001`）の状態を書いています。前の構成（共有の DB、埋め込みによる意味検索、Gemini による構造化、口コミ）はやめました。経緯は `docs/adr/ADR-001-redesign-and-shared-contract.md`、作業の計画は `docs/implementation-plan.md`。
+> **はじめての方へ**：[docs/MANUAL.md](docs/MANUAL.md)（導入ガイドと取扱説明書）から読んでください。
+
+> **2026-11 の作り直し（ADR-001）について**：この README は、作り直した後の構成を書いています。前の構成（共有の DB、埋め込みによる意味検索、Gemini による構造化、口コミ）はやめました。経緯は `docs/adr/ADR-001-redesign-and-shared-contract.md`、作業の計画は `docs/implementation-plan.md`。
 
 ---
 
 ## 特徴
 
-- **読むのは包みだけ、書くのはゲートだけ**：Claude は読み取りだけの MCP（`nest-personal`・`nest-resource`）で DB を読みます。書き込みはゲート（`nest/gate/`）だけが行い、すべてに操作の記録が付きます
-- **名前を Claude に渡さない**：本人は仮名（`displayCode`。`C-` と 6 字）で呼びます。包みは実名・かな・電話・住所・生年月日を返しません
+- **読むのは照会口だけ、書くのはゲートだけ**：Claude は読み取りだけの照会口（MCP `nest-personal`・`nest-resource`）で DB を読みます。書き込みはゲート（`nest/gate/`）だけが行い、すべてに操作の記録が付きます
+- **名前を Claude に渡さない**：本人は仮名（`displayCode`。`C-` と 6 字）で呼びます。照会口は実名・かな・電話・住所・生年月日を返しません
 - **根拠のある記録**：禁忌・推奨ケアなどの事実は、聞いた記録（`Record`。原文からの引用と確度）に結びます。AI が作った案は「未確定」で入り、職員が一つずつ承認します
 - **「無い」と「聞いていない」を分ける**：「無い」と確かめたことは確認の記録（`Review`）として職員が残します
 - **Safety First**：緊急時は禁忌を最初に出します
@@ -42,7 +44,7 @@
 
 ## はじめかた
 
-`docs/QUICK_START.md`（手順の要点）と `docs/SETUP_GUIDE.md`（詳しい手順）を読んでください。
+はじめての方は `docs/MANUAL.md`、慣れている方は `docs/QUICK_START.md`（手順の要点）と `docs/SETUP_GUIDE.md`（詳しい手順）を読んでください。
 
 ```bash
 git clone https://github.com/kazumasakawahara/nest-support.git
@@ -74,13 +76,16 @@ uv run python scripts/check_drift.py   # 正典の表と JSON のずれ
 
 ## 外した前の構成
 
-現場の画面 `field-ui/` と SOS の通知 `sos/` は、新しい DB を読みの包みとゲートを通して使う形に作り直しました（計画 N-36・N-37）。
+現場の画面 `field-ui/` と SOS の通知 `sos/` は、新しい DB を読み取りの照会口とゲートを通して使う形に作り直しました（計画 N-36・N-37）。
 前の構成の `lib/`・`setup.sh`・`setup.ps1`・`installer/`・`scripts/rotate_password.py`・`scripts/multi_importer.py` は外しました（N-38）。無いことを試験で固定しています（`tests/test_old_db_code_isolated.py`）。
 
 ## 文書
 
 | 文書 | 内容 |
 |---|---|
+| [docs/MANUAL.md](docs/MANUAL.md) | **はじめての方へ**：導入ガイドと取扱説明書 |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | 運用の手順書（毎日の操作・承認・バックアップ・廃棄） |
+| [docs/FAQ.md](docs/FAQ.md) | よくある質問 |
 | [CLAUDE.md](CLAUDE.md) | Claude 向けの指示（スキルの使い分け、決まり） |
 | [docs/QUICK_START.md](docs/QUICK_START.md) | 手順の要点 |
 | [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md) | 詳しい手順 |
