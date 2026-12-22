@@ -186,6 +186,8 @@ uv run python scripts/new_client.py add --staff STF-… --family 氏 --given 名
 uv run python scripts/new_client.py find --family 氏 --given 名     # 名前から仮名を引く
 ```
 
+  練習用の DB（架空の印のある DB）に架空の人を入れるときは、`add` に `--fictional` を付けます。付けないと止まります（実際の利用者を練習用に入れないため）。
+
   この道具の出力（名前と仮名の対応）は、Claude の会話に貼りません。Claude には仮名だけを伝えます。同じ氏名の本人がいて、生年月日が同じか、どちらかに無ければ作りません（二重登録のおそれ）
 - 聞いた話は `narrative-extractor` で書き込みの案にし、職員が仮名を確かめてから書き込み受付（`nest-gate`）に出す。AI が作ったものは未確定で入り、職員が `scripts/review_proposals.py` で一つずつ承認する（`docs/OPERATIONS.md` の 4.5 と 5）。今は架空の事例だけで使う（台帳 G-80）
 - 「無い」と確かめたことは、職員が確認の記録を作る（`nest.gate.write.record_review`）

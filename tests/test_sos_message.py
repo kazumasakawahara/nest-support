@@ -33,7 +33,7 @@ def test_message_has_only_the_allowed_parts():
     msg = sos.create_sos_message(CODE, latitude=33.5, longitude=130.4, accuracy=12.3)
     assert "SOS" in msg and CODE in msg
     assert "https://www.google.com/maps?q=33.5,130.4" in msg
-    assert "手元の緊急連絡カード" in msg and "SOS の画面" in msg
+    assert "手元の緊急連絡カード" in msg and "SOS の画面" not in msg
 
 
 def test_message_without_location_says_so():

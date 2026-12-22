@@ -49,7 +49,7 @@ def admin(driver):
 
 
 def _add(admin, given, *extra, driver):
-    return _script().main(["add", "--staff", admin, "--family", "架空", "--given", given, *extra], driver=driver)
+    return _script().main(["add", "--staff", admin, "--family", "架空", "--given", given, "--fictional", *extra], driver=driver)
 
 
 def test_add_creates_client_and_residence_and_prints_the_code(driver, admin, capsys):

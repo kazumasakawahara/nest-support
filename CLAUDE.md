@@ -116,7 +116,7 @@ This file provides guidance to Claude Code / Claude Desktop when working with th
 4. 🏥 医療
 5. 👤 後見・任意代理
 
-連絡先・氏名・住所は Claude から出せない。「手元の緊急連絡カードと SOS の画面で確かめる」と一行で書く。
+連絡先・氏名・住所は Claude から出せない。「手元の緊急連絡カードで確かめる」と一行で書く。
 
 ### 外への送信
 - 送り先と中身は `docs/external-api.md` の一覧だけ。既定は送らない

@@ -7,11 +7,14 @@
   人が入れたもの（origin Human）なので、そのまま Active。仮名（displayCode）はゲートが発番し、画面に出す
 - 実名・かな・生年月日・住所は DB に入れてよい（読み取りの包みが返さないだけ）
 - 二重登録を止める：同じ氏名の本人がいて、生年月日が同じか、どちらかに生年月日が無ければ作らない（今いる本人の仮名を出す）
+- 練習用の DB（架空の印のある DB。Claude の照会が読める）では、--fictional を付けなければ作らない。印の無い DB では、逆に
+  --fictional を付けると作らない（実名をうっかり練習用に入れない・架空の人を実データに混ぜない。台帳 G-117）
 - find：氏名から仮名を引く（名は省ける）。ほかの項目は出さない
 
 使い方:
   uv run python scripts/new_client.py add --staff STF-… --family 氏 --given 名 [--family-kana …] [--given-kana …]
                                           [--birth YYYY-MM-DD] [--address 住所 --address-certainty 確度]
+                                          [--fictional（架空の人を練習用の DB に入れるとき）]
   uv run python scripts/new_client.py find --family 氏 [--given 名]
 """
 import argparse
@@ -22,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from nest import canon  # noqa: E402
+from nest import canon, db_marks  # noqa: E402
 from nest.gate import write as gw  # noqa: E402
 
 CERTAINTIES = canon.load(REPO / "docs" / "SCHEMA.md")["enums"]["certainty"]
@@ -47,6 +50,7 @@ def parse(argv):
     add.add_argument("--birth", help="YYYY-MM-DD")
     add.add_argument("--address")
     add.add_argument("--address-certainty", choices=CERTAINTIES, help="住まいの確度（住所を入れるなら必ず）")
+    add.add_argument("--fictional", action="store_true", help="架空の人を、練習用の DB（架空の印のある DB）に入れる")
     find = sub.add_parser("find")
     find.add_argument("--family", required=True)
     find.add_argument("--given")
@@ -77,7 +81,23 @@ def _codes(d, query, **params):
     return [r["code"] for r in records]
 
 
+def wrong_db(marks, fictional):
+    """この DB に入れてはいけない理由。入れてよければ None（台帳 G-117）。"""
+    if marks["fictional"] and marks["real"]:
+        return "架空の印と実データの印の両方がある DB。どちらの DB か分からないので、管理者か開発者に相談する"
+    if marks["fictional"] and not fictional:
+        return ("ここは練習用の DB で、中身を Claude が読める。実際の利用者は登録しない。"
+                "架空の人を入れるときだけ、--fictional を付けて打ち直す")
+    if fictional and not marks["fictional"]:
+        return "練習用の DB ではない（架空の印が無い）ので、架空の人は入れない"
+    return None
+
+
 def _add(d, a):
+    reason = wrong_db(db_marks.read(d), a.fictional)
+    if reason:
+        print("作らなかった：" + reason)
+        return 1
     same = _codes(d, SAME, family=a.family, given=a.given, birth=a.birth)
     if same:
         print("作らなかった：二重登録のおそれ。同じ氏名の本人がいる（%s）。別の人なら生年月日を確かめて入れる" % "・".join(same))

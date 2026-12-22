@@ -1,14 +1,14 @@
-# HANDOVER — 2026-12-23 main（PR #26 まで取り込み済み：merge commit bb80706）
+# HANDOVER — 2026-12-23 feat/db-mix-up-guard（main は PR #27 まで取り込み済み：872dcd7）
 
-> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（PR #25。マージ済み）、claude.ai の側の版での確かめと、禁忌の書き方の決まり（台帳 G-115。PR #26。マージ済み）。**「黙って落とす不備」の修正は、これで一区切り。**その後、はじめての方向けの一冊 `docs/MANUAL.md` を作り、入口の文書を今の作りに合わせた（台帳 G-116）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
+> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（PR #25。マージ済み）、claude.ai の側の版での確かめと、禁忌の書き方の決まり（台帳 G-115。PR #26。マージ済み）。**「黙って落とす不備」の修正は、これで一区切り。**その後、はじめての方向けの一冊 `docs/MANUAL.md` を作り、入口の文書を今の作りに合わせた（台帳 G-116。PR #27。マージ済み）。続けて、練習用と実データの DB を取り違えない歯止めと、緊急時の案内の直しを入れた（台帳 G-117。ブランチ `feat/db-mix-up-guard`。commit まで）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
 > 前の HANDOVER（2026-11-10 stage-l、2026-11-12）は git 履歴にある。2026-08-03 の HANDOVER（ce627d9）に書かれた
 > `~/.config/nest/neo4j.env`・ポート 7687・`nest-support-neo4j` は**前の構成**で、使わない。
 
-## 再開コマンド（pytest・check_drift・doctor は 2026-12-23 07:19 に、main（bb80706）にはじめての方向けの一冊（台帳 G-116）を足した中身で確かめた）
+## 再開コマンド（pytest・check_drift・doctor は 2026-12-23 07:19 のあと、G-117 の変更を入れた中身でもう一度確かめた）
 
 ```bash
 cd ~/Dev-Work/project/nest-support && git switch main && git pull   # 次の作業は新しいブランチで（main に commit しない）
-uv run pytest -q                       # 1451 passed, 172 skipped（DB を使う試験は skip）。G-116 の試験を含む。main（bb80706）は 1428 passed, 172 skipped
+uv run pytest -q                       # 1466 passed, 172 skipped（DB を使う試験は skip）。G-117 の試験を含む。main（872dcd7）は 1451 passed, 172 skipped
 uv run python scripts/check_drift.py   # ずれ 0 件
 ./scripts/doctor.sh                    # 33 passed, 2 warned, 0 failed（DB が止まっているとき）
 ```
@@ -18,7 +18,7 @@ DB を起こす・DB を使う試験（試験は**試験用の DB だけ**で流
 ```bash
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d               # 試走（37474/37687）・資源（38474/38687）
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test    # 試験用（36474/36687。profile "test"）
-NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 06:15 JST が最後：1599 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後に変えたのは、スキルの説明の文言（`resilience-checker`・`provider-search`・`emergency-protocol`）・文言を見る試験・台帳・HANDOVER だけ（照会は変えていない）
+NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 07:45 JST ごろが最後（G-117 の変更を含む）：1638 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後に変えたのは台帳と HANDOVER だけ
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test     # down だけでは試験用の DB は止まらない
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down                # --remove-orphans は使わない
 ```
@@ -135,8 +135,9 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - 「今日」の修正（台帳 G-107）で Claude が決めたこと：「今日は日本の日付」の 1 行は、各スキルの「照会」の見出しの下に置いた
 - 2 つの commit に分けるとき、1 つ目（340c877）は「今日」の直しだけを戻した版から作った。その版で流したのは `tests/test_read_skills_canon.py` だけ（23 passed）。DB を使う試験の全部を流したのは 2 つ目（b61845d）の中身
 - 会話での確かめで見つかった直し（台帳 G-112）の実装で Claude が決めた 9 点は台帳 G-113（2026-12-23 河原さんが了承。(7) は書き分けを足したうえで）。主なもの：照会 2 の `services` を拠点ごとの `sites` の中に移した（返る項目の名前が変わる）。読み取りのスキルの試験が資源の側で許す名前に `ImportRun`・`IMPORTED_BY`・`retrievedAt` を足した（nest の正典には足していない）。「パニック」の印はこの一語だけで見る。`resilience-checker` の試験は決まりの文言があることだけを見る
-- はじめての方向けの一冊（`docs/MANUAL.md`）で Claude が決めた 6 点は台帳 G-116（**承認の言葉はまだ無い**）
-- 台帳の次の番号は G-117
+- はじめての方向けの一冊（`docs/MANUAL.md`）で Claude が決めた 6 点は台帳 G-116（2026-12-23 河原さんが承認）
+- 練習用と実データの取り違えの歯止め・緊急時の案内の直しで Claude が決めた 4 点は台帳 G-117（2026-12-23 河原さんが承認）
+- 台帳の次の番号は G-118
 - 試験用のコンテナ `nest-redesign-test` は、無くなった Docker のネットワークを参照していて起動できず、同じ設定で作り直した（`up -d --no-deps --force-recreate neo4j-test`）。データの置き場所は同じ
 - G-102 の実装で Claude が決めたこと（報告済み・承認の言葉はまだ無い）：情報提供の書面（`ProvisionDocument`）の案に続柄があっても入口で止めない（書き込み受付が書面を受けないので今は害が無い）。人の承認は、続柄の根拠の記録がすべて差し戻し済みでも止まる（ほかの根拠と同じ扱い）
 - G-103 の実装で Claude が決めたこと（報告済み）：試験用の DB のパスワードを個人の側と共有。`NEST_DB_TARGET` を端末に設定したままだと端末の道具も試験用に向く（決まった二つから選ぶ作りなので防いでいない）
@@ -158,7 +159,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - **DB の時刻は UTC。** 照会の「今日」は `date({timezone: 'Asia/Tokyo'})` で取る。引数の無い `date()`・`datetime()`・`localdatetime()` を読み取りのスキルの照会に書くと試験で落ちる。試験の側の「今日」は端末の日付（日本時間）なので、0 時から 9 時の間は DB の `date()` と 1 日ずれる
 - **サービスを出す事業所の所在地は、資源の側の拠点（`Service.siteAddress`）にある。** 機関の欄（`address`・`phone`・`checkedOn`）は窓口の機関にしか入っていない。電話は事業所には入っていない。資源の側の照会を書くときは、機関の欄だけを見ない
 - 資源の DB を読む試験（`tests/test_provider_search_resource_live.py`）は、資源の写しの中身に左右される（区域と事業所は照会で選ぶ）。写しを入れ替えて落ちたら、まず数え直す
-- **緊急時に Claude から禁忌を出せるのは、個人の側の DB（37687）が起きているときだけ。** 普段は止めているので、手元の緊急連絡カードと SOS の画面が先
+- **緊急時に Claude から禁忌を出せるのは、個人の側の DB（37687）が起きているときだけ。** 普段は止めているので、手元の緊急連絡カードが先（SOS の画面には禁忌も連絡先も出ない。台帳 G-117）
 - **開かないフォルダ**：`neo4j_data/`・`neo4j_backup/`・`neo4j_livelihood_*`・`.quarantine/`。`.env`・`~/.config/nest/` の中身は読まない
 - **DB を使う試験は試験用の DB で**。受付の検証やゲートを変えたら、その報告で DB を使う試験を流す許可を求める（5420ca1 で既存の試験の準備が止まり、流さずに先へ進んで見つかるのが遅れた。journal に記録）
 - `docker compose down` だけでは試験用の DB は止まらない（profile "test"）。`stop neo4j-test` も打つ
@@ -175,7 +176,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 - A：河原さんの指示を待つ。「黙って落とす不備」の修正は一区切り。次は、段階 L の再開か、下の「終了予定・終了・開始前の表示の確かめ」か
 - B：`docs/MANUAL.md` を、新しい Mac（または新しい利用者）で上から通して確かめる。初めて使う人に読んでもらう
-- B：練習用の DB から実データの DB に切り替える手順を決める（台帳 G-116 の 6。練習用の印のある DB に実データを入れると、Claude が読めてしまう）
+- A：`emergency-protocol` を claude.ai に上げ直す（main に入った後。SOS の画面を案内しない版。台帳 G-117）
+- B：実データの DB への切り替え：進め方は決まった（甲＝事業者向けの契約の形を先に決め、Claude を入口にして始める。2026-12-23 河原さん。`docs/proposals/2026-12-23-switch-to-real-db.md`）。DB を分ける作り（同 §3）は、契約の見通しが立ってから。それまで実データは入れない
 - B：終了予定・終了・開始前の区分の表示を、会話で確かめる（試走の DB にその登録のある本人が要る。架空の本人を職員がゲートで入れるか、別の方法にするかは河原さんが決める）
 - B：資源の写しを入れ替えたら、下に区を持つ市に直接置かれた事業所の数を数え直す（台帳 G-111。今は 0 件）
 - B：段階 L の再開。河原さんの指示を待つ。試走の DB の残りの片づけを決めるなら、手順（手で入れた本人の仮名の一覧の確かめ → `backup.py dump` → 試しの実行の件数 → 河原さんが消す）を道具にする

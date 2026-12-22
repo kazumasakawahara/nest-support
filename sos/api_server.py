@@ -134,7 +134,7 @@ async def send_line_message(message: str) -> bool:
 # N-28（ADR-001 D11-3、external-api NEXT-05）：LINE に送るのは SOS・誰のことか（仮名）・位置・確かめる先だけ。
 # 電話・禁忌・実名・キーパーソンの名前は送らない。文を作るのに DB を読まない。
 DISPLAY_CODE = re.compile(r"C-[%s]{6}" % DISPLAY_ALPHABET)
-CONFIRM_LINE = "📇 連絡先と注意することは、手元の緊急連絡カードと SOS の画面で確かめてください"
+CONFIRM_LINE = "📇 連絡先と注意することは、手元の緊急連絡カードで確かめてください"
 
 
 def create_sos_message(
