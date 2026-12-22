@@ -157,6 +157,31 @@ def test_resilience_role_query_starts_from_the_roles():
     assert "役割が 0 件のとき）" not in text and "登録済みの役割" in text and "今の担い手の登録なし" in text
 
 
+def test_current_people_and_involvements_are_not_filtered_by_a_missing_end_date():
+    """今の続柄・今の関わりを出す照会は、終了日の記入が無いことで絞らない（終了予定を落とす）。終わり方が未確認の関わりも落とさない。
+    代わりの候補は所在（LOCATED_IN）でも探し、全体の件数を返す（2026-12-22 河原さん）。"""
+    skills = ("emergency-protocol", "visit-prep", "neo4j-support-db", "data-quality-agent", "provider-search", "ecomap-generator",
+              "onboarding-wizard")
+    for skill in skills:
+        for _, side, q in _queries(skill):
+            flat = " ".join(q.split())
+            wheres = re.findall(r"\bWHERE\b(.*?)(?=\b(?:OPTIONAL|MATCH|WITH|RETURN|ORDER)\b|$)", flat)  # 絞り込みの句だけを見る
+            for w in wheres:
+                assert not re.search(r"\b(rt|pf)\.until IS NULL(?! OR)", w), (skill, w)
+                assert not re.search(r"\bi\.endDate IS NULL(?! OR)", w), (skill, w)
+                assert "howEnded = 'Ongoing'" not in w, (skill, w)
+            if side == "personal" and re.search(r"\b(until|endDate) (>|<=) ", flat):
+                assert "date({timezone: 'Asia/Tokyo'})" in flat, (skill, flat[:80])
+    resource = [" ".join(q.split()) for _, side, q in _queries("provider-search") if side == "resource"]
+    [candidates] = [q for q in resource if "$serviceType" in q]
+    assert "LOCATED_IN" in candidates and "SERVES" in candidates and "foundBy" in candidates and "$orgIds" in candidates
+    assert "s.serviceTypeName = $serviceType" not in candidates
+    assert not [q for q in resource if re.search(r"LIMIT \$limit", q)]  # 切るときは全体の件数（total）を返す
+    assert len([q for q in resource if "size(found) AS total" in q]) == 2
+    [mine] = [" ".join(q.split()) for _, side, q in _queries("provider-search") if side == "personal"]
+    assert mine.startswith("MATCH (c:Client {displayCode: $code})") and "OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)" in mine
+
+
 def test_the_checker_catches_old_queries():
     assert _problems("personal", "MATCH (c:Client {name: $name})-[:PROHIBITED]->(n:NgAction) RETURN n.action")
     assert _problems("personal", "MATCH (c:Client) SET c.status = 'Active'")

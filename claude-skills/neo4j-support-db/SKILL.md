@@ -88,11 +88,16 @@ RETURN collect(DISTINCT {name: cd.name, diagnosisDate: cd.diagnosisDate, status:
 
 ```cypher
 MATCH (p:Person)-[rt:RELATED_TO]->(c:Client {displayCode: $code})
-WHERE rt.status IN ['Active', 'Pending'] AND rt.until IS NULL
+WITH p, rt, date({timezone: 'Asia/Tokyo'}) AS today
+WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
 RETURN p.personId AS personId, rt.kind AS kind, rt.rank AS rank, rt.certainty AS certainty, rt.status AS status,
-       rt.evidenceRecordIds AS evidenceRecordIds
+       CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 'NotStarted'
+            WHEN rt.until IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS state,
+       rt.since AS since, rt.until AS until, rt.evidenceRecordIds AS evidenceRecordIds
 ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 ELSE 1 END, rt.rank
 ```
+
+「今日」は日本の日付（`Asia/Tokyo`）。終わった続柄（`until` が今日以前）は出さない。`state` が `ContinuingUntil` なら「終了予定あり（`until` の日付）」、`NotStarted` なら「開始前（`since` の日付）」と添える。
 
 ### 6. 関わっている機関・後見
 
@@ -101,13 +106,22 @@ MATCH (i:Involvement)-[:CONCERNS]->(c:Client {displayCode: $code})
 WHERE i.status IN ['Active', 'Pending']
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
 OPTIONAL MATCH (p:Person)-[:HAS_INVOLVEMENT]->(i)
+WITH i, o, p, date({timezone: 'Asia/Tokyo'}) AS today
+WITH i, o, p,
+     CASE WHEN i.howEnded IN ['Lapsed', 'DeclinedByPerson', 'EndedByAgency', 'Transitioned']
+               OR (i.endDate IS NOT NULL AND i.endDate <= today) THEN 'Ended'
+          WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
+          WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
+          WHEN i.endDate IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS state
 RETURN i.involvementId AS id, i.kind AS kind, i.guardianshipType AS guardianshipType, i.serviceTypeName AS service,
-       i.howEnded AS howEnded, i.certainty AS certainty, i.inferenceBasis AS inferenceBasis, i.startDate AS startDate,
+       state, i.howEnded AS howEnded, i.certainty AS certainty, i.inferenceBasis AS inferenceBasis, i.startDate AS startDate,
        i.endDate AS endDate, i.status AS status, o.orgId AS orgId, p.personId AS personId
-ORDER BY i.kind
+ORDER BY CASE state WHEN 'Ended' THEN 1 ELSE 0 END, i.kind
 ```
 
-機関の名前は資源の側から引く（`orgId` が無い関わりは「機関未確定」と出す）。
+終わった関わりも返す（後に並ぶ）。`state` で書き分ける：`Ended` は「終了」として今の関わりと分けて出す（終わり方が終了、または `endDate` が今日以前）、`ContinuingUntil` は「終了予定あり（日付）」、`NotStarted` は「開始前（日付）」、`UnknownEnd` は「終わったかどうか未確認」。
+
+機関の名前は資源の側から引く（`orgId` も `personId` も無い関わりは「機関未確定」と出す。資源の側から名前が返らない `orgId` は「名前は資源の側に無い（orgId …）」と書く）。
 
 ```cypher-resource
 MATCH (o:Organization)

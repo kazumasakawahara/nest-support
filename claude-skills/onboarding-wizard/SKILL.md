@@ -43,56 +43,123 @@ description: 新しい本人の初回面接で、7 本の柱に沿って聞き�
 
 ## 登録の状況を見る照会
 
-### 1. 柱ごとの件数と確認
+### 1. 項目ごとの件数（確定と未確定を分ける）と確認
 
 ```cypher
 MATCH (c:Client {displayCode: $code})
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (c)-[:HAS_HISTORY]->(h:LifeHistory) WHERE h.status IN ['Active', 'Pending']
-WITH c, count(DISTINCT h) AS history
+WITH c, today, sum(CASE WHEN h.status = 'Active' THEN 1 ELSE 0 END) AS hA, sum(CASE WHEN h.status = 'Pending' THEN 1 ELSE 0 END) AS hP
+WITH c, today, {active: hA, pending: hP} AS history
 OPTIONAL MATCH (c)-[:HAS_WISH]->(w:Wish) WHERE w.status IN ['Active', 'Pending']
-WITH c, history, count(DISTINCT w) AS wishes
-OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
-WITH c, history, wishes, count(DISTINCT n) AS ngActions
+WITH c, today, history, sum(CASE WHEN w.status = 'Active' THEN 1 ELSE 0 END) AS wA, sum(CASE WHEN w.status = 'Pending' THEN 1 ELSE 0 END) AS wP
+WITH c, today, history, {active: wA, pending: wP} AS wishes
+UNWIND ['LifeThreatening', 'Panic', 'Discomfort'] AS level
+OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction {riskLevel: level}) WHERE n.status IN ['Active', 'Pending']
+WITH c, today, history, wishes, level, sum(CASE WHEN n.status = 'Active' THEN 1 ELSE 0 END) AS nA, sum(CASE WHEN n.status = 'Pending' THEN 1 ELSE 0 END) AS nP
+WITH c, today, history, wishes, collect({riskLevel: level, active: nA, pending: nP}) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status IN ['Active', 'Pending']
-WITH c, history, wishes, ngActions, count(DISTINCT p) AS carePreferences
+WITH c, today, history, wishes, ngActions, sum(CASE WHEN p.status = 'Active' THEN 1 ELSE 0 END) AS pA, sum(CASE WHEN p.status = 'Pending' THEN 1 ELSE 0 END) AS pP
+WITH c, today, history, wishes, ngActions, {active: pA, pending: pP} AS carePreferences
 OPTIONAL MATCH (c)-[:HAS_CONDITION]->(cd:Condition) WHERE cd.status IN ['Active', 'Pending']
-WITH c, history, wishes, ngActions, carePreferences, count(DISTINCT cd) AS conditions
-OPTIONAL MATCH (k:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c) WHERE rt.status IN ['Active', 'Pending']
-WITH c, history, wishes, ngActions, carePreferences, conditions, count(DISTINCT k) AS keyPersons
+WITH c, today, history, wishes, ngActions, carePreferences, sum(CASE WHEN cd.status = 'Active' THEN 1 ELSE 0 END) AS cdA, sum(CASE WHEN cd.status = 'Pending' THEN 1 ELSE 0 END) AS cdP
+WITH c, today, history, wishes, ngActions, carePreferences, {active: cdA, pending: cdP} AS conditions
+OPTIONAL MATCH (:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c) WHERE rt.status IN ['Active', 'Pending']
+WITH c, today, history, wishes, ngActions, carePreferences, conditions,
+     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtA,
+     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtP,
+     sum(CASE WHEN rt.until <= today THEN 1 ELSE 0 END) AS rtE
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, {active: rtA, pending: rtP, ended: rtE} AS keyPersons
+OPTIONAL MATCH (:Person)-[rt:RELATED_TO {kind: 'PrimaryDoctor'}]->(c) WHERE rt.status IN ['Active', 'Pending']
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons,
+     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtA,
+     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtP,
+     sum(CASE WHEN rt.until <= today THEN 1 ELSE 0 END) AS rtE
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, {active: rtA, pending: rtP, ended: rtE} AS primaryDoctors
 OPTIONAL MATCH (c)-[:HAS_CERTIFICATE]->(ct:Certificate) WHERE ct.status IN ['Active', 'Pending']
-WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, count(DISTINCT ct) AS certificates
-OPTIONAL MATCH (g:Involvement)-[:CONCERNS]->(c) WHERE g.status IN ['Active', 'Pending']
-  AND g.kind IN ['Guardianship', 'AgencyContract']
-WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, certificates, count(DISTINCT g) AS legal
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, ct.type AS ctType, sum(CASE WHEN ct.status = 'Active' THEN 1 ELSE 0 END) AS ctA, sum(CASE WHEN ct.status = 'Pending' THEN 1 ELSE 0 END) AS ctP
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors,
+     collect(CASE WHEN ctType IS NULL THEN NULL ELSE {type: ctType, active: ctA, pending: ctP} END) AS certificates
 OPTIONAL MATCH (r:CareRole)-[:ROLE_FOR]->(c) WHERE r.status IN ['Active', 'Pending']
-WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, certificates, legal, count(DISTINCT r) AS careRoles
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, sum(CASE WHEN r.status = 'Active' THEN 1 ELSE 0 END) AS rA, sum(CASE WHEN r.status = 'Pending' THEN 1 ELSE 0 END) AS rP
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, {active: rA, pending: rP} AS careRoles
 OPTIONAL MATCH (c)-[:RECEIVES]->(pa:PublicAssistance) WHERE pa.status IN ['Active', 'Pending']
-WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, certificates, legal, careRoles,
-     count(DISTINCT pa) AS assistance
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, pa.type AS paType,
+     sum(CASE WHEN pa.status = 'Active' AND (pa.endDate IS NULL OR pa.endDate > today) THEN 1 ELSE 0 END) AS paA,
+     sum(CASE WHEN pa.status = 'Pending' AND (pa.endDate IS NULL OR pa.endDate > today) THEN 1 ELSE 0 END) AS paP,
+     sum(CASE WHEN pa.endDate <= today THEN 1 ELSE 0 END) AS paE
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles,
+     collect(CASE WHEN paType IS NULL THEN NULL ELSE {type: paType, active: paA, pending: paP, ended: paE} END) AS assistance
 OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c) WHERE i.status IN ['Active', 'Pending']
-WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, certificates, legal, careRoles, assistance,
-     count(DISTINCT i) AS involvements
+WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, i,
+     CASE WHEN i IS NULL THEN NULL
+          WHEN i.howEnded IN ['Lapsed', 'DeclinedByPerson', 'EndedByAgency', 'Transitioned']
+               OR (i.endDate IS NOT NULL AND i.endDate <= today) THEN 'Ended'
+          WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
+          WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
+          WHEN i.endDate IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS istate
+WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, i.kind AS iKind, i.guardianshipType AS gType,
+     sum(CASE WHEN istate <> 'Ended' AND i.status = 'Active' THEN 1 ELSE 0 END) AS iA,
+     sum(CASE WHEN istate <> 'Ended' AND i.status = 'Pending' THEN 1 ELSE 0 END) AS iP,
+     sum(CASE WHEN istate = 'UnknownEnd' THEN 1 ELSE 0 END) AS iU,
+     sum(CASE WHEN istate = 'Ended' THEN 1 ELSE 0 END) AS iE
+WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance,
+     collect(CASE WHEN iKind IS NULL THEN NULL ELSE {kind: iKind, guardianshipType: gType, active: iA, pending: iP,
+             unknownEnd: iU, ended: iE} END) AS involvements
 OPTIONAL MATCH (v:Review)-[:ABOUT]->(c) WHERE v.status = 'Active'
-RETURN history, wishes, ngActions, carePreferences, conditions, keyPersons, certificates, legal, careRoles, assistance,
-       involvements, collect(DISTINCT v.domain) AS reviewed
+WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, involvements, v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt,
+     collect(DISTINCT v.informantKind) AS informantKinds
+RETURN c.displayCode AS code, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, involvements,
+       collect(CASE WHEN domain IS NULL THEN NULL ELSE {domain: domain, lastReviewedAt: lastReviewedAt,
+               informantKinds: informantKinds} END) AS reviews
 ```
 
-### 2. 未確定（承認を待っている）の数
+**0 行は「仮名が見つからない」。** チェックリストを作らず、そう伝える。「今日」は日本の日付（`Asia/Tokyo`）。
+
+- どの項目も、確定（`active`）と未確定（`pending`。職員の承認を待っている）を分けて返す。**未確定だけの項目は「聞いた（未確定 … 件。承認がまだ）」と書き、確定と同じに扱わない**
+- `ngActions` は危険度ごと（生命に関わる・パニックを招く・不快・ストレス）に、0 件の危険度も返す。**危険度ごとに聞いたかどうかを書く。**「不快・ストレス」が 1 件あっても、「生命に関わる」が 0 件なら、そこは聞けていないかもしれない
+- `certificates` は種類ごと（療育手帳・身体障害者手帳・精神障害者保健福祉手帳・受給者証など）。返らなかった種類は登録が無い
+- `involvements` は種類（`kind`）ごと。後見は類型（`guardianshipType`）ごとに分かれる。医療の関わり（`Medical`）と主治医（`primaryDoctors`）は柱 3 に書く。`ended` は終わった関わり（終わり方が終了、または終了日が今日以前）で、「聞いた」に数えない。`unknownEnd` は終わったかどうか未確認の数（`active`・`pending` に含まれる）
+- `assistance` は種類ごと（年金・手当・生活保護など）。`ended` は終了日が今日以前のもの
+- `keyPersons`・`primaryDoctors` の `ended` は、終わった続柄（`until` が今日以前）。「聞いた」に数えない
+- `reviews` は、確認の記録の領域・最後に確かめた日・誰に聞いたか（本人・家族・機関）
+
+**0 件のときの書き分け：**
+
+| 項目 | 確認の領域 | 0 件で確認あり | 0 件で確認なし |
+|---|---|---|---|
+| 禁忌（`ngActions`。危険度の合計が 0） | `NgAction` | 確認済み（0 件）— 確認の日・誰に聞いたか | 🚨 未確認 |
+| 推奨ケア（`carePreferences`） | `CarePreference` | 同上 | 未確認 |
+| キーパーソン（`keyPersons`） | `KeyPerson` | 同上 | 🚨 未確認 |
+| 後見・任意代理（`involvements` の `Guardianship`・`AgencyContract`） | `Guardianship` | 同上 | 🚨 未確認 |
+| 手帳・受給者証（`certificates`） | `Certificate` | 同上 | 未確認 |
+| 親の担っている役割（`careRoles`） | `CareRole` | 同上 | 🚨 未確認 |
+| 生活の歴史・願い・特性・主治医・公的扶助・後見のほかの関わり | 領域が無い | — | **未確認（この項目は確認の記録を残せない）** |
+
+確認の領域は 6 つだけ（正典 `reviewDomain`）。領域が無い項目は、「無い」と聞いても確認の記録を残せないので、0 件のあいだは「未確認（この項目は確認の記録を残せない）」と書く。聞いた話そのもの（「母に聞くと、年金は受けていないと言った」）を事実の案にして残すよう、職員に伝える。
+
+### 2. 未確定の記録・支援記録の数
 
 ```cypher
-MATCH (n {status: 'Pending'})
-WHERE (n)-[:ABOUT]->(:Client {displayCode: $code})
-   OR (:Client {displayCode: $code})-[:MUST_AVOID|REQUIRES|HAS_CONDITION|HAS_WISH|HAS_HISTORY|HAS_CERTIFICATE|RECEIVES]->(n)
+MATCH (n)-[:ABOUT]->(c:Client {displayCode: $code})
+WHERE n.status = 'Pending' AND (n:Record OR n:SupportLog)
 RETURN labels(n)[0] AS label, count(*) AS pending
 ```
+
+項目ごとの未確定の数は照会 1 が返す。ここは、承認を待っている記録・支援記録の数だけ。
 
 ## チェックリストの形
 
 ```text
 ## 初回面接チェックリスト：C-……
 ### 🚨 未確認（件数 0 で確認も無い。最優先で聞く）
-- 禁忌／キーパーソン／後見／親の担っている役割 ……
-### ✅ 聞いた（件数。未確定なら「未確定 …件」と添える）
+- 禁忌（危険度ごと）／キーパーソン／後見／親の担っている役割 ……
+### ✅ 聞いた（項目ごと・種類ごとの件数。未確定は「未確定 …件（承認がまだ）」と分けて書く）
+- 禁忌：生命に関わる …件／パニックを招く …件／不快・ストレス …件
+- 手帳・受給者証：種類ごと　後見：類型ごと　公的扶助：種類ごと　主治医・医療の関わり
+### 確認済み（0 件）— 確認の日・誰に聞いたか
+### 未確認（この項目は確認の記録を残せない）
+### 終わったもの（終わった関わり・終了した公的扶助・終わった続柄の件数。「聞いた」に数えない）
 ### 次の面接で聞くこと（柱 4〜7）
 ### 確認の記録を職員が作るもの（「無い」と聞いたもの。誰に聞いたか）
 ```
