@@ -15,6 +15,8 @@ description: 「もし親が倒れたら」を考え、親が担っている役�
 - 本人は仮名（`displayCode`）で呼ぶ。人は `personId` と続柄で示す（実名・電話は包みが返さない）
 - 役割の登録・代わりの担い手の結び付けは、このスキルではしない。親から聞き取った話は `narrative-extractor` の案にし、ゲートで書く
 - 役割（`CareRole`）が 0 件のとき、確認（`Review`、領域 `CareRole`）が無ければ「親の担っている役割は未確認」と出す。「役割なし」と書かない
+- 照会は絞らずに全部返し、区分（`state`・`performerState`・`verdict`）を付ける。区分は照会が返した値をそのまま使い、読み替えない
+- 未確定（`status` が `Pending`）の役割・人・関わりには「未確定」と添える
 
 ## 形（正典 v0.9 §4.3）
 
@@ -23,49 +25,234 @@ description: 「もし親が倒れたら」を考え、親が担っている役�
 (CareRole)-[:CAN_BE_PERFORMED_BY]->(Person) または (Involvement：機関の関わり)
 ```
 
+担い手（`PERFORMS`）は人からしか張れない。
+
 ## 手順
 
-1. 照会 1 で、親（続柄 `Parent`）と、親が担っている役割を見る
-2. 照会 2 で、役割ごとの代わりの担い手を見る
-3. 役割ごとに判定する
-   - ✅ **代わりあり**：`Active` の人か、続いている（`Ongoing`）`Active` の関わりが一つ以上
-   - ⚠️ **要確認**：代わりが未確定（`Pending`）だけ、または関わりの終わり方が未確認（`Unknown`）だけ
-   - 🚨 **代わりなし**：代わりが一つも無い
+1. 照会 1 で、親（続柄 `Parent`）の状況と、登録済みの役割の件数を見る。0 行なら「その仮名の本人は見つからない」と書いて止まる
+2. 照会 2 で、役割ごとの今の担い手・代わりの担い手・判定を見る
+3. 照会 3 で、役割の確認の状況を見る。**役割の件数にかかわらず必ず流す**
+4. 判定は照会 2 の `verdict` をそのまま使う
+   - ✅ **代わりあり**（`Covered`）：有効な代わりが一つ以上
+   - ⚠️ **要確認**（`NeedsCheck`）：有効な代わりは無く、要確認の代わりがある
+   - 🚨 **代わりなし**（`NotCovered`）：上のどちらでもない。代わりの登録が無い場合と、登録はあるが終了・無効・今の担い手と同じ人だけの場合がある
    - 頻度が足りるか（毎日の役割を週 1 の関わりで代われるか）は、DB から決めない。職員に確かめるよう書く
-4. **カバー率 ＝ 代わりありの役割の数 ÷ 役割の数**。要確認は代わりありに数えない
-5. 代わりなしの役割は、優先度（`priority`）の高い順に並べ、次の手を職員と相談する。事業所の候補探しは、資源の側の照会をまだ書き直していないので、今は職員が探す（provider-search の書き直しは N-27 の外）
+5. **カバー率 ＝ 代わりありの役割の数 ÷ 登録済みの役割の数**。要確認は代わりありに数えない。「登録済みの役割 … 件のうち」と必ず添える（登録されていない役割は数に入らない）。未確定の役割が入っていれば、その件数も添える
+6. 代わりなしの役割は、照会 2 の順（優先度 `priority` の高い順）に並べ、次の手を職員と相談する。事業所の候補は `provider-search`（資源の側。同じ区域で同じサービスを出している事業所）で探す
+
+### 区分の読み方
+
+親の状況（照会 1 の `parents[].state`）：
+
+| 値 | 書き方 |
+|---|---|
+| `Continuing` | 続いている |
+| `ContinuingUntil` | 続いている（終了予定あり。`until` の日付を添える） |
+| `Ended` | 終了（`until` が今日以前。日付を添える） |
+| `EndedNoDate` | 終了（日付の記入なし）。続柄は無効（`Inactive`）で、終了日が書かれていない |
+| `InactiveFutureEnd` | 続柄は無効だが終了日は先の日付（要確認。`until` の日付を添える） |
+
+`rejectedParents` は、人も続柄も無効で終了日の無い親の続柄（却下とみられる）の件数。中身は出さず、「無効の親の続柄 … 件（却下とみられる）」と件数だけ書く。
+
+今の担い手（照会 2 の `performerState`）：
+
+| 値 | 書き方 |
+|---|---|
+| `Performed` | 今の担い手あり（`performers` のうち `Continuing`・`ContinuingUntil` の人） |
+| `PerformerRelationEnded` | 担い手の続柄が終了（`PERFORMS` の終了日が未記入。要確認）。今の担い手に数えない |
+| `NoCurrentPerformer` | 今の担い手なし（登録された担い手は終了・無効・開始前だけ） |
+| `NotRecorded` | 今の担い手の登録なし。「誰もしていない」と書かない |
+
+担い手ごとの区分（`performers[].state`）と添え書き（`performers[].note`）。`relations` はその人の本人との続柄（`kind`・`status`・`since`・`until`）：
+
+| `state` | 今の担い手に数えるか | 書き方 |
+|---|---|---|
+| `Continuing` | 数える | 担い手 |
+| `ContinuingUntil` | 数える | 担い手（終了予定あり。`until` の日付を添える） |
+| `RelationEnded` | 数えない | 担い手の続柄が終了（`PERFORMS` の終了日が未記入。要確認）。本人との続柄がすべて終了か無効 |
+| `NotStarted` | 数えない | 開始前（`since` の日付を添える） |
+| `Ended` | 数えない | 終了（`until` が今日以前） |
+| `Invalid` | 数えない | 無効（却下か終了かは不明） |
+
+| `note` | 書き方 |
+|---|---|
+| `NoRelation` | 続柄の登録なし（担い手には数える） |
+| `ParentRelationEnded` | 要確認：親の続柄は終了か無効で、ほかの続柄が残っている |
+
+代わりの人（照会 2 の `people[].state`）。同じ人に続柄が複数あっても一人として返る：
+
+| 値 | 判定での扱い | 書き方 |
+|---|---|---|
+| `Valid` | 有効 | 代わり |
+| `Parent` | 要確認 | 代わりも親 |
+| `ParentRelationEnded` | 要確認 | 親の続柄が終了か無効（ほかの続柄は有効） |
+| `Pending` | 要確認 | 未確定 |
+| `NotStarted` | 要確認 | 開始前（続柄の `since` が明日以降。日付を添える） |
+| `NoRelation` | 要確認 | 本人との続柄の登録なし |
+| `SameAsPerformer` | 数えない | 今の担い手と同じ人（代わりから除いた） |
+| `RelationEnded` | 数えない | 以前の代わりは終了（続柄の `until` が今日以前） |
+| `RelationInactive` | 数えない | 続柄が無効（終了日の記入なし。`until` が先の日付なら、その日付を添えて要確認） |
+| `Invalid` | 数えない | 無効（却下か終了かは不明） |
+
+`people[].plannedEnds` が空でなければ、「終了予定あり」とその日付を添える（続いている続柄の、先の日付の `until`）。
+
+代わりの関わり（照会 2 の `involvements[].state`）：
+
+| 値 | 判定での扱い | 書き方 |
+|---|---|---|
+| `Valid` | 有効 | 代わり（`endDate` が先の日付なら「終了予定あり」と添える） |
+| `NotStarted` | 要確認 | 開始前（`startDate` が明日以降。日付を添える） |
+| `UnknownEnd` | 要確認 | 終わり方が未確認 |
+| `Pending` | 要確認 | 未確定 |
+| `Ended` | 数えない | 以前の代わりは終了（終わり方 `howEnded` か、`endDate` が今日以前） |
+| `Invalid` | 数えない | 無効（却下か終了かは不明） |
+
+代わりなしの役割には、`endedSubstitutes`（終了と分かる代わりの数）が 1 以上なら「以前の代わりは終了」、`invalidSubstitutes` が 1 以上なら「無効の代わりあり（却下か終了かは不明）」、`sameAsPerformer` が 1 以上なら「今の担い手と同じ人が代わりに登録されている」と添える。
 
 ## 照会
 
-### 1. 親と、親が担っている役割
+「今日」は日本の日付（`Asia/Tokyo`）で決める。
+
+### 1. 親の状況と、登録済みの役割の件数
 
 ```cypher
 MATCH (c:Client {displayCode: $code})
-OPTIONAL MATCH (parent:Person)-[rt:RELATED_TO {kind: 'Parent'}]->(c) WHERE rt.status IN ['Active', 'Pending']
-WITH c, collect(DISTINCT {personId: parent.personId, until: rt.until}) AS parents
-OPTIONAL MATCH (doer:Person)-[pf:PERFORMS]->(r:CareRole)-[:ROLE_FOR]->(c)
-  WHERE r.status IN ['Active', 'Pending'] AND pf.until IS NULL
-RETURN parents, collect(DISTINCT {careRoleId: r.careRoleId, name: r.name, frequency: r.frequency, priority: r.priority,
-       status: r.status, performedBy: doer.personId}) AS roles
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
+OPTIONAL MATCH (parent:Person)-[rt:RELATED_TO {kind: 'Parent'}]->(c)
+WITH c, parent, rt,
+     CASE WHEN parent IS NULL THEN null
+          WHEN rt.until IS NOT NULL AND rt.until <= today THEN 'Ended'
+          WHEN rt.status = 'Inactive' AND parent.status = 'Inactive' AND rt.until IS NULL THEN 'Rejected'
+          WHEN rt.status = 'Inactive' AND rt.until IS NOT NULL THEN 'InactiveFutureEnd'
+          WHEN rt.status = 'Inactive' THEN 'EndedNoDate'
+          WHEN rt.until IS NOT NULL THEN 'ContinuingUntil'
+          ELSE 'Continuing' END AS state
+WITH c,
+     collect(CASE WHEN state IS NULL OR state = 'Rejected' THEN null
+                  ELSE {personId: parent.personId, state: state, status: rt.status, personStatus: parent.status,
+                        since: rt.since, until: rt.until} END) AS parents,
+     sum(CASE WHEN state = 'Rejected' THEN 1 ELSE 0 END) AS rejectedParents
+OPTIONAL MATCH (r:CareRole)-[:ROLE_FOR]->(c)
+RETURN c.displayCode AS code, parents, rejectedParents,
+       sum(CASE WHEN r.status IN ['Active', 'Pending'] THEN 1 ELSE 0 END) AS roles,
+       sum(CASE WHEN r.status = 'Pending' THEN 1 ELSE 0 END) AS pendingRoles,
+       sum(CASE WHEN r.status = 'Inactive' THEN 1 ELSE 0 END) AS inactiveRoles
 ```
 
-### 2. 役割ごとの代わりの担い手
+`roles` は登録済み（`Active`・`Pending`）の役割の件数、`pendingRoles` はそのうち未確定の件数、`inactiveRoles` は無効の役割の件数（診断に入れない。件数だけ書く）。
+
+### 2. 役割ごとの今の担い手・代わりの担い手・判定
 
 ```cypher
 MATCH (r:CareRole)-[:ROLE_FOR]->(c:Client {displayCode: $code})
 WHERE r.status IN ['Active', 'Pending']
+WITH r, c, date({timezone: 'Asia/Tokyo'}) AS today
+OPTIONAL MATCH (doer:Person)-[pf:PERFORMS]->(r)
+OPTIONAL MATCH (doer)-[dr:RELATED_TO]->(c)
+WITH r, c, today, doer, pf,
+     collect(CASE WHEN dr IS NULL THEN null
+                  ELSE {kind: dr.kind, status: dr.status, since: dr.since, until: dr.until} END) AS drelations,
+     count(dr) AS drels,
+     sum(CASE WHEN dr.status IN ['Active', 'Pending'] AND (dr.until IS NULL OR dr.until > today) THEN 1 ELSE 0 END) AS dlive,
+     sum(CASE WHEN dr.kind = 'Parent' AND (dr.status = 'Inactive' OR dr.until <= today) THEN 1 ELSE 0 END) AS dgoneParents
+WITH r, c, today, doer, pf, drelations,
+     CASE WHEN doer IS NULL THEN null
+          WHEN pf.until IS NOT NULL AND pf.until <= today THEN 'Ended'
+          WHEN doer.status = 'Inactive' THEN 'Invalid'
+          WHEN pf.since IS NOT NULL AND pf.since > today THEN 'NotStarted'
+          WHEN drels > 0 AND dlive = 0 THEN 'RelationEnded'
+          WHEN pf.until IS NOT NULL THEN 'ContinuingUntil'
+          ELSE 'Continuing' END AS dstate,
+     CASE WHEN doer IS NULL THEN null
+          WHEN drels = 0 THEN 'NoRelation'
+          WHEN dlive > 0 AND dgoneParents > 0 THEN 'ParentRelationEnded'
+          ELSE null END AS dnote
+WITH r, c, today,
+     collect(CASE WHEN doer IS NULL THEN null
+                  ELSE {personId: doer.personId, state: dstate, note: dnote, status: doer.status, since: pf.since, until: pf.until,
+                        relations: drelations} END) AS performers,
+     collect(DISTINCT CASE WHEN dstate IN ['Continuing', 'ContinuingUntil'] THEN doer.personId END) AS currentIds,
+     count(pf) AS performerLinks,
+     sum(CASE WHEN dstate = 'RelationEnded' THEN 1 ELSE 0 END) AS relationEndedPerformers
+WITH r, c, today, performers, currentIds,
+     CASE WHEN size(currentIds) > 0 THEN 'Performed'
+          WHEN performerLinks = 0 THEN 'NotRecorded'
+          WHEN relationEndedPerformers > 0 THEN 'PerformerRelationEnded'
+          ELSE 'NoCurrentPerformer' END AS performerState
 OPTIONAL MATCH (r)-[:CAN_BE_PERFORMED_BY]->(p:Person)
+WITH DISTINCT r, c, today, performers, currentIds, performerState, p
 OPTIONAL MATCH (p)-[rt:RELATED_TO]->(c)
+WITH r, c, today, performers, currentIds, performerState, p,
+     collect(CASE WHEN rt IS NULL THEN null
+                  ELSE {kind: rt.kind, status: rt.status, since: rt.since, until: rt.until} END) AS relations,
+     collect(CASE WHEN rt.status IN ['Active', 'Pending'] AND rt.until > today THEN rt.until END) AS plannedEnds,
+     count(rt) AS rels,
+     sum(CASE WHEN rt.until IS NOT NULL AND rt.until <= today THEN 1 ELSE 0 END) AS endedRels,
+     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until > today) AND (rt.since IS NULL OR rt.since <= today)
+              THEN 1 ELSE 0 END) AS activeRels,
+     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until > today) AND (rt.since IS NULL OR rt.since <= today)
+              THEN 1 ELSE 0 END) AS pendingRels,
+     sum(CASE WHEN rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today) AND rt.since > today
+              THEN 1 ELSE 0 END) AS futureRels,
+     sum(CASE WHEN rt.kind = 'Parent' AND rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
+              THEN 1 ELSE 0 END) AS parentRels,
+     sum(CASE WHEN rt.kind = 'Parent' AND (rt.status = 'Inactive' OR rt.until <= today) THEN 1 ELSE 0 END) AS goneParentRels
+WITH r, c, today, performers, performerState, p, relations, plannedEnds,
+     CASE WHEN p IS NULL THEN null
+          WHEN p.personId IN currentIds THEN 'SameAsPerformer'
+          WHEN p.status = 'Inactive' THEN 'Invalid'
+          WHEN rels = 0 THEN 'NoRelation'
+          WHEN activeRels + pendingRels + futureRels = 0 AND endedRels > 0 THEN 'RelationEnded'
+          WHEN activeRels + pendingRels + futureRels = 0 THEN 'RelationInactive'
+          WHEN p.status = 'Pending' OR (activeRels = 0 AND pendingRels > 0) THEN 'Pending'
+          WHEN activeRels = 0 THEN 'NotStarted'
+          WHEN parentRels > 0 THEN 'Parent'
+          WHEN goneParentRels > 0 THEN 'ParentRelationEnded'
+          ELSE 'Valid' END AS pstate
+WITH r, today, performers, performerState,
+     collect(CASE WHEN p IS NULL THEN null
+                  ELSE {personId: p.personId, state: pstate, status: p.status, relations: relations,
+                        plannedEnds: plannedEnds} END) AS people,
+     sum(CASE WHEN pstate = 'Valid' THEN 1 ELSE 0 END) AS validPeople,
+     sum(CASE WHEN pstate IN ['Parent', 'ParentRelationEnded', 'Pending', 'NotStarted', 'NoRelation'] THEN 1 ELSE 0 END) AS checkPeople,
+     sum(CASE WHEN pstate = 'RelationEnded' THEN 1 ELSE 0 END) AS endedPeople,
+     sum(CASE WHEN pstate IN ['Invalid', 'RelationInactive'] THEN 1 ELSE 0 END) AS invalidPeople,
+     sum(CASE WHEN pstate = 'SameAsPerformer' THEN 1 ELSE 0 END) AS samePeople
 OPTIONAL MATCH (r)-[:CAN_BE_PERFORMED_BY]->(i:Involvement)
+WITH DISTINCT r, today, performers, performerState, people, validPeople, checkPeople, endedPeople, invalidPeople, samePeople, i
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
-RETURN r.careRoleId AS id, r.name AS role, r.frequency AS frequency, r.priority AS priority,
-       collect(DISTINCT {personId: p.personId, kind: rt.kind, status: p.status}) AS people,
-       collect(DISTINCT {kind: i.kind, service: i.serviceTypeName, howEnded: i.howEnded, status: i.status,
-                         orgId: o.orgId}) AS involvements
-ORDER BY CASE r.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END
+WITH r, today, performers, performerState, people, validPeople, checkPeople, endedPeople, invalidPeople, samePeople, i,
+     collect(DISTINCT o.orgId) AS orgIds
+WITH r, performers, performerState, people, validPeople, checkPeople, endedPeople, invalidPeople, samePeople, i, orgIds,
+     CASE WHEN i IS NULL THEN null
+          WHEN i.howEnded IN ['Lapsed', 'DeclinedByPerson', 'EndedByAgency', 'Transitioned']
+               OR (i.endDate IS NOT NULL AND i.endDate <= today) THEN 'Ended'
+          WHEN i.status = 'Inactive' THEN 'Invalid'
+          WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
+          WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
+          WHEN i.status = 'Pending' THEN 'Pending'
+          ELSE 'Valid' END AS istate
+WITH r, performers, performerState, people, validPeople, checkPeople, endedPeople, invalidPeople, samePeople,
+     collect(CASE WHEN i IS NULL THEN null
+                  ELSE {involvementId: i.involvementId, state: istate, kind: i.kind, service: i.serviceTypeName,
+                        howEnded: i.howEnded, status: i.status, startDate: i.startDate, endDate: i.endDate,
+                        orgIds: orgIds} END) AS involvements,
+     sum(CASE WHEN istate = 'Valid' THEN 1 ELSE 0 END) AS validInvolvements,
+     sum(CASE WHEN istate IN ['NotStarted', 'UnknownEnd', 'Pending'] THEN 1 ELSE 0 END) AS checkInvolvements,
+     sum(CASE WHEN istate = 'Ended' THEN 1 ELSE 0 END) AS endedInvolvements,
+     sum(CASE WHEN istate = 'Invalid' THEN 1 ELSE 0 END) AS invalidInvolvements
+RETURN r.careRoleId AS id, r.name AS role, r.frequency AS frequency, r.priority AS priority, r.status AS status,
+       performerState, performers, people, involvements,
+       CASE WHEN validPeople + validInvolvements > 0 THEN 'Covered'
+            WHEN checkPeople + checkInvolvements > 0 THEN 'NeedsCheck'
+            ELSE 'NotCovered' END AS verdict,
+       endedPeople + endedInvolvements AS endedSubstitutes,
+       invalidPeople + invalidInvolvements AS invalidSubstitutes,
+       samePeople AS sameAsPerformer
+ORDER BY CASE r.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, role
 ```
 
-機関の名前：
+機関の名前（`involvements[].orgIds` をまとめて渡す）：
 
 ```cypher-resource
 MATCH (o:Organization)
@@ -73,7 +260,9 @@ WHERE o.orgId IN $orgIds
 RETURN o.orgId AS orgId, o.name AS name
 ```
 
-### 3. 確認の状況（役割が 0 件のとき）
+渡した `orgId` のうち返らなかったものは、「名前は資源の側に無い（orgId …）」と書く。黙って省かない。
+
+### 3. 確認の状況（役割の件数にかかわらず必ず流す）
 
 ```cypher
 MATCH (v:Review {domain: 'CareRole'})-[:ABOUT]->(c:Client {displayCode: $code})
@@ -81,15 +270,18 @@ WHERE v.status = 'Active'
 RETURN max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS informantKinds
 ```
 
+`lastReviewedAt` が空なら「役割の洗い出しは未確認」と書く。役割が登録されていても、洗い出しが済んでいるとは限らない。
+
 ## 報告の形
 
 ```text
 ## 親なき後の診断：C-……
-### 親の状況（続柄と人の ID。記録にあることだけ）
+### 親の状況（続柄と人の ID。記録にあることだけ。終了・終了予定は日付を添える。無効の親の続柄は件数だけ）
+### 役割の確認の状況（最後に確かめた日と、誰から聞いたか。無ければ「役割の洗い出しは未確認」）
 ### 役割ごとの代わり
 | 役割 | 頻度 | 優先度 | 今の担い手 | 代わり | 判定 |
-### カバー率：…%（代わりあり … ／ 役割 …。要確認 … は数えていない）
-### 🚨 代わりなしの役割（優先度の順）
+### カバー率：…%（登録済みの役割 … 件のうち、代わりあり … 件。要確認 … 件は数えていない。未確定の役割 … 件を含む）
+### 🚨 代わりなしの役割（優先度の順。以前の代わりは終了・無効の代わりあり・今の担い手と同じ人、を添える）
 ### 次にすること（職員と相談。頻度が足りるかの確認を含む）
 ```
 
@@ -101,4 +293,4 @@ RETURN max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS
 
 ## 関連スキル
 
-`emergency-protocol`、`neo4j-support-db`、`ecomap-generator`（支える人の図）
+`emergency-protocol`、`neo4j-support-db`、`ecomap-generator`（支える人の図）、`provider-search`（代わりの事業所の候補）

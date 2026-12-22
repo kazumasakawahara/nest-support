@@ -138,6 +138,25 @@ def test_insight_overview_starts_from_every_client():
     assert "'NeverRecorded'" in flat and "'NoRecentLog'" in flat
 
 
+def test_resilience_role_query_starts_from_the_roles():
+    """役割の照会は役割を起点にし、担い手（PERFORMS）と代わりは OPTIONAL で足す。担い手の無い役割・終わった役割を落とさず、
+    判定は照会の中で返す。確認の記録は役割の件数にかかわらず流す（2026-12-22 河原さん）。"""
+    queries = [" ".join(q.split()) for _, side, q in _queries("resilience-checker") if side == "personal"]
+    assert not [q for q in queries if "pf.until IS NULL" in q]
+    for q in queries:
+        for m in re.finditer(r"PERFORMS", q):
+            assert q[:m.start()].rsplit("MATCH", 1)[0].rstrip().endswith("OPTIONAL"), q
+    [roles] = [q for q in queries if "CAN_BE_PERFORMED_BY" in q]
+    assert roles.startswith("MATCH (r:CareRole)-[:ROLE_FOR]->(c:Client {displayCode: $code}) WHERE r.status IN ['Active', 'Pending']")
+    for word in ("'Covered'", "'NeedsCheck'", "'NotCovered'", "'NotRecorded'", "'NoCurrentPerformer'", "'SameAsPerformer'",
+                 "'PerformerRelationEnded'", "'ParentRelationEnded'", "'NotStarted'"):
+        assert word in roles, word
+    [parents] = [q for q in queries if "kind: 'Parent'" in q]
+    assert "'InactiveFutureEnd'" in parents
+    text = (REPO / "claude-skills" / "resilience-checker" / "SKILL.md").read_text(encoding="utf-8")
+    assert "役割が 0 件のとき）" not in text and "登録済みの役割" in text and "今の担い手の登録なし" in text
+
+
 def test_the_checker_catches_old_queries():
     assert _problems("personal", "MATCH (c:Client {name: $name})-[:PROHIBITED]->(n:NgAction) RETURN n.action")
     assert _problems("personal", "MATCH (c:Client) SET c.status = 'Active'")
