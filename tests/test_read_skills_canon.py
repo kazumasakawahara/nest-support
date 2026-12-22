@@ -25,14 +25,15 @@ RELS = set(P["relationships"])
 PROPS = set(P["commonRequired"]) | {k for n in P["nodes"].values() for k in n["required"] + n["optional"]} | \
     {k for r in P["relationships"].values() for k in r["required"] + r["optional"]}
 # 資源の側のうち nest が読むもの（tsunagu-net の正典 §5。2026-11-06 に照らした。読むだけ）
-RESOURCE_LABELS = {"Organization", "OrgName", "Area", "Service"}
-RESOURCE_RELS = {"HAS_NAME", "PART_OF", "SERVES", "PROVIDES", "LOCATED_IN"}
+RESOURCE_LABELS = {"Organization", "OrgName", "Area", "Service", "ImportRun"}
+RESOURCE_RELS = {"HAS_NAME", "PART_OF", "SERVES", "PROVIDES", "LOCATED_IN", "IMPORTED_BY"}
 RESOURCE_PROPS = {"orgId", "name", "kind", "status", "corporateName", "address", "phone", "wamnetOfficeNo", "kaigoOfficeNo",
                   "sourceUrl", "checkedOn", "inactiveOn", "locatedAreaCode", "alsoKinds", "authorityLevel",
                   "orgNameId", "validFrom", "validTo", "determinedBy",
                   "serviceId", "sourceSystem", "officeNo", "serviceTypeCode", "serviceTypeName", "capacity",
                   "designationDate", "siteName", "siteAddress", "designatedBy",
-                  "areaCode", "level", "basis", "partOfArea"}
+                  "areaCode", "level", "basis", "partOfArea",
+                  "retrievedAt"}
 WRITE = re.compile(r"\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|FOREACH|CALL)\b|LOAD\s+CSV", re.I)
 STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
 OLD_PORT = re.compile(r"(?<!\d)(7687|7688|7474|7475)(?!\d)")
@@ -135,6 +136,33 @@ def test_read_skill_queries_do_not_take_today_from_the_db_clock():
     found = [(skill, where, m.group(0)) for skill in SKILLS for where, _, q in _queries(skill)
              for m in re.finditer(r"\b(?:date|datetime|localdatetime)\(\s*\)", STRING.sub("''", q), re.I)]
     assert not found, found
+
+
+def test_provider_search_reads_the_site_address_and_the_import_date():
+    """サービスを出す事業所は所在地を拠点の側（Service.siteAddress）に持ち、機関の欄（address・phone・checkedOn）は空。
+    事業所を返す照会は、拠点ごとの所在地と、取り込み元から取得した日を返す（2026-12-23 河原さん）。"""
+    resource = [" ".join(q.split()) for _, side, q in _queries("provider-search") if side == "resource"]
+    for needle in ("foundBy", "corporateName"):
+        [q] = [q for q in resource if needle in q]
+        for word in ("siteName: siteName", "siteAddress: siteAddress", "AS sites", "[:IMPORTED_BY]->(run:ImportRun)",
+                     "max(run.retrievedAt)", "o.address", "o.phone", "o.checkedOn"):
+            assert word in q, (needle, word)
+    text = (REPO / "claude-skills" / "provider-search" / "SKILL.md").read_text(encoding="utf-8")
+    assert "電話はこの DB に無い" in text and "取り込み元から取得した日" in text
+
+
+def test_resilience_report_says_who_performs_when_it_is_not_a_parent():
+    """報告の決まり：今の担い手に親がいない役割と、親が担っている役割の件数を書き分ける（2026-12-23 河原さん）。"""
+    text = (REPO / "claude-skills" / "resilience-checker" / "SKILL.md").read_text(encoding="utf-8")
+    for phrase in ("親以外が担っている。親が倒れても続けられる見込み", "親が担っている役割の登録なし（聞き取りがまだの可能性）",
+                   "「親は何も担っていない」と書かない",
+                   # 親かどうか分からない人（続柄の登録なし・親の続柄が終了）だけのときは「親以外」と書かない
+                   "担い手が親かどうか確かめられていない（要確認）", "`note` が空の人", "続柄は未確定", "親かどうか未確認の役割"):
+        assert phrase in text, phrase
+    [step] = [line for line in text.split("\n") if "担い手が親かどうか確かめられていない（要確認）" in line and "`NoRelation`" in line]
+    assert "`ParentRelationEnded`" in step and "見込みは書かない" in step
+    resource = [" ".join(q.split()) for _, side, q in _queries("resilience-checker")]
+    assert len(resource) == 4  # 照会は変えていない（個人の側 3・資源の側 1）
 
 
 def test_insight_overview_starts_from_every_client():

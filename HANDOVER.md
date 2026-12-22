@@ -1,14 +1,14 @@
-# HANDOVER — 2026-12-23 fix/remaining-skills-silent-omissions（main 2d8eb3e から 340c877・b61845d と、台帳・HANDOVER の commit。push・PR はこの commit の後）
+# HANDOVER — 2026-12-23 main（PR #24 まで取り込み済み：merge commit ae1183b）
 
-> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（作業ブランチ。PR はマージ待ち）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
+> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（作業ブランチ `fix/provider-search-site-address`。PR はマージ待ち）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
 > 前の HANDOVER（2026-11-10 stage-l、2026-11-12）は git 履歴にある。2026-08-03 の HANDOVER（ce627d9）に書かれた
 > `~/.config/nest/neo4j.env`・ポート 7687・`nest-support-neo4j` は**前の構成**で、使わない。
 
-## 再開コマンド（pytest と check_drift は 2026-12-23 05:35 に作業ブランチ `fix/remaining-skills-silent-omissions` で確かめた。doctor は 12-22 21:30 の main での結果。`git pull` と、試走・資源の DB の `up -d`・`down` は流していない）
+## 再開コマンド（pytest と check_drift は 2026-12-23 06:15 に作業ブランチ `fix/provider-search-site-address` で確かめた（DB を使わない試験と check_drift は、その後の文言の直しの後にも流した）。doctor は 12-22 21:30 の main での結果。`git pull` は 12-23 05:55 に流した）
 
 ```bash
 cd ~/Dev-Work/project/nest-support && git switch main && git pull   # 次の作業は新しいブランチで（main に commit しない）
-uv run pytest -q                       # 作業ブランチ（b61845d）で 1425 passed, 169 skipped（DB を使う試験は skip）。main は 1423 passed, 161 skipped
+uv run pytest -q                       # 作業ブランチで 1427 passed, 172 skipped（DB を使う試験は skip）。main（ae1183b）は 1425 passed, 169 skipped
 uv run python scripts/check_drift.py   # ずれ 0 件
 ./scripts/doctor.sh                    # 33 passed, 2 warned, 0 failed（DB が止まっているとき）
 ```
@@ -18,7 +18,7 @@ DB を起こす・DB を使う試験（試験は**試験用の DB だけ**で流
 ```bash
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d               # 試走（37474/37687）・資源（38474/38687）
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test    # 試験用（36474/36687。profile "test"）
-NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 05:35 JST が最後：1594 passed（落ち 0・skip 0）。作業ブランチ（b61845d の中身）で、資源（38687）と試験用（36687）だけを起こして流した。DB の `date()` が前の日（12-22）を返す時間帯に流した。main は 12-22 22:14 に 1584 passed
+NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 06:15 JST が最後：1599 passed（落ち 0・skip 0）。作業ブランチで、資源（38687）と試験用（36687）だけを起こして流した。その後に変えたのは、`resilience-checker` と `provider-search` の説明の文言・文言を見る試験・台帳・HANDOVER だけ（照会は変えていない）。main（ae1183b）と同じ中身では 05:35 に 1594 passed
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test     # down だけでは試験用の DB は止まらない
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down                # --remove-orphans は使わない
 ```
@@ -27,7 +27,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - `NEST_LIVE_DB=1` で試走の DB に向いていると、試験は始まりで止まる（それが正しい）。`NEST_DB_TARGET` は試験の一行の頭にだけ付ける（端末に設定したままにすると端末の道具も試験用に向く）
 - `neo4j-redesign.env` の中身は読まない・表示しない。試験用の DB のパスワードは個人の側と同じ `NEST_PERSONAL_PASSWORD`
 - 起動の前に `docker ps` で前の DB が動いていないこと、起動の後に 127.0.0.1 だけで待ち受けていることを確かめる。doctor は試験用の DB が起きていると INFO を一行出す
-- **2026-12-23 05:36 の時点で、nest の DB は三つとも止まっている**（`docker ps` に出ない）。12-22〜23 に起こしたのは試験用の DB と資源の DB だけ（試走の DB は起こしていない）
+- **2026-12-23 06:15 の時点で、nest の DB は三つとも止まっている**（`docker ps` に出ない）。試走の DB（37687）は、会話での確かめのために 05:56 から 06:10 まで起こした（読んだだけで、中身は変えていない）
 
 新しい Mac でゼロから入れる手順は `docs/SETUP_GUIDE.md` の「0. 新しい Mac でゼロから」。
 
@@ -35,10 +35,10 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 | 想定 | 確かめ方 | 最終確認日 |
 |---|---|---|
-| main は origin/main と同じ（2d8eb3e。PR #23 のマージ）。段階 L（e353f7e）と PR #21〜#23 を含む。作業ブランチ `fix/remaining-skills-silent-omissions` は main から 2 commit（340c877：続柄・関わり・候補の修正と試験、b61845d：「今日」を日本の日付にそろえる修正と試験）。台帳と HANDOVER の commit はその後。この HANDOVER の commit の後に push し、main あての PR を作る（2026-12-23 河原さんの指示。番号は `gh pr list --head fix/remaining-skills-silent-omissions` で確かめる）。**マージは河原さん** | `git status -sb`、`git log origin/main -1`、`git log main..HEAD --oneline` | 2026-12-23 |
-| **push・PR・マージは河原さん。** Claude は commit まで。main に commit しない（hook が止める）。12-22 は、河原さんの指示を受けて Claude が手元の main への取り込み・push・PR の作成を行い、GitHub でのマージは河原さんが行った。12-23 も、河原さんの指示を受けて Claude が作業ブランチの push と PR の作成を行う（マージは河原さん）。その場の指示によるもので、決まりを変えたわけではない | — | 2026-12-23 |
-| `~/.claude/skills` の読み取りのスキルはこのリポジトリへのリンク。**開いているブランチの内容がそのまま使われる**（PR #23 が main に入ったので、main でも直した `resilience-checker` になる） | `ls -l ~/.claude/skills` | 2026-12-22 |
-| claude.ai の側は 9 本。8 本（`neo4j-support-db`・`data-quality-agent`・`visit-prep`・`emergency-protocol`・`onboarding-wizard`・`provider-search`・`ecomap-generator`・`insight-agent`）は、このリポジトリの版に置き換えた。`resilience-checker` は 2026-12-22 に載せた（v1。PR #23 の版。載せたファイルは main の SKILL.md と同じ内容）。リポジトリを直しても自動では変わらない。claude.ai に無いのは `narrative-extractor` だけ。**作業ブランチで直した 8 本（上の 8 本すべて。下の「現在地」）は、まだ claude.ai に反映していない** | claude.ai のプラグインの画面で「ファイル」を見る | 2026-12-22（`resilience-checker` は claude.ai の側の Claude が載せ、画面で本文を照合） |
+| main は origin/main と同じ（ae1183b。PR #24 のマージ）。段階 L（e353f7e）と PR #21〜#24 を含む。作業ブランチ `fix/provider-search-site-address` を main から切った（スキルと試験の commit、台帳と HANDOVER の commit の 2 つ）。この HANDOVER の commit の後に push し、main あての PR を作る（2026-12-23 河原さんの指示。番号は `gh pr list --head fix/provider-search-site-address` で確かめる）。**マージは河原さん**。ブランチ `docs/handover-2026-12-23` は使わないことにした（commit なし。main と同じ） | `git status -sb`、`git log origin/main -1`、`git log main..HEAD --oneline` | 2026-12-23 |
+| **push・PR・マージは河原さん。** Claude は commit まで。main に commit しない（hook が止める）。12-22 は、河原さんの指示を受けて Claude が手元の main への取り込み・push・PR の作成を行い、GitHub でのマージは河原さんが行った。12-23 も、河原さんの指示を受けて Claude が作業ブランチの push と PR #24 の作成を行い、マージは河原さんが行った。同じ日の `fix/provider-search-site-address` も、指示を受けて Claude が push と PR の作成を行う（マージは河原さん）。その場の指示によるもので、決まりを変えたわけではない | — | 2026-12-23 |
+| `~/.claude/skills` の読み取りのスキルはこのリポジトリへのリンク。**開いているブランチの内容がそのまま使われる**（PR #24 が main に入ったので、main で直した 8 本と `resilience-checker` になる） | `ls -l ~/.claude/skills` | 2026-12-22 |
+| claude.ai の側は 9 本。PR #24 で直した 8 本は、2026-12-23 に claude.ai に反映済み（`emergency-protocol`・`insight-agent` は v4、`neo4j-support-db`・`data-quality-agent`・`visit-prep`・`onboarding-wizard`・`provider-search`・`ecomap-generator` は v3）。`resilience-checker` は 2026-12-22 に載せた（v1。PR #23 の版）。リポジトリを直しても自動では変わらない。claude.ai に無いのは `narrative-extractor` だけ。**作業ブランチで直した 3 本（`provider-search`・`emergency-protocol`・`resilience-checker`）は、まだ claude.ai に反映していない** | claude.ai のプラグインの画面で「ファイル」を見る | 2026-12-23（8 本は claude.ai の側の Claude が反映し、本文を照合。河原さんの報告）。`resilience-checker` は 2026-12-22（claude.ai の側の Claude が載せ、画面で本文を照合） |
 | 職員：管理者「事務局」STF-01M6XBX18S58S4CD90W71YTH6C、職員「相談支援専門員A」STF-01M6XC4Y216FH8S736MS5S2CNV。**書き込み受付の職員（`gate_staff`）は相談支援専門員A のまま**（河原さんの指示） | `uv run python scripts/gate_staff.py check`、`uv run python scripts/staff_token.py list` | 2026-11-12（河原さんの報告） |
 | 試走の DB（37687）の中身は**消さない**（live_mark・live_cleanup を打たない）。河原さんが手で入れた本人は C-N5AE5P（はると）・C-TM2KZZ（続柄の確かめ）。ほかに試験が足した架空の本人が多数（本人は計 1160 人、未確定 819 件。11-12 の数え）。試験と手入れは、作った職員・依頼の ID では見分けられない（手で入れた仮名の一覧を除くしかない） | DB を起こして `review_proposals.py list --code C-……`、`backup.py count` | 2026-11-12 |
 | 試走の DB の残りの片づけは**別に決める**（提案は 2026-11-12 の会話。手順：一覧の確かめ → dump → 試しの実行 → 河原さんが消す。どの本人にもつながらない 88 件は purge では届かない） | — | 2026-11-12 |
@@ -73,7 +73,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
     - 試験は 5 本足した（毎回流れるもの 1、DB を使うもの 4）。修正の前の版（main の照会）で DB を使う 4 本が落ちるのを見た。修正の後は `tests/test_skill_results_live.py` が 31 passed、DB を使わない試験は 1423 passed
     - **DB を使う試験の全部**を、修正の後に流した（2026-12-22 22:14。資源の DB と試験用の DB だけを起こした。向き先は `NEST_DB_TARGET=test`）：1584 passed、落ち 0。資源の DB を使う試験（`resilience-checker` の機関の名前の照会を含む）もこの中で通った。流していない試験は無い
   - [x] 残る 3 本（`onboarding-wizard`・`ecomap-generator`・`provider-search`）を同じ観点で点検した（2026-12-22。河原さんが結果を了承）
-  - [x] **残る 3 本と、直し済みの 4 本に残っていた同じ絞り方を直した（2026-12-22〜23。作業ブランチ `fix/remaining-skills-silent-omissions`。commit 340c877。台帳 G-108〜G-111）**
+  - [x] **残る 3 本と、直し済みの 4 本に残っていた同じ絞り方を直した（2026-12-22〜23。作業ブランチ `fix/remaining-skills-silent-omissions`。commit 340c877。PR #24 でマージ済み。台帳 G-108〜G-111）**
     - 範囲を広げた（河原さんの指示）：`emergency-protocol`・`visit-prep`・`neo4j-support-db`・`data-quality-agent` の、続柄の `until IS NULL`、`visit-prep` の `howEnded = 'Ongoing'`、終了日（`endDate`）を見ていなかった所
     - 共通：今の続柄・今の関わりに、終了予定（`ContinuingUntil`）・開始前（`NotStarted`）・終わり方が未確認（`UnknownEnd`）を落とさず区分（`state`）で返す。終わったもの（終わり方が終了、または終了日が今日以前）は今のものに出さない。今回直した照会の「今日」は `Asia/Tokyo` の日付
     - `provider-search`：照会 4 は関わりを起点に全部を区分つきで返す（個人が始点・機関未確定も。終わったものは後）。候補の照会は一つにまとめ、所在（`LOCATED_IN`）を主に、受け持ち（`SERVES`）も合わせて `foundBy` を付ける。市の番号なら下の区もたどる。サービスは全角・半角と空白をそろえた部分一致。`total` を返す。0 件のときはその区域のサービス名の一覧。サービス名が未記入の関わりは `serviceNotRecorded`
@@ -84,12 +84,25 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
     - `ecomap-generator` の親の役割の担い手（12-23。台帳 G-110）：`resilience-checker` 照会 2 と同じ区分（`state`・`note`）と `performerState` を返す。今の担い手として描くのは続いている人だけ。続柄が終わった担い手は「担い手の続柄が終了（要確認）」、開始前の人は「開始前」と図の下に書く
     - 試験は 9 本足した（DB を使うもの 8：`tests/test_skill_current_relations_live.py`、毎回流れるもの 1：`tests/test_read_skills_canon.py`）。修正の前の版で落ちるのを見た（12-22 の 8 本は main の SKILL.md で。照会の形が変わって取り出すところで止まったものがある。12-23 の担い手の 1 本は、直す前の照会が 3 人とも区分なしで返して落ちた）
     - 資源の DB で読んで確かめた（台帳 G-111）：直した候補の照会は、区 1 つ・「居宅介護支援」で 113 件（直す前は 0 件）。12-23：下に区を持つ市（1 つ）に直接 `LOCATED_IN` している事業所は 0 件（「市内（区は不明）」の区分は足していない）。`Service` の `Pending` は 0 件。存在しない区域の番号では `areaFound` が偽・`total` が 0 の 1 行が返る
-  - [x] **「今日」を日本の日付にそろえた（2026-12-23。commit b61845d。台帳 G-107）**
+  - [x] **「今日」を日本の日付にそろえた（2026-12-23。commit b61845d。PR #24 でマージ済み。台帳 G-107）**
     - DB の時刻は UTC（12-23 05:28 JST に試験用の DB で確かめた。`date()` は 12-22、日本の日付は 12-23）
     - 引数の無い `date()` の 11 か所（`insight-agent` 5・`data-quality-agent` 2・`neo4j-support-db` 2・`visit-prep` 2）を `date({timezone: 'Asia/Tokyo'})` に直した。読み取りのスキル 9 本の照会に、引数の無い `date()` は残っていない
     - 試験：毎回流れる試験を 1 本足した（引数の無い `date()`・`datetime()`・`localdatetime()` があれば落ちる。直す前の版で落ちるのを見た）。更新期限の照会の試験を新しい形に合わせた
     - 時間帯のずれは再現できた：直す前は 05:29 JST に `insight-agent` の一覧の試験が 1 本落ち（1592 passed・1 failed）、直した後は 05:35 JST に、その試験を変えずに全部通った（1594 passed）
-  - [ ] 直したスキル（PR #21 の 5 本・`resilience-checker`・今回の 8 本）を、Claude との会話で使って確かめる（確かめたのは照会の結果まで。印や区分が決まりどおりに表示されるかは未確認）
+  - [x] **直したスキルを、Claude との会話で使って確かめた（2026-12-23。河原さん。試走の DB と資源の DB）**。4 問とも決まりどおり：
+    - `emergency-protocol`：禁忌 3 件が全部出る（未確定も、状況の言葉に当たらないものも）
+    - `provider-search`：関わりのサービス名が未記入なら、代わりの候補を探さず、そう断る。区域とサービスで探すと「37 件のうち 37 件」と全部出る
+    - `resilience-checker`：担い手がきょうだいの役割を、今の担い手つきで出す
+    - **会話で確かめていないもの**：終了予定（`ContinuingUntil`）・終了（`Ended`）・開始前の区分の表示。試走の DB には、終了予定・終了の登録がある本人が見当たらなかった（河原さんの報告）。照会の結果は、試験用の DB の架空のデータで確かめてある
+  - [x] **会話での確かめで見つかった 4 つの直し（2026-12-23。作業ブランチ `fix/provider-search-site-address`。台帳 G-112〜G-114）**
+    - `provider-search` の所在地：サービスを出す事業所は、所在地を拠点の側（`Service.siteAddress`）に持つ。照会 2・3 は拠点ごと（`sites`：拠点の名前・所在地・サービス・定員）に返す。所在地が 2 つ以上の事業所も全部返す。電話が空なら「電話はこの DB に無い。WAM NET などの公表情報で調べる」と書く
+    - `provider-search` の情報の時点：確かめた日が空なら「取り込み元から取得した日」（`ImportRun.retrievedAt` の最も新しいもの）を出す。確かめた日とは書き分ける
+    - `emergency-protocol` 照会 1：状況の言葉に「パニック」があれば、危険度が `Panic` の禁忌にも印を付ける
+    - `resilience-checker` の書き方：今の担い手に親がいない役割は「親以外が担っている。親が倒れても続けられる見込み」。親が担っている役割の件数をカバー率とは別に書く（0 件なら「親が担っている役割の登録なし（聞き取りがまだの可能性）」）。親かどうか分からない担い手（続柄の登録なし・親の続柄が終了）だけの役割は「担い手が親かどうか確かめられていない（要確認）」と書き、「親以外」と書かない。照会は変えていない
+    - 資源の DB を読むだけで数えた（台帳 G-114）：サービスを出す事業所 4,235 は機関の欄の所在地・電話・確かめた日がすべて空。拠点 5,203 は所在地がすべて埋まっている。所在地が 2 つ以上の事業所は 228。取得日は事業所が 2026-10-26、窓口が 2026-11-04
+    - ほかの読み取りスキルの資源の側の照会（機関の名前の照会 5 本）は、すべての機関で埋まっている 4 つの欄だけを読むので、直していない
+    - 試験は 5 本足した（資源の DB を読むもの 2：`tests/test_provider_search_resource_live.py`、試験用の DB を使うもの 1、毎回流れるもの 2）。直す前の版で 5 本とも落ちるのを見た。直した後：DB を使う試験の全部 1599 passed（06:15 JST。資源と試験用だけを起こし、終わって止めた）、DB を使わない試験 1427 passed・172 skipped、`check_drift` ずれ 0 件
+    - 直した照会を資源の DB で読んで確かめた：区 1 つ・「就労継続支援B型」で 37 件・拠点 39（所在地は 39 とも入っている。拠点が 2 つ以上の事業所 2）。取得日は 2026-10-26。窓口の機関は、機関の欄の所在地・確かめた日が返る
   - [ ] `scripts/submit_proposal.py` と手順書の予備の小段を外すか（G-94。河原さんの指示待ち）
   - [ ] 段階 L・M の案（K-5）を計画に移していない
 
@@ -114,7 +127,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - `ecomap-generator` の担い手の区分（台帳 G-110）で Claude が決めたこと（2026-12-23 河原さんが了承）：登録された担い手を全部返し、描かなかった人は役割ごとに図の下に書く。`endedPerformers` は返すのをやめた。無効の担い手は AI 由来の人を却下して作った架空のデータで確かめた
 - 「今日」の修正（台帳 G-107）で Claude が決めたこと：「今日は日本の日付」の 1 行は、各スキルの「照会」の見出しの下に置いた
 - 2 つの commit に分けるとき、1 つ目（340c877）は「今日」の直しだけを戻した版から作った。その版で流したのは `tests/test_read_skills_canon.py` だけ（23 passed）。DB を使う試験の全部を流したのは 2 つ目（b61845d）の中身
-- 台帳の次の番号は G-112
+- 会話での確かめで見つかった直し（台帳 G-112）の実装で Claude が決めた 9 点は台帳 G-113（2026-12-23 河原さんが了承。(7) は書き分けを足したうえで）。主なもの：照会 2 の `services` を拠点ごとの `sites` の中に移した（返る項目の名前が変わる）。読み取りのスキルの試験が資源の側で許す名前に `ImportRun`・`IMPORTED_BY`・`retrievedAt` を足した（nest の正典には足していない）。「パニック」の印はこの一語だけで見る。`resilience-checker` の試験は決まりの文言があることだけを見る
+- 台帳の次の番号は G-115
 - 試験用のコンテナ `nest-redesign-test` は、無くなった Docker のネットワークを参照していて起動できず、同じ設定で作り直した（`up -d --no-deps --force-recreate neo4j-test`）。データの置き場所は同じ
 - G-102 の実装で Claude が決めたこと（報告済み・承認の言葉はまだ無い）：情報提供の書面（`ProvisionDocument`）の案に続柄があっても入口で止めない（書き込み受付が書面を受けないので今は害が無い）。人の承認は、続柄の根拠の記録がすべて差し戻し済みでも止まる（ほかの根拠と同じ扱い）
 - G-103 の実装で Claude が決めたこと（報告済み）：試験用の DB のパスワードを個人の側と共有。`NEST_DB_TARGET` を端末に設定したままだと端末の道具も試験用に向く（決まった二つから選ぶ作りなので防いでいない）
@@ -134,6 +148,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 - **照会の `WHERE` は黙って落とす。** 空欄（null）との比較・期間の条件・言葉の一致で絞ると、落ちた人や項目があることが結果に出ない。安全に関わる照会では絞らず、区分や印を付けて全部返す。新しい照会を書くときも同じ
 - **DB の時刻は UTC。** 照会の「今日」は `date({timezone: 'Asia/Tokyo'})` で取る。引数の無い `date()`・`datetime()`・`localdatetime()` を読み取りのスキルの照会に書くと試験で落ちる。試験の側の「今日」は端末の日付（日本時間）なので、0 時から 9 時の間は DB の `date()` と 1 日ずれる
+- **サービスを出す事業所の所在地は、資源の側の拠点（`Service.siteAddress`）にある。** 機関の欄（`address`・`phone`・`checkedOn`）は窓口の機関にしか入っていない。電話は事業所には入っていない。資源の側の照会を書くときは、機関の欄だけを見ない
+- 資源の DB を読む試験（`tests/test_provider_search_resource_live.py`）は、資源の写しの中身に左右される（区域と事業所は照会で選ぶ）。写しを入れ替えて落ちたら、まず数え直す
 - **緊急時に Claude から禁忌を出せるのは、個人の側の DB（37687）が起きているときだけ。** 普段は止めているので、手元の緊急連絡カードと SOS の画面が先
 - **開かないフォルダ**：`neo4j_data/`・`neo4j_backup/`・`neo4j_livelihood_*`・`.quarantine/`。`.env`・`~/.config/nest/` の中身は読まない
 - **DB を使う試験は試験用の DB で**。受付の検証やゲートを変えたら、その報告で DB を使う試験を流す許可を求める（5420ca1 で既存の試験の準備が止まり、流さずに先へ進んで見つかるのが遅れた。journal に記録）
@@ -149,11 +165,11 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 ## 次タスク（優先度順）
 
-- A：作業ブランチ `fix/remaining-skills-silent-omissions`（340c877・b61845d と、台帳・HANDOVER の commit）の PR を河原さんがマージする。マージの後、直した 8 本を claude.ai に反映する
-- A：直した 8 本を会話で使って、区分の表示を確かめる（`resilience-checker` は 12-22 に claude.ai に載せた）
+- A：作業ブランチ `fix/provider-search-site-address` の PR を河原さんがマージする。マージの後、直した 3 本を claude.ai に反映する
+- B：終了予定・終了・開始前の区分の表示を、会話で確かめる（試走の DB にその登録のある本人が要る。架空の本人を職員がゲートで入れるか、別の方法にするかは河原さんが決める）
 - B：資源の写しを入れ替えたら、下に区を持つ市に直接置かれた事業所の数を数え直す（台帳 G-111。今は 0 件）
 - B：段階 L の再開。河原さんの指示を待つ。試走の DB の残りの片づけを決めるなら、手順（手で入れた本人の仮名の一覧の確かめ → `backup.py dump` → 試しの実行の件数 → 河原さんが消す）を道具にする
 - B：L-2 の論点 1〜6 を決める材料をそろえる。`submit_proposal.py` を外すか（G-94）
-- B：片づけ。ブランチ（GitHub の `fix/skills-silent-omissions`、Mac の `fix/renewal-date-not-recorded`・`fix/emergency-show-all-ngactions`・`fix/insight-show-clients-without-logs`・`docs/handover-2026-11-12`・`docs/handover-2026-12-22`・`fix/resilience-checker-silent-omissions`。`docs/handover-2026-12-22` と `fix/resilience-checker-silent-omissions` は `git branch --merged main` に出る（12-22 に確かめた）。ほかは出ない。中身が main に入っているかは未確認なので、消す前に確かめる）
+- B：片づけ。ブランチ（GitHub の `fix/skills-silent-omissions`、Mac の `fix/renewal-date-not-recorded`・`fix/emergency-show-all-ngactions`・`fix/insight-show-clients-without-logs`・`docs/handover-2026-11-12`・`docs/handover-2026-12-22`・`docs/handover-2026-12-23`（commit なし。使わないことにした）・`fix/resilience-checker-silent-omissions`・`fix/remaining-skills-silent-omissions`（PR #24 でマージ済み。GitHub にも残っているかは未確認）。`docs/handover-2026-12-22` と `fix/resilience-checker-silent-omissions` は `git branch --merged main` に出る（12-22 に確かめた）。ほかは出ない。中身が main に入っているかは未確認なので、消す前に確かめる）
 - C：段階 L・M の案（K-5）を計画に移す。L-1 の残り（失効・交代・修正・食い違い。`ChangeProposal` は正典 v0.15）
 - D：河原さんの側の未決（G-80、療育手帳の通知の照合）。tsunagu-net への提案（G-40）の渡し方
