@@ -1,14 +1,14 @@
-# HANDOVER — 2026-12-23 main（PR #25 まで取り込み済み：merge commit 5ff5ac4）
+# HANDOVER — 2026-12-23 main（PR #26 まで取り込み済み：merge commit bb80706）
 
-> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（PR #25。マージ済み）、claude.ai の側の版での確かめと、禁忌の書き方の決まり（台帳 G-115）。**「黙って落とす不備」の修正は、これで一区切り。**段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
+> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（PR #25。マージ済み）、claude.ai の側の版での確かめと、禁忌の書き方の決まり（台帳 G-115。PR #26。マージ済み）。**「黙って落とす不備」の修正は、これで一区切り。**その後、はじめての方向けの一冊 `docs/MANUAL.md` を作り、入口の文書を今の作りに合わせた（台帳 G-116）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
 > 前の HANDOVER（2026-11-10 stage-l、2026-11-12）は git 履歴にある。2026-08-03 の HANDOVER（ce627d9）に書かれた
 > `~/.config/nest/neo4j.env`・ポート 7687・`nest-support-neo4j` は**前の構成**で、使わない。
 
-## 再開コマンド（pytest と check_drift は 2026-12-23 07:01 に、main（5ff5ac4）に禁忌の書き方の決まり（台帳 G-115）を足した中身で確かめた。doctor は 12-22 21:30 の main での結果）
+## 再開コマンド（pytest・check_drift・doctor は 2026-12-23 07:19 に、main（bb80706）にはじめての方向けの一冊（台帳 G-116）を足した中身で確かめた）
 
 ```bash
 cd ~/Dev-Work/project/nest-support && git switch main && git pull   # 次の作業は新しいブランチで（main に commit しない）
-uv run pytest -q                       # 1428 passed, 172 skipped（DB を使う試験は skip）。G-115 の試験 1 本を含む。main（5ff5ac4）は 1427 passed, 172 skipped
+uv run pytest -q                       # 1451 passed, 172 skipped（DB を使う試験は skip）。G-116 の試験を含む。main（bb80706）は 1428 passed, 172 skipped
 uv run python scripts/check_drift.py   # ずれ 0 件
 ./scripts/doctor.sh                    # 33 passed, 2 warned, 0 failed（DB が止まっているとき）
 ```
@@ -29,16 +29,16 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - 起動の前に `docker ps` で前の DB が動いていないこと、起動の後に 127.0.0.1 だけで待ち受けていることを確かめる。doctor は試験用の DB が起きていると INFO を一行出す
 - **2026-12-23 07:00 の時点で、nest の DB は三つとも止まっている**（`docker ps` に出ない）。試走の DB（37687）は、会話での確かめのために 12-23 に 2 回起こした（05:56〜06:10、06:28〜07:00。読んだだけで、中身は変えていない）
 
-新しい Mac でゼロから入れる手順は `docs/SETUP_GUIDE.md` の「0. 新しい Mac でゼロから」。
+新しい Mac でゼロから入れる手順は `docs/SETUP_GUIDE.md` の「0. 新しい Mac でゼロから」。はじめての方は `docs/MANUAL.md`（新しい Mac で上から通しては確かめていない）。
 
 ## 前提（実行前に現況で確かめること）
 
 | 想定 | 確かめ方 | 最終確認日 |
 |---|---|---|
-| main は origin/main と同じ（5ff5ac4。PR #25 のマージ）。段階 L（e353f7e）と PR #21〜#25 を含む。その後の変更（禁忌の書き方の決まり・台帳 G-115・この HANDOVER）が main に入っているかは、`git log origin/main -1` と `gh pr list` で確かめる。**マージは河原さん** | `git status -sb`、`git log origin/main -1`、`gh pr list` | 2026-12-23 |
+| main は origin/main と同じ（bb80706。PR #26 のマージ）。段階 L（e353f7e）と PR #21〜#26 を含む。その後の変更（`docs/MANUAL.md` と入口の文書の直し・台帳 G-116・この HANDOVER）が main に入っているかは、`git log origin/main -1` と `gh pr list` で確かめる。**マージは河原さん** | `git status -sb`、`git log origin/main -1`、`gh pr list` | 2026-12-23 |
 | **push・PR・マージは河原さん。** Claude は commit まで。main に commit しない（hook が止める）。12-22 は、河原さんの指示を受けて Claude が手元の main への取り込み・push・PR の作成を行い、GitHub でのマージは河原さんが行った。12-23 も、河原さんの指示を受けて Claude が作業ブランチの push と PR #24 の作成を行い、マージは河原さんが行った。同じ日の PR #25 と、禁忌の書き方の決まり（台帳 G-115）の PR も同じ。その場の指示によるもので、決まりを変えたわけではない | — | 2026-12-23 |
 | `~/.claude/skills` の読み取りのスキルはこのリポジトリへのリンク。**開いているブランチの内容がそのまま使われる**（main なら、PR #25 までの直しが入った版） | `ls -l ~/.claude/skills` | 2026-12-22 |
-| claude.ai の側は 9 本：`provider-search` v4、`emergency-protocol` v5、`resilience-checker` v2、`insight-agent` v4、ほかの 5 本（`neo4j-support-db`・`data-quality-agent`・`visit-prep`・`onboarding-wizard`・`ecomap-generator`）は v3。PR #25 までの直しが入っている。リポジトリを直しても自動では変わらない。claude.ai に無いのは `narrative-extractor` だけ。**`emergency-protocol` の禁忌の書き方の決まり（台帳 G-115）は、まだ claude.ai に反映していない** | claude.ai のプラグインの画面で「ファイル」を見る | 2026-12-23（claude.ai の側の Claude が反映し、画面で本文を照合。河原さんの報告） |
+| claude.ai の側は 9 本：`provider-search` v4、`emergency-protocol` v6、`resilience-checker` v2、`insight-agent` v4、ほかの 5 本（`neo4j-support-db`・`data-quality-agent`・`visit-prep`・`onboarding-wizard`・`ecomap-generator`）は v3。PR #26 までの直しが入っている（main の SKILL.md と同じ内容）。リポジトリを直しても自動では変わらない。claude.ai に無いのは `narrative-extractor` だけ | claude.ai のプラグインの画面で「ファイル」を見る | 2026-12-23（claude.ai の側の Claude が反映し、画面で本文を照合。河原さんの報告） |
 | 職員：管理者「事務局」STF-01M6XBX18S58S4CD90W71YTH6C、職員「相談支援専門員A」STF-01M6XC4Y216FH8S736MS5S2CNV。**書き込み受付の職員（`gate_staff`）は相談支援専門員A のまま**（河原さんの指示） | `uv run python scripts/gate_staff.py check`、`uv run python scripts/staff_token.py list` | 2026-11-12（河原さんの報告） |
 | 試走の DB（37687）の中身は**消さない**（live_mark・live_cleanup を打たない）。河原さんが手で入れた本人は C-N5AE5P（はると）・C-TM2KZZ（続柄の確かめ）。ほかに試験が足した架空の本人が多数（本人は計 1160 人、未確定 819 件。11-12 の数え）。試験と手入れは、作った職員・依頼の ID では見分けられない（手で入れた仮名の一覧を除くしかない） | DB を起こして `review_proposals.py list --code C-……`、`backup.py count` | 2026-11-12 |
 | 試走の DB の残りの片づけは**別に決める**（提案は 2026-11-12 の会話。手順：一覧の確かめ → dump → 試しの実行 → 河原さんが消す。どの本人にもつながらない 88 件は purge では届かない） | — | 2026-11-12 |
@@ -135,7 +135,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - 「今日」の修正（台帳 G-107）で Claude が決めたこと：「今日は日本の日付」の 1 行は、各スキルの「照会」の見出しの下に置いた
 - 2 つの commit に分けるとき、1 つ目（340c877）は「今日」の直しだけを戻した版から作った。その版で流したのは `tests/test_read_skills_canon.py` だけ（23 passed）。DB を使う試験の全部を流したのは 2 つ目（b61845d）の中身
 - 会話での確かめで見つかった直し（台帳 G-112）の実装で Claude が決めた 9 点は台帳 G-113（2026-12-23 河原さんが了承。(7) は書き分けを足したうえで）。主なもの：照会 2 の `services` を拠点ごとの `sites` の中に移した（返る項目の名前が変わる）。読み取りのスキルの試験が資源の側で許す名前に `ImportRun`・`IMPORTED_BY`・`retrievedAt` を足した（nest の正典には足していない）。「パニック」の印はこの一語だけで見る。`resilience-checker` の試験は決まりの文言があることだけを見る
-- 台帳の次の番号は G-116
+- はじめての方向けの一冊（`docs/MANUAL.md`）で Claude が決めた 6 点は台帳 G-116（**承認の言葉はまだ無い**）
+- 台帳の次の番号は G-117
 - 試験用のコンテナ `nest-redesign-test` は、無くなった Docker のネットワークを参照していて起動できず、同じ設定で作り直した（`up -d --no-deps --force-recreate neo4j-test`）。データの置き場所は同じ
 - G-102 の実装で Claude が決めたこと（報告済み・承認の言葉はまだ無い）：情報提供の書面（`ProvisionDocument`）の案に続柄があっても入口で止めない（書き込み受付が書面を受けないので今は害が無い）。人の承認は、続柄の根拠の記録がすべて差し戻し済みでも止まる（ほかの根拠と同じ扱い）
 - G-103 の実装で Claude が決めたこと（報告済み）：試験用の DB のパスワードを個人の側と共有。`NEST_DB_TARGET` を端末に設定したままだと端末の道具も試験用に向く（決まった二つから選ぶ作りなので防いでいない）
@@ -173,7 +174,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 ## 次タスク（優先度順）
 
 - A：河原さんの指示を待つ。「黙って落とす不備」の修正は一区切り。次は、段階 L の再開か、下の「終了予定・終了・開始前の表示の確かめ」か
-- A：`emergency-protocol` の禁忌の書き方の決まり（台帳 G-115）を、main に入った後に claude.ai に反映する
+- B：`docs/MANUAL.md` を、新しい Mac（または新しい利用者）で上から通して確かめる。初めて使う人に読んでもらう
+- B：練習用の DB から実データの DB に切り替える手順を決める（台帳 G-116 の 6。練習用の印のある DB に実データを入れると、Claude が読めてしまう）
 - B：終了予定・終了・開始前の区分の表示を、会話で確かめる（試走の DB にその登録のある本人が要る。架空の本人を職員がゲートで入れるか、別の方法にするかは河原さんが決める）
 - B：資源の写しを入れ替えたら、下に区を持つ市に直接置かれた事業所の数を数え直す（台帳 G-111。今は 0 件）
 - B：段階 L の再開。河原さんの指示を待つ。試走の DB の残りの片づけを決めるなら、手順（手で入れた本人の仮名の一覧の確かめ → `backup.py dump` → 試しの実行の件数 → 河原さんが消す）を道具にする
