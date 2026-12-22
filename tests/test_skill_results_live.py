@@ -223,6 +223,17 @@ def test_q15_audit_log(driver, fictional):
     assert {"Client", "NgAction", "Record"} <= {r["targetLabel"] for r in rows}
 
 
+def test_emergency_query_returns_every_ngaction_whatever_the_situation(driver, fictional):
+    # 2026-12-22 河原さん：状況の言葉がパニックの禁忌だけに当てはまっても、生命に関わる禁忌を落とさず先頭に出す
+    from nest import mcp_guard
+    [q] = [q for _, side, q in _queries("emergency-protocol") if side == "personal" and "$situation" in q]
+    for situation, marked in (("", []), ("音", ["Panic"]), ("エビ", ["LifeThreatening"]), ("当てはまらない言葉", [])):
+        [row] = mcp_guard.run_read(driver, q, {"code": fictional["code"], "situation": situation}, personal=True)
+        assert [n["riskLevel"] for n in row["ngActions"]] == ["LifeThreatening", "Panic"], situation
+        assert [n["riskLevel"] for n in row["ngActions"] if n["matchesSituation"]] == marked, situation
+        assert [p["instruction"] for p in row["carePreferences"]] == ["献立を先に見せる"], situation
+
+
 @pytest.mark.parametrize("skill", SKILLS)
 def test_other_skill_queries_run_with_the_fictional_code(driver, fictional, skill):
     from nest import mcp_guard
