@@ -18,7 +18,8 @@ DOCS = ["CLAUDE.md", "README.md", "docs/QUICK_START.md", "docs/SETUP_GUIDE.md", 
         # E-3（2026-11-06 河原さん。台帳 G-71）：支援の実務の文書は DB・名前に触れる箇所を直す。FAQ は実務の問いだけ残す
         "manifesto/protocols/handover.md", "manifesto/protocols/parent_down.md",
         "manifesto/workflows/renewal_check.md", "manifesto/workflows/resilience_report.md",
-        "manifesto/workflows/visit_preparation.md", "docs/FAQ.md"]
+        "manifesto/workflows/visit_preparation.md", "docs/FAQ.md",
+        "docs/MANUAL.md"]
 # 前の配布物の導入・配布の手順は外した（要るときは新しい構成で書き直す。台帳 G-71）
 REMOVED_DOCS = ["docs/FIRST_5_OPERATIONS.md", "docs/DEPLOYMENT_GUIDE.md", "docs/DISTRIBUTION_PLAN.md", "docs/USER_MANUAL_WINDOWS.md",
                 "docs/VIDEO_SCRIPTS.md", "docs/ADVANCED_USAGE.md"]
