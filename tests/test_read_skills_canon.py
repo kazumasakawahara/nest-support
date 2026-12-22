@@ -128,6 +128,16 @@ def test_renewal_queries_keep_certificates_without_a_date():
         assert "nextRenewalDate IS NOT NULL" not in flat, skill
 
 
+def test_insight_overview_starts_from_every_client():
+    """全員の見渡しは本人を起点にし、期間は件数を数えるときだけに使う。期間内に記録の無い本人を落とさない（2026-12-22 河原さん）。"""
+    [q] = [q for _, side, q in _queries("insight-agent") if side == "personal" and "lastLog" in q]
+    flat = " ".join(q.split())
+    assert flat.startswith("MATCH (c:Client) WHERE c.status IN ['Active', 'Pending'] OPTIONAL MATCH (s:SupportLog)-[:ABOUT]->(c)")
+    wheres = re.findall(r"\bWHERE\b(.*?)(?=\b(?:OPTIONAL|MATCH|WITH|RETURN|ORDER)\b)", flat)
+    assert not [w for w in wheres if "$days" in w or "s.date" in w]
+    assert "'NeverRecorded'" in flat and "'NoRecentLog'" in flat
+
+
 def test_the_checker_catches_old_queries():
     assert _problems("personal", "MATCH (c:Client {name: $name})-[:PROHIBITED]->(n:NgAction) RETURN n.action")
     assert _problems("personal", "MATCH (c:Client) SET c.status = 'Active'")

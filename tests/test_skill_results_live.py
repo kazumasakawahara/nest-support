@@ -234,6 +234,27 @@ def test_emergency_query_returns_every_ngaction_whatever_the_situation(driver, f
         assert [p["instruction"] for p in row["carePreferences"]] == ["献立を先に見せる"], situation
 
 
+def test_insight_overview_returns_clients_without_recent_logs(driver, admin, fictional):
+    # 2026-12-22 河原さん：期間内に記録の無い本人と、記録が一度も無い本人を落とさない。読み取りの上限（500 行）に左右されないよう本人で絞る
+    from nest import mcp_guard
+    from nest.gate import write as gw
+    out = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
+                     "nodes": [{"ref": "c", "label": "Client", "origin": "Human", "properties": {"familyName": "架空"}}],
+                     "relationships": []}, driver)
+    assert out["ok"], out["errors"]
+    [found] = mcp_guard.run_read(driver, "MATCH (c:Client {clientId: $id}) RETURN c.displayCode AS code",
+                                 {"id": out["ids"]["c"]}, personal=True)
+    [q] = [q for _, side, q in _queries("insight-agent") if side == "personal" and "lastLog" in q]
+    head = "MATCH (c:Client)\nWHERE c.status IN ['Active', 'Pending']\n"
+    assert q.count(head) == 1
+    q = q.replace(head, "MATCH (c:Client)\nWHERE c.status IN ['Active', 'Pending'] AND c.displayCode = $code\n")
+    yesterday = str(TODAY - dt.timedelta(days=1))
+    for code, days, want in ((fictional["code"], 60, ("Recorded", 2, yesterday)), (fictional["code"], 0, ("NoRecentLog", 0, yesterday)),
+                             (found["code"], 60, ("NeverRecorded", 0, None))):
+        [row] = mcp_guard.run_read(driver, q, {"code": code, "days": days}, personal=True)
+        assert (row["state"], row["logs"], row["lastLog"]) == want
+
+
 @pytest.mark.parametrize("skill", SKILLS)
 def test_other_skill_queries_run_with_the_fictional_code(driver, fictional, skill):
     from nest import mcp_guard
