@@ -1,16 +1,16 @@
-# HANDOVER — 2026-12-23 feat/purge-pseudonym-originals（feat/local-pseudonymize から分けた。main は PR #28 まで取り込み済み：fe6e6a4）
+# HANDOVER — 2026-12-23 feat/purge-pseudonym-originals（feat/local-pseudonymize から分けた。main は PR #29 まで取り込み済み：1d200cc）
 
-> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（PR #25。マージ済み）、claude.ai の側の版での確かめと、禁忌の書き方の決まり（台帳 G-115。PR #26。マージ済み）。**「黙って落とす不備」の修正は、これで一区切り。**その後、はじめての方向けの一冊 `docs/MANUAL.md` を作り、入口の文書を今の作りに合わせた（台帳 G-116。PR #27。マージ済み）。続けて、練習用と実データの DB を取り違えない歯止めと、緊急時の案内の直しを入れた（台帳 G-117。PR #28。マージ済み）。さらに、契約の形を比べ、語りを手元で仮名にする段の試作を始めた（台帳 G-118。ブランチ `feat/local-pseudonymize`。commit まで）。同じブランチで、仮名の文から入った関わりに、職員が手元のターミナルで機関を結ぶ道具を足した（台帳 G-119。DB を使う試験は 12-23 09:20 に全部流し、落ち 0）。続けて、原文・下書き・仮名の文を消す道具と、`doctor.sh` の点検を作った（台帳 G-121。ブランチ `feat/purge-pseudonym-originals`。commit まで。**DB を使う試験は流していない**）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
+> 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（PR #25。マージ済み）、claude.ai の側の版での確かめと、禁忌の書き方の決まり（台帳 G-115。PR #26。マージ済み）。**「黙って落とす不備」の修正は、これで一区切り。**その後、はじめての方向けの一冊 `docs/MANUAL.md` を作り、入口の文書を今の作りに合わせた（台帳 G-116。PR #27。マージ済み）。続けて、練習用と実データの DB を取り違えない歯止めと、緊急時の案内の直しを入れた（台帳 G-117。PR #28。マージ済み）。さらに、契約の形を比べ、語りを手元で仮名にする段の試作を始めた（台帳 G-118。ブランチ `feat/local-pseudonymize`。commit まで）。同じブランチで、仮名の文から入った関わりに、職員が手元のターミナルで機関を結ぶ道具を足した（台帳 G-119。DB を使う試験は 12-23 09:20 に全部流し、落ち 0）。続けて、原文・下書き・仮名の文を消す道具と、`doctor.sh` の点検を作った（台帳 G-121。ブランチ `feat/purge-pseudonym-originals`。commit まで。河原さんが (c)(j) を直し、ほかを承認した。DB を使う試験は 12-23 09:50 に全部流し、落ち 0）。`feat/local-pseudonymize` は PR #29 で main にマージ済み（河原さんの報告。`origin/main` は 1d200cc）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
 > 前の HANDOVER（2026-11-10 stage-l、2026-11-12）は git 履歴にある。2026-08-03 の HANDOVER（ce627d9）に書かれた
 > `~/.config/nest/neo4j.env`・ポート 7687・`nest-support-neo4j` は**前の構成**で、使わない。
 
 ## 再開コマンド（pytest・check_drift・doctor は 2026-12-23 07:19 のあと、G-117 の変更を入れた中身でもう一度確かめた）
 
 ```bash
-cd ~/Dev-Work/project/nest-support && git switch feat/purge-pseudonym-originals   # まだ push していない。feat/local-pseudonymize（G-118〜G-120）の上に積んである。どちらも main に入っていない
-uv run pytest -q                       # 1598 passed, 175 skipped（DB を使う試験は skip。2026-12-23 09:38。check_drift ずれ 0 件・doctor 0 failed も同じ時刻）。G-118・G-119・G-121 の試験を含む。main（fe6e6a4）は 1466 passed, 172 skipped
+cd ~/Dev-Work/project/nest-support && git switch feat/purge-pseudonym-originals   # まだ push していない。main（1d200cc。PR #29 のマージ）より 4 commit 先、マージの commit 1 つ分だけ後ろ（中身は同じ。rebase はしていない）
+uv run pytest -q                       # 1603 passed, 177 skipped（DB を使う試験は skip。2026-12-23 09:51。check_drift ずれ 0 件・doctor 0 failed も同じ時刻）。G-118・G-119・G-121 の試験を含む。main（fe6e6a4）は 1466 passed, 172 skipped
 uv run python scripts/check_drift.py   # ずれ 0 件
-./scripts/doctor.sh                    # 35 passed, 2 warned, 0 failed（DB が止まっているとき。[11] は二つとも「まだ無い」。この Mac に ~/nest-private/・~/nest-intake/ は無い）
+./scripts/doctor.sh                    # 35 passed, 2 warned, 0 failed（DB が止まっているとき。[11] は二つとも「まだ無い」。この Mac に ~/nest-private/・~/nest-intake/ は無いので、[11] の権限・除外・30 日過ぎの判定は試験の中の仮の置き場所でだけ確かめた）
 ```
 
 DB を起こす・DB を使う試験（試験は**試験用の DB だけ**で流す。台帳 G-103）：
@@ -18,7 +18,7 @@ DB を起こす・DB を使う試験（試験は**試験用の DB だけ**で流
 ```bash
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d               # 試走（37474/37687）・資源（38474/38687）
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test    # 試験用（36474/36687。profile "test"）
-NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 07:45 JST ごろが最後（G-117 の変更を含む）：1638 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後、G-119 の変更を入れて 09:20 に全部流した（1729 passed・落ち 0）。**G-121 の変更（`purge_client.py` の直しと新しい 1 本 `tests/test_pseudonym_files_live.py`）を入れてからは流していない**
+NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 07:45 JST ごろが最後（G-117 の変更を含む）：1638 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後、G-119 の変更を入れて 09:20 に全部流した（1729 passed・落ち 0）。G-121 の変更（(c)(j) の直しを含む）を入れて 09:50 に全部流した：**1780 passed（落ち 0・skip 0）**。資源と試験用だけを起こし、終わって二つとも止めた
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test     # down だけでは試験用の DB は止まらない
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down                # --remove-orphans は使わない
 ```
@@ -27,7 +27,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - `NEST_LIVE_DB=1` で試走の DB に向いていると、試験は始まりで止まる（それが正しい）。`NEST_DB_TARGET` は試験の一行の頭にだけ付ける（端末に設定したままにすると端末の道具も試験用に向く）
 - `neo4j-redesign.env` の中身は読まない・表示しない。試験用の DB のパスワードは個人の側と同じ `NEST_PERSONAL_PASSWORD`
 - 起動の前に `docker ps` で前の DB が動いていないこと、起動の後に 127.0.0.1 だけで待ち受けていることを確かめる。doctor は試験用の DB が起きていると INFO を一行出す
-- **2026-12-23 07:00 の時点で、nest の DB は三つとも止まっている**（`docker ps` に出ない）。試走の DB（37687）は、会話での確かめのために 12-23 に 2 回起こした（05:56〜06:10、06:28〜07:00。読んだだけで、中身は変えていない）
+- **2026-12-23 09:50 の時点で、nest の DB は三つとも止まっている**（`docker ps` に出ない）。試走の DB（37687）は、会話での確かめのために 12-23 に 2 回起こした（05:56〜06:10、06:28〜07:00。読んだだけで、中身は変えていない）
 
 新しい Mac でゼロから入れる手順は `docs/SETUP_GUIDE.md` の「0. 新しい Mac でゼロから」。はじめての方は `docs/MANUAL.md`（新しい Mac で上から通しては確かめていない）。
 
@@ -35,7 +35,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 | 想定 | 確かめ方 | 最終確認日 |
 |---|---|---|
-| main は origin/main と同じ（bb80706。PR #26 のマージ）。段階 L（e353f7e）と PR #21〜#26 を含む。その後の変更（`docs/MANUAL.md` と入口の文書の直し・台帳 G-116・この HANDOVER）が main に入っているかは、`git log origin/main -1` と `gh pr list` で確かめる。**マージは河原さん** | `git status -sb`、`git log origin/main -1`、`gh pr list` | 2026-12-23 |
+| main は origin/main と同じか（12-23 09:45 に fetch した `origin/main` は 1d200cc＝PR #29 のマージ。手元の main は fe6e6a4 のままで、pull していない）。以下は 12-23 朝の記述：main は origin/main と同じ（bb80706。PR #26 のマージ）。段階 L（e353f7e）と PR #21〜#26 を含む。その後の変更（`docs/MANUAL.md` と入口の文書の直し・台帳 G-116・この HANDOVER）が main に入っているかは、`git log origin/main -1` と `gh pr list` で確かめる。**マージは河原さん** | `git status -sb`、`git log origin/main -1`、`gh pr list` | 2026-12-23 |
 | **push・PR・マージは河原さん。** Claude は commit まで。main に commit しない（hook が止める）。12-22 は、河原さんの指示を受けて Claude が手元の main への取り込み・push・PR の作成を行い、GitHub でのマージは河原さんが行った。12-23 も、河原さんの指示を受けて Claude が作業ブランチの push と PR #24 の作成を行い、マージは河原さんが行った。同じ日の PR #25 と、禁忌の書き方の決まり（台帳 G-115）の PR も同じ。その場の指示によるもので、決まりを変えたわけではない | — | 2026-12-23 |
 | `~/.claude/skills` の読み取りのスキルはこのリポジトリへのリンク。**開いているブランチの内容がそのまま使われる**（main なら、PR #25 までの直しが入った版） | `ls -l ~/.claude/skills` | 2026-12-22 |
 | claude.ai の側は 9 本：`provider-search` v4、`emergency-protocol` v7、`resilience-checker` v2、`insight-agent` v4、ほかの 5 本（`neo4j-support-db`・`data-quality-agent`・`visit-prep`・`onboarding-wizard`・`ecomap-generator`）は v3。PR #28 までの直しが入っている（main の SKILL.md と同じ内容）。リポジトリを直しても自動では変わらない。claude.ai に無いのは `narrative-extractor` だけ | claude.ai のプラグインの画面で「ファイル」を見る | 2026-12-23（claude.ai の側の Claude が反映し、画面で本文を照合。河原さんの報告） |
@@ -139,7 +139,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - 練習用と実データの取り違えの歯止め・緊急時の案内の直しで Claude が決めた 4 点は台帳 G-117（2026-12-23 河原さんが承認）
 - 契約の候補と手元での仮名化で Claude が決めた 5 点は台帳 G-118（2026-12-23 河原さんが承認。(3) の「病院の名は残す」は、実データを始める前に見直す）
 - 手元で機関を結ぶ道具（`scripts/pseudonymize.py` の `org`）で Claude が決めた 9 点は台帳 G-119（2026-12-23 河原さんが承認）。DB を使わない試験 30 本（`tests/test_org_link_local.py`）は通った。commit の前に別の Claude（Opus）に差分を点検させ、重要 2 件（引用に施設が二つあるときの取り違え、本人以外の人の関わりが一覧から落ちる）ほかを直した。直していない指摘：DB が止まっているときに traceback が出る（`review_proposals.py` と同じ）、空白なしで英字が続く置き換え（「施設ALINEで」）は拾わない、DB を使う試験に本人以外の人の関わりが無い。DB を使う試験は、河原さんの許可を得て 2026-12-23 09:20 に全部流した（資源と試験用の DB だけを起こした）：1729 passed・落ち 0。新しい 2 本（`tests/test_org_link_local_live.py`）も通った。終わって二つとも止めた（nest の DB は三つとも止まっている）。練習用の DB（37687）では確かめていない
-- 原文・下書き・仮名の文を消す道具（台帳 G-121）で Claude が決めた 11 点（(a)〜(k)）は、報告済み・承認の言葉はまだ無い。主なもの：30 日は一件のフォルダの名前の日時から数える。「未確定が無い」は記録（`Record`）だけで見る。本人のデータの廃棄では、対応表のほかに、その本人の残りの原文・下書き・仮名の文も消し、手元を消せなければ DB を消さない。`~/nest-intake/` も Time Machine の対象外にした。消す仕組みは `scripts/pseudonym_files.py`（`nest/` には置かない）。直す前の版で、新しい試験のうち 14 本が落ちるのを見た（残りは、新しいファイルが無くて読み込めない）。**DB を使う試験は、河原さんに聞いてから流す**（`purge_client.py` を変えたので `tests/test_purge_live.py` も確かめる）
+- 原文・下書き・仮名の文を消す道具（台帳 G-121）で Claude が決めた 11 点のうち、(a)(b)(d)(e)(f)(g)(h)(i)(k) は 2026-12-23 に河原さんが承認した。(c)（未確定の見方）と (j)（`doctor.sh` の 30 日過ぎの点検）は河原さんが直し、そのとおり作った。(c) の実装で Claude が足したこと：続柄そのもの（`RELATED_TO.status`）が未確定のときも残す。話し手・関わりの相手は、人でも本人でも未確定なら残す。続柄は、根拠の記録の ID を持つ関係を全部見る（本人で絞らない）。(j) の実装で Claude が決めたこと：原文・下書きの件数と仮名の文の件数を分けて出す。どちらも試験を先に書き、直す前に落ちるのを見た（DB を使わない試験 6 本、DB を使う試験 2 本：記録は承認済みで禁忌だけが未確定・人だけが未確定）。DB を使う試験で確かめていないもの：関わりの相手（`CONCERNS` の先の人）だけが未確定の場合（その関わり自体が未確定で入るので、`EVIDENCED_BY` の側で残る）
 - 台帳の次の番号は G-122
 - 試験用のコンテナ `nest-redesign-test` は、無くなった Docker のネットワークを参照していて起動できず、同じ設定で作り直した（`up -d --no-deps --force-recreate neo4j-test`）。データの置き場所は同じ
 - G-102 の実装で Claude が決めたこと（報告済み・承認の言葉はまだ無い）：情報提供の書面（`ProvisionDocument`）の案に続柄があっても入口で止めない（書き込み受付が書面を受けないので今は害が無い）。人の承認は、続柄の根拠の記録がすべて差し戻し済みでも止まる（ほかの根拠と同じ扱い）
@@ -181,12 +181,12 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 ## 次タスク（優先度順）
 
-- **A（次の最初）：G-121 の残り**：(1) DB を使う試験を、河原さんの許可を得て流す（資源と試験用の DB だけを起こす。新しい 1 本 `tests/test_pseudonym_files_live.py` と、`purge_client.py` を変えたので全部） (2) Claude が決めた (a)〜(k) の承認 (3) push・PR は河原さんの指示を待つ（`feat/local-pseudonymize` も main に入っていない） (4) `docs/OPERATIONS.md` には、消す道具を流す日をまだ書いていない（試作のため。音声は週に一度の日に流す）
+- **A（次の最初）：G-121 の残り**：(1) push・PR は河原さんの指示を待つ（ブランチ `feat/purge-pseudonym-originals`。commit まで済み） (2) `docs/OPERATIONS.md` には、消す道具を流す日をまだ書いていない（試作のため。音声は週に一度の日に流す。`doctor.sh` は 30 日過ぎを FAIL で知らせる） (3) 音声を消す道具（`purge_voice.py`）は、記録（`Record`）が承認済みかだけで見る。(c) と同じ見方にそろえるかは河原さんが決める
 - B：実データの DB を分けて作るとき（`docs/proposals/2026-12-23-switch-to-real-db.md` §3）に、照会口が `orgId` を返さない作りと、§5-3 の二つ（スキル 6 本の直し、職員が手元で機関の名前を見る方法）を一緒に作る（台帳 G-120）
 - A：河原さんの指示を待つ。「黙って落とす不備」の修正は一区切り。次は、段階 L の再開か、下の「終了予定・終了・開始前の表示の確かめ」か
 - B：`docs/MANUAL.md` を、新しい Mac（または新しい利用者）で上から通して確かめる。初めて使う人に読んでもらう
 - A：契約の前に確かめること（`docs/proposals/2026-12-23-contract-comparison.md` §6）：Anthropic に障害・病歴を送ってよいか、復元しない約束、Bedrock の契約の相手と付属文書。架空の事例で Claude Desktop を Bedrock につないで試す
-- A：手元での仮名化の続き（`docs/PSEUDONYM_INTAKE.md`「まだ無いもの」）。どれを先に進めるかは河原さんに聞く（同じ名の別の人の見分け、30 日過ぎを `doctor.sh` が知らせる点検、Word・PDF・手書きの読み取り、長い記録での測り直し）
+- A：手元での仮名化の続き（`docs/PSEUDONYM_INTAKE.md`「まだ無いもの」）。どれを先に進めるかは河原さんに聞く（同じ名の別の人の見分け、Word・PDF・手書きの読み取り、長い記録での測り直し）
 - B：実データの DB への切り替え：進め方は決まった（甲＝事業者向けの契約の形を先に決め、Claude を入口にして始める。2026-12-23 河原さん。`docs/proposals/2026-12-23-switch-to-real-db.md`）。DB を分ける作り（同 §3）は、契約の見通しが立ってから。それまで実データは入れない
 - B：終了予定・終了・開始前の区分の表示を、会話で確かめる（試走の DB にその登録のある本人が要る。架空の本人を職員がゲートで入れるか、別の方法にするかは河原さんが決める）
 - B：資源の写しを入れ替えたら、下に区を持つ市に直接置かれた事業所の数を数え直す（台帳 G-111。今は 0 件）
