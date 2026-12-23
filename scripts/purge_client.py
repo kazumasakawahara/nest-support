@@ -8,6 +8,10 @@
   # 3. 消す（仮名の打ち返しが要る）
   uv run python scripts/purge_client.py purge --admin STF-… --code C-…… --write --confirm C-……
 
+手元での仮名化のファイル（~/nest-private/pseudonym/<仮名>/ の対応表・原文・下書きと、~/nest-intake/ のその本人の仮名の文）も、
+同じ操作で消す（2026-12-23 河原さん。scripts/pseudonym_files.py）。確かめる → 手元のファイルを消す → 音声と DB を消す、の順。
+手元のファイルを一つでも消せなければ、DB は消さない。
+
 消した後：新しいバックアップを取り、戻せることを確かめてから、消した日より前のバックアップを scripts/backup.py prune で消す（docs/PRIVACY_GUIDELINES.md §5）。
 """
 import argparse
@@ -18,6 +22,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+from scripts import pseudonym_files  # noqa: E402
 from nest.gate import purge, write  # noqa: E402
 
 CLIENT_ID = "MATCH (c:Client {displayCode: $code}) RETURN c.clientId AS id"
@@ -38,15 +43,30 @@ def _decide(d, a):
 
 
 def _purge(d, a):
+    private, intake = pseudonym_files.PRIVATE, pseudonym_files.OUT
+    local = None
+    if a.write and a.confirm == a.code and purge.purge(d, a.admin, a.code)["ok"]:  # 消してよいことを先に確かめる（何も消さない）
+        local = pseudonym_files.remove_client(private, intake, a.code, write=True)
+        if local["errors"]:
+            print("止めた：手元の仮名化のファイルを消せなかった。DB は消していない。直してから、もう一度流す")
+            for e in local["errors"]:
+                print("- 注意：" + e)
+            return 1
     out = purge.purge(d, a.admin, a.code, write=a.write, confirm=a.confirm)
     if not out["ok"]:
         print("止めた：" + "；".join(out["errors"]))
         return 1
+    if local is None:
+        local = pseudonym_files.remove_client(private, intake, a.code)
     print("%s　%s" % (a.code, "消した" if out["written"] else "試しの実行（何も消していない）"))
     print("- 消す：%s" % "・".join(out["purgedCounts"]))
     print("- 音声（nest_voice_data/。この本人の記録の原文の録音）：%d 件%s" % (
         out["voiceFiles"], "。消した：%d 件" % out["voiceFilesRemoved"] if out["written"] else ""))
-    for e in out["errors"]:
+    print("- 手元の仮名化のファイル（対応表・原文・下書き・仮名の文）：%d 件%s" % (
+        local["files"], "。消した：%d 件" % local["removed"] if out["written"] else ""))
+    for place, n in local["unknown"]:
+        print("- 注意：知らないファイル・フォルダ・リンクが %d 個ある（消していない。自分で見て片づける）：%s" % (n, place))
+    for e in out["errors"] + ([] if out["written"] else local["errors"]):
         print("- 注意：" + e)
     print("- 他の機関から受け取った記録（PROVIDED_BY あり）：%d 件。消してよいかを確かめる" % out["providedRecords"])
     print("- 残す人（ほかの本人にもつながる）：%d 人。つながりだけ外す：%s" % (out["keptPersons"], "・".join(out["keptLinked"]) or "なし"))

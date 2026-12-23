@@ -26,8 +26,22 @@ SKILLS = sorted(p.name for p in (REPO / "claude-skills").iterdir() if (p / "SKIL
 
 
 def _run(tmp_path, ps_lines, *, env_mode=0o600, extra_links=(), drop_link=None, filevault="On", backup_mode=None,
-         excluded=True, voice_mode=None, voice_ages=(), config_files=None):
+         excluded=True, voice_mode=None, voice_ages=(), config_files=None, private_modes=None, intake_modes=None):
     home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    if private_modes is not None:  # 手元での仮名化の置き場所（上のフォルダ, 中のフォルダ, ファイル）。中身は架空
+        job = home / "nest-private" / "pseudonym" / "C-ZZZZZZ" / "20261220-101500-000001"
+        job.mkdir(parents=True)
+        (job / PRIVATE_FILE).write_text(PRIVATE_TEXT, encoding="utf-8")
+        os.chmod(job / PRIVATE_FILE, private_modes[2])
+        for d in (job, job.parent, job.parent.parent):
+            os.chmod(d, private_modes[1])
+        os.chmod(home / "nest-private", private_modes[0])
+    if intake_modes is not None:   # （フォルダ, ファイル）
+        (home / "nest-intake").mkdir()
+        (home / "nest-intake" / INTAKE_FILE).write_text(PRIVATE_TEXT, encoding="utf-8")
+        os.chmod(home / "nest-intake" / INTAKE_FILE, intake_modes[1])
+        os.chmod(home / "nest-intake", intake_modes[0])
     (home / ".config" / "nest").mkdir(parents=True)
     env_file = home / ".config" / "nest" / "neo4j-redesign.env"
     env_file.write_text("# 架空\n", encoding="utf-8")
@@ -241,3 +255,65 @@ def test_doctor_says_when_the_test_db_is_up(tmp_path):
     assert up.returncode == 0
     down = _run(tmp_path / "b", [])
     assert "試験用の DB が起きている" not in down.stdout
+
+
+# ---- 2026-12-23 河原さん：手元での仮名化の置き場所（~/nest-private/・~/nest-intake/）。権限 700・600、Time Machine の対象外。中身は読まない・表示しない ----
+
+PRIVATE_FILE = "original.txt"
+INTAKE_FILE = "C-ZZZZZZ-20261220-101500-000001.md"
+PRIVATE_TEXT = "DOCTOR-MUST-NOT-SHOW-THIS\n"
+GOOD = dict(private_modes=(0o700, 0o700, 0o600), intake_modes=(0o700, 0o600))
+
+
+def _lines(out, word):
+    return [l for l in out.stdout.splitlines() if word in l]
+
+
+def test_pseudonym_places_absent_are_only_info(tmp_path):
+    out = _run(tmp_path, [])
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert any("INFO" in l for l in _lines(out, "~/nest-private")) and any("INFO" in l for l in _lines(out, "~/nest-intake"))
+
+
+def test_pseudonym_places_pass_when_private_and_excluded(tmp_path):
+    out = _run(tmp_path, [], **GOOD)
+    assert out.returncode == 0, out.stdout + out.stderr
+    for place in ("~/nest-private", "~/nest-intake"):
+        assert any("OK" in l and "700" in l and "600" in l for l in _lines(out, place)), out.stdout
+        assert any("OK" in l and "Time Machine の対象外" in l for l in _lines(out, place)), out.stdout
+
+
+@pytest.mark.parametrize("change, place, word", [
+    (dict(private_modes=(0o755, 0o700, 0o600)), "~/nest-private", "755"),
+    (dict(private_modes=(0o700, 0o755, 0o600)), "~/nest-private", "700 でないフォルダが 3 個"),
+    (dict(private_modes=(0o700, 0o700, 0o644)), "~/nest-private", "600 でないファイルが 1 個"),
+    (dict(intake_modes=(0o750, 0o600)), "~/nest-intake", "750"),
+    (dict(intake_modes=(0o700, 0o644)), "~/nest-intake", "600 でないファイルが 1 個"),
+])
+def test_fails_when_a_pseudonym_place_is_open_to_others(tmp_path, change, place, word):
+    out = _run(tmp_path, [], **dict(GOOD, **change))
+    assert out.returncode == 1
+    assert any("FAIL" in l and word in l for l in _lines(out, place)), out.stdout
+
+
+def test_fails_when_the_pseudonym_places_are_in_time_machine(tmp_path):
+    out = _run(tmp_path, [], excluded=False, **GOOD)
+    assert out.returncode == 1
+    for place in ("~/nest-private", "~/nest-intake"):
+        assert any("FAIL" in l and "Time Machine の対象" in l for l in _lines(out, place)), out.stdout
+
+
+def test_doctor_shows_nothing_from_inside_the_pseudonym_places(tmp_path):
+    for n, kw in enumerate((GOOD, dict(private_modes=(0o700, 0o755, 0o644), intake_modes=(0o700, 0o644)))):
+        out = _run(tmp_path / str(n), [], **kw)
+        for word in ("DOCTOR-MUST-NOT-SHOW-THIS", "C-ZZZZZZ", "20261220", PRIVATE_FILE):
+            assert word not in out.stdout + out.stderr, word
+
+
+def test_doctor_does_not_read_inside_the_pseudonym_places():
+    text = DOCTOR.read_text(encoding="utf-8")
+    lines = [l for l in text.splitlines() if "PSEUDO_" in l or "nest-private" in l or "nest-intake" in l]
+    assert lines
+    for line in lines:
+        for word in ("cat ", "grep -r", "head ", "tail ", "-print ", "-exec", "source "):
+            assert word not in line, line

@@ -14,6 +14,8 @@
 #   9. 音声の置き場所 nest_voice_data/ は、あれば権限 700・Time Machine の対象外（N-37。無ければ知らせるだけ）。
 #      30 日を過ぎた音声が残っていれば FAIL（遅くとも 30 日で消す約束。消す道具は自動では動かないため。G-77）
 #  10. Claude Desktop の設定（知らせるだけ）
+#  11. 手元での仮名化の置き場所 ~/nest-private/（原文・対応表・下書き）と ~/nest-intake/（仮名の文）は、あれば、フォルダが 700・
+#      ファイルが 600・Time Machine の対象外（2026-12-23 河原さん。無ければ知らせるだけ）。中身は読まない・表示しない（数えるだけ）
 #
 # 結果は OK / FAIL / WARN / INFO で表示する。FAIL が一つでもあれば 1 を返す。
 # WARN は FAIL にしないが見落とさない段（新しい Mac では出て当然、設定済みの Mac で出たら壊れている印。止まる点 F-3）。
@@ -205,6 +207,37 @@ if [ -f "${DESKTOP_CONFIG}" ]; then
 else
   info "Desktop の設定が無い（Claude Code だけなら要らない。Claude Desktop を使うなら uv run python scripts/desktop_config.py add を打つ）"
 fi
+
+echo ""
+echo "[11] 手元での仮名化の置き場所（~/nest-private/・~/nest-intake/。中身は読まない・表示しない）"
+for name in nest-private nest-intake; do
+  PSEUDO_DIR="${HOME}/${name}"
+  if [ -L "${PSEUDO_DIR}" ]; then
+    fail "~/${name} がリンク（本物のフォルダにする）"
+  elif [ -d "${PSEUDO_DIR}" ]; then
+    pmode="$(stat -f %Lp "${PSEUDO_DIR}" 2>/dev/null || stat -c %a "${PSEUDO_DIR}" 2>/dev/null)"
+    if [ "${pmode}" != "700" ]; then
+      fail "~/${name} の権限が ${pmode}（700 にする: chmod 700 ~/${name}）"
+    else
+      # 数えるだけ。名前は出さない（名前に個人の手がかりがあるかもしれない）。リンクはたどらない
+      bad_dirs="$(find "${PSEUDO_DIR}" -mindepth 1 -type d ! -perm 700 2>/dev/null | wc -l | tr -d ' ')"
+      bad_files="$(find "${PSEUDO_DIR}" -mindepth 1 -type f ! -perm 600 2>/dev/null | wc -l | tr -d ' ')"
+      if [ "${bad_dirs}" = "0" ] && [ "${bad_files}" = "0" ]; then
+        ok "~/${name}: 権限 700（中のフォルダも 700、ファイルは 600）"
+      else
+        [ "${bad_dirs}" = "0" ] || fail "~/${name} の中に、700 でないフォルダが ${bad_dirs} 個（chmod -R go= ~/${name}）"
+        [ "${bad_files}" = "0" ] || fail "~/${name} の中に、600 でないファイルが ${bad_files} 個（chmod -R go= ~/${name}。実行の印が付いていれば chmod 600）"
+      fi
+    fi
+    if tmutil isexcluded "${PSEUDO_DIR}" 2>/dev/null | grep -q "\[Excluded\]"; then
+      ok "~/${name}: Time Machine の対象外"
+    else
+      fail "~/${name} が Time Machine の対象（tmutil addexclusion ~/${name}）"
+    fi
+  else
+    info "~/${name} はまだ無い（scripts/pseudonymize.py が作る）"
+  fi
+done
 
 echo ""
 echo "=== Summary: ${PASS} passed, ${WARN} warned, ${FAIL} failed ==="
