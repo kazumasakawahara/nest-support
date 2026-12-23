@@ -265,17 +265,22 @@ ls -A nest_voice_data          # (2) 何も出ないか「No such file or direct
 
 **週に一度、金曜日のバックアップで、音声も消します**（6。計画 N-45・台帳 G-90）。金曜日に書き込みが無ければ（バックアップを取らない日なら）、その週の最後に書き込んだ日に流します。その日は、DB が起きているうちに purge_voice を流してから DB を止めます。ほかの日は purge_voice の 2 行を飛ばします。
 
+**同じ日に、手元での仮名化の原文・下書き・仮名の文も消します**（2026-12-23 河原さん。台帳 G-122。決まりは `docs/PSEUDONYM_INTAKE.md` の「消す」）。purge_pseudonym も、DB が起きているうちに流します（DB を読めないと、30 日を過ぎたものしか消せません）。ほかの日は purge_pseudonym の 2 行も飛ばします。手元での仮名化を使っていなければ、流しても 0 件と出るだけです。
+
 ```bash
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d          # 止めていたら起こす（音声を消すため）
 uv run python scripts/backup.py count                                        # DB が起ききるまで待つ（数も出る）
 uv run python scripts/purge_voice.py                                         # 週に一度の日：消す音声を数える（消さない）
 uv run python scripts/purge_voice.py --write                                 # 週に一度の日：消す
+uv run python scripts/purge_pseudonym.py                                     # 週に一度の日：消す原文・下書き・仮名の文を数える（消さない）
+uv run python scripts/purge_pseudonym.py --write                             # 週に一度の日：消す
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 uv run python scripts/backup.py dump       # ~/nest-backup/<日時>/neo4j.dump
 uv run python scripts/backup.py list       # 世代の一覧
 ```
 
 - 音声を先に消してからバックアップを取ります。バックアップに音声は入りません（音声は `nest_voice_data/` にあり、DB の外です）
+- 手元での仮名化の原文・下書き・仮名の文（`~/nest-private/`・`~/nest-intake/`）も DB の外で、バックアップに入りません。対応表は purge_pseudonym では消えません。自分で用意した元の原文のファイルは、道具では消えないので自分で消します
 
 戻すとき（今の個人の側を、その世代で置き換えます）：
 

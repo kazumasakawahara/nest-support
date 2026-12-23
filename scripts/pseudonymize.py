@@ -3,6 +3,8 @@
 職員が手元のターミナルで打つ。**who の出力と ~/nest-private/ の中身は、Claude に見せない・貼らない。**
 - 原文・対応表・下書きは ~/nest-private/pseudonym/<仮名>/（700・600、Time Machine の対象外）だけに置く
 - confirm を通った文だけが ~/nest-intake/ に出る。Claude に渡すのはその文だけ
+- 原文・下書き・仮名の文は scripts/purge_pseudonym.py で消す（記録に未確定が無くなったら・遅くとも 30 日）。対応表は本人のデータの廃棄のときに消える
+- make に渡した元の原文のファイルは、この道具では消さない（自分で消す）
 - 今は架空の事例だけ（台帳 G-80）。NEXT-01 の設定と記録がそろうまで、confirm には --fictional が要る
 
 使い方（LM Studio を開き、モデルを読み込んでから）:
@@ -123,6 +125,7 @@ def make(a):
     print("下書きを作った：%s" % (job / "draft.md"))
     print("人 %d・施設 %d。止める %d 件・要確認 %d 件" % (sum(1 for p in table["people"].values() if p["names"]), len(table["facilities"]), len(got["stop"]), len(got["review"])))
     print("次：who で人を確かめ、role で続柄・役割を当て、下書きを開いて直してから confirm")
+    print("自分で用意した元の原文のファイル（--source に渡したもの）は、この道具では消さない。写しを取り終えたので、要らなければ自分で消す")
     return 0
 
 
@@ -205,6 +208,7 @@ def confirm(a):
             print("出していない。契約の確認の記録がそろっていないので、今は架空の事例だけ（台帳 G-80）。架空なら --fictional を付ける")
             return 1
     _folder(OUT)
+    exclude_from_backup(OUT)
     to = OUT / ("%s-%s.md" % (a.code, job.name))
     _write(to, draft)
     record = json.loads(_read(job / "record.json"))

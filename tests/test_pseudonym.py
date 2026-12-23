@@ -259,6 +259,42 @@ def test_the_fingerprints_of_both_texts_are_kept_together(tool, tmp_path, capsys
     assert got["documentHash"] == hashlib.sha256(made.read_text(encoding="utf-8").encode()).hexdigest()
 
 
+def _confirmed(tool, capsys):
+    _make(tool)
+    capsys.readouterr()
+    tool.main(["confirm", "--code", CODE])
+    n = capsys.readouterr().out.count("要確認：")
+    assert tool.main(["confirm", "--code", CODE, "--reviewed", str(n), "--rare-checked", "--fictional"]) == 0
+
+
+# --- 消す手順（2026-12-23 河原さん）。消す道具は scripts/pseudonym_files.py、試験は tests/test_pseudonym_files.py ---
+
+def test_make_tells_the_staff_to_remove_their_own_source_file(tool, capsys):
+    assert _make(tool) == 0
+    out = capsys.readouterr().out
+    assert "元の原文のファイル" in out and "自分で消す" in out
+    assert Path(tool.src).exists()  # 道具は消さない
+
+
+def test_both_folders_are_kept_out_of_time_machine(tool, tmp_path, capsys, monkeypatch):
+    seen = []
+    monkeypatch.setattr(tool, "exclude_from_backup", seen.append)
+    _confirmed(tool, capsys)
+    assert tmp_path / "out" in seen and tmp_path in seen  # 仮名の文の置き場所と、原文の置き場所（PRIVATE の親）
+
+
+def test_what_the_tool_wrote_is_what_the_purge_tool_removes(tool, tmp_path, capsys):
+    from datetime import datetime
+    from scripts import pseudonym_files as pf
+    _confirmed(tool, capsys)
+    [rec] = (tmp_path / "private").rglob("record.json")
+    digest = json.loads(rec.read_text(encoding="utf-8"))["documentHash"]
+    out = pf.purge(tmp_path / "private", tmp_path / "out", lambda hashes: {digest: (1, 0)}, write=True, now=datetime.now())
+    assert len(out["settled"]) == 1 and out["unknown"] == [] and out["errors"] == []
+    assert [p.name for p in (tmp_path / "private" / CODE).iterdir()] == ["table.json"]
+    assert list((tmp_path / "out").iterdir()) == []
+
+
 def test_a_code_that_is_not_a_pseudonym_is_refused(tool):
     assert tool.main(["make", "--code", "桐谷遼平", "--source", tool.src]) == 1
 

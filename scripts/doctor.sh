@@ -14,6 +14,10 @@
 #   9. 音声の置き場所 nest_voice_data/ は、あれば権限 700・Time Machine の対象外（N-37。無ければ知らせるだけ）。
 #      30 日を過ぎた音声が残っていれば FAIL（遅くとも 30 日で消す約束。消す道具は自動では動かないため。G-77）
 #  10. Claude Desktop の設定（知らせるだけ）
+#  11. 手元での仮名化の置き場所 ~/nest-private/（原文・対応表・下書き）と ~/nest-intake/（仮名の文）は、あれば、フォルダが 700・
+#      ファイルが 600・Time Machine の対象外（2026-12-23 河原さん。無ければ知らせるだけ）。中身は読まない・表示しない（数えるだけ）。
+#      原文を置いてから 30 日を過ぎた原文・下書き・仮名の文が残っていれば FAIL（遅くとも 30 日で消す約束。消す道具は自動では動かないため。
+#      台帳 G-121 (j)）。日時はフォルダとファイルの名前から数え、出すのは個数だけ
 #
 # 結果は OK / FAIL / WARN / INFO で表示する。FAIL が一つでもあれば 1 を返す。
 # WARN は FAIL にしないが見落とさない段（新しい Mac では出て当然、設定済みの Mac で出たら壊れている印。止まる点 F-3）。
@@ -204,6 +208,52 @@ if [ -f "${DESKTOP_CONFIG}" ]; then
   fi
 else
   info "Desktop の設定が無い（Claude Code だけなら要らない。Claude Desktop を使うなら uv run python scripts/desktop_config.py add を打つ）"
+fi
+
+echo ""
+echo "[11] 手元での仮名化の置き場所（~/nest-private/・~/nest-intake/。中身は読まない・表示しない）"
+for name in nest-private nest-intake; do
+  PSEUDO_DIR="${HOME}/${name}"
+  if [ -L "${PSEUDO_DIR}" ]; then
+    fail "~/${name} がリンク（本物のフォルダにする）"
+  elif [ -d "${PSEUDO_DIR}" ]; then
+    pmode="$(stat -f %Lp "${PSEUDO_DIR}" 2>/dev/null || stat -c %a "${PSEUDO_DIR}" 2>/dev/null)"
+    if [ "${pmode}" != "700" ]; then
+      fail "~/${name} の権限が ${pmode}（700 にする: chmod 700 ~/${name}）"
+    else
+      # 数えるだけ。名前は出さない（名前に個人の手がかりがあるかもしれない）。リンクはたどらない
+      bad_dirs="$(find "${PSEUDO_DIR}" -mindepth 1 -type d ! -perm 700 2>/dev/null | wc -l | tr -d ' ')"
+      bad_files="$(find "${PSEUDO_DIR}" -mindepth 1 -type f ! -perm 600 2>/dev/null | wc -l | tr -d ' ')"
+      if [ "${bad_dirs}" = "0" ] && [ "${bad_files}" = "0" ]; then
+        ok "~/${name}: 権限 700（中のフォルダも 700、ファイルは 600）"
+      else
+        [ "${bad_dirs}" = "0" ] || fail "~/${name} の中に、700 でないフォルダが ${bad_dirs} 個（chmod -R go= ~/${name}）"
+        [ "${bad_files}" = "0" ] || fail "~/${name} の中に、600 でないファイルが ${bad_files} 個（chmod -R go= ~/${name}。実行の印が付いていれば chmod 600）"
+      fi
+    fi
+    if tmutil isexcluded "${PSEUDO_DIR}" 2>/dev/null | grep -q "\[Excluded\]"; then
+      ok "~/${name}: Time Machine の対象外"
+    else
+      fail "~/${name} が Time Machine の対象（tmutil addexclusion ~/${name}）"
+    fi
+  else
+    info "~/${name} はまだ無い（scripts/pseudonymize.py が作る）"
+  fi
+done
+# 30 日を過ぎたもの。名前の日時（一件のフォルダ・仮名の文の名前の <年月日>-<時分秒>-…）から数える。scripts/pseudonym_files.py と同じ数え方
+if [ -d "${HOME}/nest-private" ] || [ -d "${HOME}/nest-intake" ]; then
+  PSEUDO_LIMIT="$(date -v-30d +%Y%m%d-%H%M%S 2>/dev/null || date -d '30 days ago' +%Y%m%d-%H%M%S)"
+  pseudo_old() {  # 標準入力のパスのうち、名前の終わりの日時が 30 日以上前のものの個数
+    awk -F/ -v limit="${PSEUDO_LIMIT}" '{ n = $NF; sub(/\.md$/, "", n); s = substr(n, length(n) - 21, 15)
+      if (length(n) >= 22 && s ~ /^[0-9]+-[0-9]+$/ && (s "") <= (limit "")) k++ } END { print k + 0 }'
+  }
+  old_jobs="$(find "${HOME}/nest-private/pseudonym" -mindepth 2 -maxdepth 2 -type d -name '[0-9]*-[0-9]*-[0-9]*' 2>/dev/null | pseudo_old)"
+  old_texts="$(find "${HOME}/nest-intake" -mindepth 1 -maxdepth 1 -type f -name 'C-*-[0-9]*-[0-9]*-[0-9]*.md' 2>/dev/null | pseudo_old)"
+  if [ "${old_jobs}" = "0" ] && [ "${old_texts}" = "0" ]; then
+    ok "30 日を過ぎた原文・下書き・仮名の文は無い"
+  else
+    fail "警告：30 日を過ぎた原文・下書きが ${old_jobs} 件、仮名の文が ${old_texts} 件残っている（uv run python scripts/purge_pseudonym.py --write で消す）"
+  fi
 fi
 
 echo ""

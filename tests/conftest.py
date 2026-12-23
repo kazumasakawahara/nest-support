@@ -27,6 +27,14 @@ def pytest_sessionstart(session):
         pytest.exit(str(e), returncode=2)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_pseudonym_places(monkeypatch, tmp_path):
+    """試験が本物の ~/nest-private/・~/nest-intake/ を見ない・消さない（消す道具と purge_client の既定の場所を一時の場所にする）。"""
+    from scripts import pseudonym_files
+    monkeypatch.setattr(pseudonym_files, "PRIVATE", tmp_path / "no-real-nest-private" / "pseudonym")
+    monkeypatch.setattr(pseudonym_files, "OUT", tmp_path / "no-real-nest-intake")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _live_admin():
     if os.environ.get("NEST_LIVE_DB") != "1":
