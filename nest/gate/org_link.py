@@ -6,6 +6,9 @@
   機関 ID がその名前の候補（nest.org_candidates.for_involvement）に無い
 - 書くのはゲート（write.submit）だけ。機関の写し（Organization {orgId}）と HAS_INVOLVEMENT を作り、AuditLog が残る。
   機関の写しがすでにあれば作り直さない（write の決まり）。資源の側には書かない
+- 手元で仮名にした文（台帳 G-118・G-119）では、引用にあるのは置き換え（施設A）で、候補を引くのは対応表の元の名前。
+  link の lookup_name で二つを分けられるのは、手元の道具（scripts/pseudonymize.py の org）だけ。MCP の道具からは渡せない。
+  止めた理由の文には org_name（引用の側の名前）だけを書き、lookup_name は書かない
 """
 import re
 import uuid
@@ -18,8 +21,16 @@ OPTIONAL MATCH (i)-[:CONCERNS]->(c:Client {displayCode: $code})
 OPTIONAL MATCH (i)-[:EVIDENCED_BY]->(r:Record)
 OPTIONAL MATCH (r)-[:ABOUT]->(rc:Client {displayCode: $code})
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
-RETURN i.status AS status, count(DISTINCT c) + count(DISTINCT rc) > 0 AS mine,
+RETURN i.status AS status, i.kind AS kind, i.serviceTypeName AS service, count(DISTINCT c) + count(DISTINCT rc) > 0 AS mine,
        [q IN collect(DISTINCT r.quote) WHERE q IS NOT NULL] AS quotes, count(DISTINCT o) AS orgs"""
+UNLINKED = """MATCH (i:Involvement {status: 'Pending'})
+WHERE NOT EXISTS { (:Organization)-[:HAS_INVOLVEMENT]->(i) }
+  AND (EXISTS { (i)-[:CONCERNS]->(:Client {displayCode: $code}) }
+       OR EXISTS { (i)-[:EVIDENCED_BY]->(:Record)-[:ABOUT]->(:Client {displayCode: $code}) })
+OPTIONAL MATCH (i)-[:EVIDENCED_BY]->(r:Record)
+RETURN i.involvementId AS id, i.kind AS kind, i.serviceTypeName AS service,
+       [q IN collect(DISTINCT r.quote) WHERE q IS NOT NULL] AS quotes
+ORDER BY id"""
 CODE = re.compile(r"^C-[%s]{6}$" % ids.DISPLAY_ALPHABET)
 
 
@@ -30,6 +41,13 @@ def _norm(text):
 def _facts(driver, code, involvement_id):
     records, _, _ = driver.execute_query(FACTS, {"id": involvement_id, "code": code}, database_="neo4j")
     return dict(records[0]) if records else None
+
+
+def unlinked(driver, code):
+    """その本人の、未確定で機関の無い関わり（手元の道具の一覧）。[{"id", "kind", "service", "quotes"}]。
+    「その本人の」は FACTS と同じ：関わりが本人に向くか、根拠の記録が本人のもの（母などの関わりを落とさない）。"""
+    records, _, _ = driver.execute_query(UNLINKED, {"code": code}, database_="neo4j")
+    return [dict(r) for r in records]
 
 
 def input_errors(code, involvement_id, org_name, org_id):
@@ -45,8 +63,8 @@ def input_errors(code, involvement_id, org_name, org_id):
     return errors
 
 
-def link_errors(facts, code, involvement_id, org_name, org_id, candidates):
-    """DB から読んだ事実と候補で、結んでよいかを決める。止める理由の一覧を返す（空なら結んでよい）。"""
+def involvement_errors(facts, code, involvement_id):
+    """その関わりに機関を結んでよいか（名前と候補を見る前の分）。止める理由の一覧を返す。"""
     if facts is None or facts.get("status") is None:
         return ["関わり %s が無い" % involvement_id]
     errors = []
@@ -56,6 +74,14 @@ def link_errors(facts, code, involvement_id, org_name, org_id, candidates):
         errors.append("関わり %s は未確定でない（%s）。機関を結ぶのは承認の前だけ" % (involvement_id, facts["status"]))
     if facts["orgs"]:
         errors.append("関わり %s にはすでに機関が結ばれている（付け替えはしない）" % involvement_id)
+    return errors
+
+
+def link_errors(facts, code, involvement_id, org_name, org_id, candidates):
+    """DB から読んだ事実と候補で、結んでよいかを決める。止める理由の一覧を返す（空なら結んでよい）。"""
+    errors = involvement_errors(facts, code, involvement_id)
+    if facts is None or facts.get("status") is None:
+        return errors
     if not any(_norm(org_name) in _norm(q) for q in facts["quotes"]):
         errors.append("名前 %r が関わり %s の根拠の記録の引用に無い（引用に書かれた名前だけで引く）" % (org_name, involvement_id))
     if org_id not in {c["orgId"] for c in candidates["candidates"]}:
@@ -70,13 +96,14 @@ def link_request(staff_id, involvement_id, org_id, request_id):
                                "properties": {}}]}
 
 
-def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id):
-    """返り値：結べば {"ok": True, "involvementId", "orgId", "name", "kind", "areas", "serviceTypes"}、止まれば {"ok": False, "errors"}。"""
+def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id, lookup_name=None):
+    """org_name は引用にある名前。lookup_name（手元の道具だけが渡す）があれば、候補はその名前で引く。
+    返り値：結べば {"ok": True, "involvementId", "orgId", "name", "kind", "areas", "serviceTypes"}、止まれば {"ok": False, "errors"}。"""
     errors = input_errors(code, involvement_id, org_name, org_id)
     if errors:
         return {"ok": False, "errors": errors}
     facts = _facts(driver, code, involvement_id)
-    candidates = org_candidates.for_involvement(resource_driver, org_name)
+    candidates = org_candidates.for_involvement(resource_driver, lookup_name or org_name)
     errors = link_errors(facts, code, involvement_id, org_name, org_id, candidates)
     if errors:
         return {"ok": False, "errors": errors}
