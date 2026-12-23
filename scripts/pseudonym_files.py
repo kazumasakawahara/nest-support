@@ -6,6 +6,9 @@
   ~/nest-intake/<仮名>-<日時>.md                                   確かめ終わった仮名の文
 
 - 一件（原文・下書き・仮名の文）は、その documentHash の記録（Record）が DB にあり、未確定（Pending）が一件も無くなったら消す。
+  未確定を見るのは、記録そのもの、記録に EVIDENCED_BY で結ばれたもの（禁忌・推奨ケア・支援記録・関わりなど）、記録の話し手（TOLD_BY）、
+  その関わりの相手（CONCERNS）、記録を根拠にした続柄（RELATED_TO の evidenceRecordIds）とその人（台帳 G-121 (c)。2026-12-23 河原さん）。
+  記録を先に承認し、禁忌や人の承認がこれからという間に、原文が消えないようにするため
   遅くとも 30 日で消す（原文を置いた日時＝フォルダの名前から数える）。記録が一件も DB に無いものは、30 日まで残す
 - 対応表は残す。本人のデータの廃棄（scripts/purge_client.py）のときに、その本人の残りと一緒に消す（remove_client）
 - 既定は数えるだけ。write のときだけ消す。DB を読めないときは 30 日過ぎだけを消す
@@ -35,11 +38,17 @@ TABLE = "table.json"
 JOB_FILES = ("original.txt", "draft.md", "found.json", "record.json", ".DS_Store")  # .DS_Store は Finder が作る見た目の設定
 HASH = re.compile(r"[0-9a-f]{64}")
 STATES = """MATCH (r:Record) WHERE r.documentHash IN $hashes
-RETURN r.documentHash AS h, count(r) AS n, sum(CASE WHEN r.status = 'Pending' THEN 1 ELSE 0 END) AS pending"""
+WITH r, (r.status = 'Pending'
+  OR EXISTS { MATCH (f)-[:EVIDENCED_BY]->(r) WHERE f.status = 'Pending' }
+  OR EXISTS { MATCH (r)-[:TOLD_BY]->(t) WHERE t.status = 'Pending' }
+  OR EXISTS { MATCH (i)-[:EVIDENCED_BY]->(r) MATCH (i)-[:CONCERNS]->(o) WHERE o.status = 'Pending' }
+  OR EXISTS { MATCH (p:Person)-[rel:RELATED_TO]->(:Client)
+              WHERE r.recordId IN rel.evidenceRecordIds AND (rel.status = 'Pending' OR p.status = 'Pending') }) AS open
+RETURN r.documentHash AS h, count(r) AS n, sum(CASE WHEN open THEN 1 ELSE 0 END) AS pending"""
 
 
 def record_states(driver, hashes, database="neo4j"):
-    """documentHash → (記録の件数, そのうち未確定の件数)。DB に記録の無い documentHash は返らない。読むだけ。"""
+    """documentHash → (記録の件数, そのうち、記録か、記録に結ばれたもの・人に未確定が残る件数)。DB に記録の無い documentHash は返らない。読むだけ。"""
     with driver.session(database=database) as s:
         return s.execute_read(lambda tx: {r["h"]: (r["n"], r["pending"]) for r in tx.run(STATES, hashes=sorted(hashes))})
 
@@ -156,7 +165,7 @@ def _rmdir(folder, errors):
 
 
 def purge(private, out, states_of, write=False, now=None):
-    """states_of(hashes) は documentHash → (記録の件数, 未確定の件数) を返す。読めなければ 30 日過ぎだけを消す。
+    """states_of(hashes) は documentHash → (記録の件数, 未確定が残る件数) を返す。読めなければ 30 日過ぎだけを消す。
     返り値 {settled（未確定なし）, expired（30 日過ぎ）, kept, unknown, errors, write}。"""
     now = now or datetime.now()
     found = scan(private, out)

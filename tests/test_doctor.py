@@ -26,11 +26,12 @@ SKILLS = sorted(p.name for p in (REPO / "claude-skills").iterdir() if (p / "SKIL
 
 
 def _run(tmp_path, ps_lines, *, env_mode=0o600, extra_links=(), drop_link=None, filevault="On", backup_mode=None,
-         excluded=True, voice_mode=None, voice_ages=(), config_files=None, private_modes=None, intake_modes=None):
+         excluded=True, voice_mode=None, voice_ages=(), config_files=None, private_modes=None, intake_modes=None,
+         pseudonym_days=3, intake_days=3):
     home = tmp_path / "home"
     home.mkdir(parents=True, exist_ok=True)
     if private_modes is not None:  # 手元での仮名化の置き場所（上のフォルダ, 中のフォルダ, ファイル）。中身は架空
-        job = home / "nest-private" / "pseudonym" / "C-ZZZZZZ" / "20261220-101500-000001"
+        job = home / "nest-private" / "pseudonym" / "C-ZZZZZZ" / _job_name(pseudonym_days)
         job.mkdir(parents=True)
         (job / PRIVATE_FILE).write_text(PRIVATE_TEXT, encoding="utf-8")
         os.chmod(job / PRIVATE_FILE, private_modes[2])
@@ -39,8 +40,13 @@ def _run(tmp_path, ps_lines, *, env_mode=0o600, extra_links=(), drop_link=None, 
         os.chmod(home / "nest-private", private_modes[0])
     if intake_modes is not None:   # （フォルダ, ファイル）
         (home / "nest-intake").mkdir()
-        (home / "nest-intake" / INTAKE_FILE).write_text(PRIVATE_TEXT, encoding="utf-8")
-        os.chmod(home / "nest-intake" / INTAKE_FILE, intake_modes[1])
+        intake_file = home / "nest-intake" / ("C-ZZZZZZ-%s.md" % _job_name(intake_days))
+        intake_file.write_text(PRIVATE_TEXT, encoding="utf-8")
+        os.chmod(intake_file, intake_modes[1])
+        (home / "nest-intake" / "原文.txt").write_text(PRIVATE_TEXT, encoding="utf-8")  # 職員が置いた、道具の知らないファイル（古くても数えない）
+        os.chmod(home / "nest-intake" / "原文.txt", intake_modes[1])
+        old = time.time() - 90 * 86400
+        os.utime(home / "nest-intake" / "原文.txt", (old, old))
         os.chmod(home / "nest-intake", intake_modes[0])
     (home / ".config" / "nest").mkdir(parents=True)
     env_file = home / ".config" / "nest" / "neo4j-redesign.env"
@@ -260,7 +266,12 @@ def test_doctor_says_when_the_test_db_is_up(tmp_path):
 # ---- 2026-12-23 河原さん：手元での仮名化の置き場所（~/nest-private/・~/nest-intake/）。権限 700・600、Time Machine の対象外。中身は読まない・表示しない ----
 
 PRIVATE_FILE = "original.txt"
-INTAKE_FILE = "C-ZZZZZZ-20261220-101500-000001.md"
+
+
+def _job_name(days):
+    """days 日前に原文を置いた一件の名前（scripts/pseudonymize.py の make が付ける形）。"""
+    return time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() - days * 86400)) + "-000001"
+
 PRIVATE_TEXT = "DOCTOR-MUST-NOT-SHOW-THIS\n"
 GOOD = dict(private_modes=(0o700, 0o700, 0o600), intake_modes=(0o700, 0o600))
 
@@ -288,7 +299,7 @@ def test_pseudonym_places_pass_when_private_and_excluded(tmp_path):
     (dict(private_modes=(0o700, 0o755, 0o600)), "~/nest-private", "700 でないフォルダが 3 個"),
     (dict(private_modes=(0o700, 0o700, 0o644)), "~/nest-private", "600 でないファイルが 1 個"),
     (dict(intake_modes=(0o750, 0o600)), "~/nest-intake", "750"),
-    (dict(intake_modes=(0o700, 0o644)), "~/nest-intake", "600 でないファイルが 1 個"),
+    (dict(intake_modes=(0o700, 0o644)), "~/nest-intake", "600 でないファイルが 2 個"),
 ])
 def test_fails_when_a_pseudonym_place_is_open_to_others(tmp_path, change, place, word):
     out = _run(tmp_path, [], **dict(GOOD, **change))
@@ -306,7 +317,7 @@ def test_fails_when_the_pseudonym_places_are_in_time_machine(tmp_path):
 def test_doctor_shows_nothing_from_inside_the_pseudonym_places(tmp_path):
     for n, kw in enumerate((GOOD, dict(private_modes=(0o700, 0o755, 0o644), intake_modes=(0o700, 0o644)))):
         out = _run(tmp_path / str(n), [], **kw)
-        for word in ("DOCTOR-MUST-NOT-SHOW-THIS", "C-ZZZZZZ", "20261220", PRIVATE_FILE):
+        for word in ("DOCTOR-MUST-NOT-SHOW-THIS", "C-ZZZZZZ", _job_name(3)[:8], PRIVATE_FILE, "原文.txt"):
             assert word not in out.stdout + out.stderr, word
 
 
@@ -317,3 +328,30 @@ def test_doctor_does_not_read_inside_the_pseudonym_places():
     for line in lines:
         for word in ("cat ", "grep -r", "head ", "tail ", "-print ", "-exec", "source "):
             assert word not in line, line
+
+
+# ---- 台帳 G-121 (j)（2026-12-23 河原さん）：30 日を過ぎた原文・下書き・仮名の文が残っていれば FAIL（音声と同じ）。
+#      日時はフォルダとファイルの名前から数える。中身は読まない。出すのは個数だけ ----
+
+def test_recent_pseudonym_files_are_fine(tmp_path):
+    out = _run(tmp_path, [], pseudonym_days=29, intake_days=29, **GOOD)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert any("OK" in l and "30 日を過ぎた原文・下書き・仮名の文は無い" in l for l in out.stdout.splitlines()), out.stdout
+
+
+@pytest.mark.parametrize("days, word", [(dict(pseudonym_days=31), "原文・下書きが 1 件"), (dict(intake_days=31), "仮名の文が 1 件"),
+                                        (dict(pseudonym_days=40, intake_days=40), "原文・下書きが 1 件")])
+def test_pseudonym_files_older_than_30_days_are_flagged_by_count_only(tmp_path, days, word):
+    out = _run(tmp_path, [], **dict(GOOD, **days))
+    assert out.returncode == 1
+    line = [l for l in out.stdout.splitlines() if "FAIL" in l and "30 日を過ぎた" in l and "purge_pseudonym.py --write" in l]
+    assert len(line) == 1 and word in line[0], out.stdout
+    for name in ("C-ZZZZZZ", _job_name(31)[:6], "原文.txt"):
+        assert name not in out.stdout + out.stderr
+
+
+def test_only_one_place_is_enough_for_the_age_check(tmp_path):
+    out = _run(tmp_path, [], intake_modes=(0o700, 0o600), intake_days=31)
+    assert out.returncode == 1 and "仮名の文が 1 件" in out.stdout
+    none = _run(tmp_path / "none", [])
+    assert "30 日を過ぎた原文" not in none.stdout

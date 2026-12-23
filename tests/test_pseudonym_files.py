@@ -244,6 +244,9 @@ def test_record_states_reads_counts_per_hash():
             return S()
     assert pf.record_states(Driver(), {"b" * 64, "a" * 64}) == {"a" * 64: (2, 1)}
     assert seen["hashes"] == ["a" * 64, "b" * 64] and "$hashes" in seen["query"]
+    # 台帳 G-121 (c)：記録だけでなく、記録に結ばれたもの・話し手・関わりの相手・続柄の人の未確定も見る（DB での確かめは tests/test_pseudonym_files_live.py）
+    for word in ("EVIDENCED_BY", "TOLD_BY", "CONCERNS", "RELATED_TO", "evidenceRecordIds"):
+        assert word in seen["query"], word
     assert not any(w in seen["query"].upper() for w in ("DELETE", "SET ", "CREATE", "MERGE", "REMOVE"))
 
 
