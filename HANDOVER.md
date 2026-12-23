@@ -8,7 +8,7 @@
 
 ```bash
 cd ~/Dev-Work/project/nest-support && git switch feat/purge-pseudonym-originals   # まだ push していない。main（1d200cc。PR #29 のマージ）より 4 commit 先、マージの commit 1 つ分だけ後ろ（中身は同じ。rebase はしていない）
-uv run pytest -q                       # 1603 passed, 177 skipped（DB を使う試験は skip。2026-12-23 09:51。check_drift ずれ 0 件・doctor 0 failed も同じ時刻）。G-118・G-119・G-121 の試験を含む。main（fe6e6a4）は 1466 passed, 172 skipped
+uv run pytest -q                       # 1606 passed, 177 skipped（DB を使う試験は skip。2026-12-23 09:54。check_drift ずれ 0 件・doctor 0 failed も同じ時刻）。G-118・G-119・G-121 の試験を含む。main（fe6e6a4）は 1466 passed, 172 skipped
 uv run python scripts/check_drift.py   # ずれ 0 件
 ./scripts/doctor.sh                    # 35 passed, 2 warned, 0 failed（DB が止まっているとき。[11] は二つとも「まだ無い」。この Mac に ~/nest-private/・~/nest-intake/ は無いので、[11] の権限・除外・30 日過ぎの判定は試験の中の仮の置き場所でだけ確かめた）
 ```
@@ -18,7 +18,7 @@ DB を起こす・DB を使う試験（試験は**試験用の DB だけ**で流
 ```bash
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d               # 試走（37474/37687）・資源（38474/38687）
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test    # 試験用（36474/36687。profile "test"）
-NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 07:45 JST ごろが最後（G-117 の変更を含む）：1638 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後、G-119 の変更を入れて 09:20 に全部流した（1729 passed・落ち 0）。G-121 の変更（(c)(j) の直しを含む）を入れて 09:50 に全部流した：**1780 passed（落ち 0・skip 0）**。資源と試験用だけを起こし、終わって二つとも止めた
+NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # 全部を流したのは 2026-12-23 07:45 JST ごろが最後（G-117 の変更を含む）：1638 passed（落ち 0・skip 0）。資源（38687）と試験用（36687）だけを起こして流した。その後、G-119 の変更を入れて 09:20 に全部流した（1729 passed・落ち 0）。G-121 の変更（(c)(j) の直しを含む）を入れて 09:50 に全部流した：**1780 passed（落ち 0・skip 0）**。資源と試験用だけを起こし、終わって二つとも止めた。その後に変えたのは、手順書・台帳・HANDOVER と、DB を使わない試験 1 つ（`tests/test_pseudonym_purge_day.py`）だけ
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test     # down だけでは試験用の DB は止まらない
 docker compose --env-file ~/.config/nest/neo4j-redesign.env down                # --remove-orphans は使わない
 ```
@@ -140,7 +140,9 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - 契約の候補と手元での仮名化で Claude が決めた 5 点は台帳 G-118（2026-12-23 河原さんが承認。(3) の「病院の名は残す」は、実データを始める前に見直す）
 - 手元で機関を結ぶ道具（`scripts/pseudonymize.py` の `org`）で Claude が決めた 9 点は台帳 G-119（2026-12-23 河原さんが承認）。DB を使わない試験 30 本（`tests/test_org_link_local.py`）は通った。commit の前に別の Claude（Opus）に差分を点検させ、重要 2 件（引用に施設が二つあるときの取り違え、本人以外の人の関わりが一覧から落ちる）ほかを直した。直していない指摘：DB が止まっているときに traceback が出る（`review_proposals.py` と同じ）、空白なしで英字が続く置き換え（「施設ALINEで」）は拾わない、DB を使う試験に本人以外の人の関わりが無い。DB を使う試験は、河原さんの許可を得て 2026-12-23 09:20 に全部流した（資源と試験用の DB だけを起こした）：1729 passed・落ち 0。新しい 2 本（`tests/test_org_link_local_live.py`）も通った。終わって二つとも止めた（nest の DB は三つとも止まっている）。練習用の DB（37687）では確かめていない
 - 原文・下書き・仮名の文を消す道具（台帳 G-121）で Claude が決めた 11 点のうち、(a)(b)(d)(e)(f)(g)(h)(i)(k) は 2026-12-23 に河原さんが承認した。(c)（未確定の見方）と (j)（`doctor.sh` の 30 日過ぎの点検）は河原さんが直し、そのとおり作った。(c) の実装で Claude が足したこと：続柄そのもの（`RELATED_TO.status`）が未確定のときも残す。話し手・関わりの相手は、人でも本人でも未確定なら残す。続柄は、根拠の記録の ID を持つ関係を全部見る（本人で絞らない）。(j) の実装で Claude が決めたこと：原文・下書きの件数と仮名の文の件数を分けて出す。どちらも試験を先に書き、直す前に落ちるのを見た（DB を使わない試験 6 本、DB を使う試験 2 本：記録は承認済みで禁忌だけが未確定・人だけが未確定）。DB を使う試験で確かめていないもの：関わりの相手（`CONCERNS` の先の人）だけが未確定の場合（その関わり自体が未確定で入るので、`EVIDENCED_BY` の側で残る）
-- 台帳の次の番号は G-122
+- **音声を消す道具（`scripts/purge_voice.py`）は変えない**（2026-12-23 河原さん。台帳 G-122）。文字起こしを止めていて録音が残らず、ADR-002 で外すと決まっているため。今は記録（`Record`）が承認済みかだけで見る。**再び使うことになったら、G-121 (c) と同じ見方（記録に結ばれたもの・話し手・関わりの相手・続柄の人にも未確定が無いこと）にそろえる**
+- `scripts/purge_pseudonym.py` を流す日は、週に一度・金曜日のバックアップの日（音声と同じ。DB を止める前。`docs/OPERATIONS.md` の 7 の枠。台帳 G-122）。枠の行をそのまま流す試験は `tests/test_pseudonym_purge_day.py`（足す前に 3 本とも落ちるのを見た）
+- 台帳の次の番号は G-123
 - 試験用のコンテナ `nest-redesign-test` は、無くなった Docker のネットワークを参照していて起動できず、同じ設定で作り直した（`up -d --no-deps --force-recreate neo4j-test`）。データの置き場所は同じ
 - G-102 の実装で Claude が決めたこと（報告済み・承認の言葉はまだ無い）：情報提供の書面（`ProvisionDocument`）の案に続柄があっても入口で止めない（書き込み受付が書面を受けないので今は害が無い）。人の承認は、続柄の根拠の記録がすべて差し戻し済みでも止まる（ほかの根拠と同じ扱い）
 - G-103 の実装で Claude が決めたこと（報告済み）：試験用の DB のパスワードを個人の側と共有。`NEST_DB_TARGET` を端末に設定したままだと端末の道具も試験用に向く（決まった二つから選ぶ作りなので防いでいない）
@@ -181,7 +183,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 ## 次タスク（優先度順）
 
-- **A（次の最初）：G-121 の残り**：(1) push・PR は河原さんの指示を待つ（ブランチ `feat/purge-pseudonym-originals`。commit まで済み） (2) `docs/OPERATIONS.md` には、消す道具を流す日をまだ書いていない（試作のため。音声は週に一度の日に流す。`doctor.sh` は 30 日過ぎを FAIL で知らせる） (3) 音声を消す道具（`purge_voice.py`）は、記録（`Record`）が承認済みかだけで見る。(c) と同じ見方にそろえるかは河原さんが決める
+- **A（次の最初）：G-121・G-122 の残り**：push・PR は河原さんの指示を待つ（ブランチ `feat/purge-pseudonym-originals`。commit まで済み）
 - B：実データの DB を分けて作るとき（`docs/proposals/2026-12-23-switch-to-real-db.md` §3）に、照会口が `orgId` を返さない作りと、§5-3 の二つ（スキル 6 本の直し、職員が手元で機関の名前を見る方法）を一緒に作る（台帳 G-120）
 - A：河原さんの指示を待つ。「黙って落とす不備」の修正は一区切り。次は、段階 L の再開か、下の「終了予定・終了・開始前の表示の確かめ」か
 - B：`docs/MANUAL.md` を、新しい Mac（または新しい利用者）で上から通して確かめる。初めて使う人に読んでもらう
