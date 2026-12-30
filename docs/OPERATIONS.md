@@ -232,6 +232,7 @@ docker ps
 
 - `desktop_config.py public` の後、Claude Desktop を起動し直します。`check` に「資源の側の向き先：公開」と出ます
 - 架空の資源の DB は、ふだんの `down` では止まりません。`stop neo4j-resource-fictional` を打ちます
+- **資源の DB（38687）が起きていないとき**（向き先は公開のまま）：機関を引く道具は「資源の DB が起きていない。管理者が起動する」と言って止まります。`up -d neo4j-resource` で起こします。書き込み受付は、機関の名前の無い自分の記録なら資源の DB を使わないので、そのまま未確定で入ります。機関の名前のある自分の記録は、未確定で入り、候補の所に「候補を引けなかった」と出ます（資源の DB を起こした後に、候補を引き直します）。他の機関の書面は、何も書かずに止まります（台帳 G-139）
 - **戻し忘れると**：向き先が架空のまま DB を止めると、機関を引く道具は「架空の資源の DB に向いているが、起きていないか、つながらない」と言って止まります。公開の DB には黙って切り替わりません。doctor の [10] にも「資源の側の向き先が架空のまま」と WARN が出ます
 - **向き先を公開に戻した後**、練習用の DB に残った架空の機関への結び付きは、一覧や `show` で「名前を引けない」と出ます。公開情報の資源の DB に架空の機関は無いので、これは正しい動きです
 - 架空の資源の DB を作り直すときは、止めてから、フォルダ `nest_neo4j_resource_fictional_data`・`nest_neo4j_resource_fictional_logs` を人が消し、起こして入れ直します（道具に消す処理はありません）
@@ -432,10 +433,13 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test    #
 架空の機関だけの資源の DB を使う試験（D-1）は、専用の印（`NEST_FICTIONAL_RESOURCE_DB=1`）を付けたときだけ流れます。付けなければ「省略」と出て、上の流し方は変わりません。個人の側は試験用の DB（36687）だけを使います。
 
 ```bash
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-resource   # 資源の DB（38687）を止めていたら起こす。試走の DB（37687）は起こさない
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test neo4j-resource-fictional
 NEST_DB_TARGET=test NEST_LIVE_DB=1 NEST_FICTIONAL_RESOURCE_DB=1 uv run pytest -q
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test neo4j-resource-fictional
 ```
+
+- 試験だけを流すときは、`up -d`（サービスの名前なし）を打ちません。試走の DB（37687）も起きるためです。試験に要るのは、資源の DB と試験用の DB だけです（2026-12-31 河原さん）
 
 - この試験は、架空の機関を架空の資源の DB に入れます（何度流しても同じ中身。消しません）。公開情報の資源の DB（38687）は読むだけです
 

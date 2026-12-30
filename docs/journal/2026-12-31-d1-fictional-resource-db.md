@@ -58,7 +58,7 @@
 
 ```bash
 docker ps
-docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-resource
 docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test neo4j-resource-fictional
 docker ps
 uv run python scripts/check_drift.py
@@ -68,6 +68,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 docker ps
 ```
 
+- 2 行目は、はじめ `up -d`（サービスの名前なし）と書いていた。試走の DB（37687）も起きるので、`up -d neo4j-resource` に直した（2026-12-31 河原さん）。
 - はじめの `docker ps` で、前の DB が動いていないことを確かめる。起動の後の `docker ps` で、全部が 127.0.0.1 だけで待ち受けていることを確かめる。
 - `NEST_FICTIONAL_RESOURCE_DB=1` を付けなければ、今までと同じ流し方で、新しい 8 本は省略と出る。
 - 試験は、架空の機関を架空の資源の DB に入れる（消さない）。公開情報の資源の DB は読むだけ。

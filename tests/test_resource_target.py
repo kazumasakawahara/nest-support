@@ -122,7 +122,7 @@ def test_marks_that_cannot_be_read_stop_instead_of_counting_as_absent():
         rt.require(FakeDb(fictional=True), FakeDb(broken=True), target="fictional")
     with pytest.raises(rt.Stop, match="印を読めない"):
         rt.require(FakeDb(broken=True), FakeDb(resource_mark=True), target="fictional")
-    with pytest.raises(rt.Stop, match="印を読めない"):
+    with pytest.raises(rt.Stop, match="資源の DB が起きていない"):  # 向き先が公開のときの案内（2026-12-31 河原さん。台帳 G-139）
         rt.require(None, FakeDb(broken=True), target="public")
 
 

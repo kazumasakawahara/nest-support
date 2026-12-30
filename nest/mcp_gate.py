@@ -78,6 +78,26 @@ def _submit(driver, code, original, proposal_, resource_driver=None):
     return dict(out, code=code, summary=summary, next=nxt)
 
 
+def _uses_resource(proposal_):
+    """案が資源の側を使うか。書面（提供元の候補）と、機関の名前（orgName）のある関わりだけが使う。"""
+    if not isinstance(proposal_, dict):
+        return False
+    if proposal_.get("documentKind") == "ProvisionDocument":
+        return True
+    involvements = proposal_.get("involvements")
+    return isinstance(involvements, list) and any(isinstance(i, dict) and i.get("orgName") for i in involvements)
+
+
+class _Down:
+    """つながらないと分かった資源の側の代わり。使おうとしたら、待たずに元の例外を出す（候補は「引けなかった」と出る）。"""
+
+    def __init__(self, cause):
+        self._cause = cause
+
+    def __getattr__(self, name):
+        raise self._cause
+
+
 def _candidates(driver, resource_driver, code, involvement_id, org_name):
     mcp_guard.require_personal_allowed(driver)
     out = org_link.offer(driver, resource_driver, staff_id(), code, involvement_id, org_name, now=time.time, store=org_link.STORE)
@@ -123,8 +143,20 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     候補の印）が返るので、next のとおりに候補を全部職員に見せて尋ね、職員が選んだ後に choose_provider を呼ぶ。
     候補が無いときは、書かずに止まる。"""
     from nest import connections, resource_target
-    with connections.driver("personal") as d, resource_target.driver(d) as r:
-        return _submit(d, code, original, proposal, resource_driver=r)
+    with connections.driver("personal") as d:
+        public = connections.resource_target() == "public"
+        if public and not _uses_resource(proposal):  # 資源の側を使わない案は、資源の側を開かない（2026-12-31 河原さん。台帳 G-139）
+            return _submit(d, code, original, proposal)
+        down = None
+        try:
+            with resource_target.driver(d) as r:  # 印が合わなければ、書く前にここで止まる
+                return _submit(d, code, original, proposal, resource_driver=r)
+        except resource_target.Unreachable as e:
+            # 向き先が公開で、自分の記録のときだけ、main と同じく記録は入れる。書面と、向き先が架空のときは、何も書かずに止まる
+            if not public or proposal.get("documentKind") == "ProvisionDocument":
+                raise
+            down = e
+        return _submit(d, code, original, proposal, resource_driver=_Down(down.cause))
 
 
 @server.tool()

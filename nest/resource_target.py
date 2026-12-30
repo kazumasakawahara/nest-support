@@ -11,6 +11,8 @@
 | 公開 | 見ない | あり | 止まる（公開の DB に架空の機関が入っている） |
 
 - 印を読めないとき（DB が起きていない）は、「印が無い」とは扱わず、止まる。公開の DB に黙って切り替えない
+- つながらないこと（Unreachable）と、印が合わないこと（Stop）は、別の理由（2026-12-31 河原さん。台帳 G-139）。
+  向き先が公開のときは「資源の DB が起きていない。管理者が起動する」と出し、「公開に戻すには」は出さない
 - 実データの DB（台帳 G-117）と架空の資源の DB は組み合わせられない。実データの印はまだどの DB にも無いので、
   今は「個人の側に架空の印が無ければ止まる」で足りる
 - 架空の機関を入れるのは、人が端末で流す道具（scripts/load_fictional_resource.py）だけ。ここにも、受付にも、照会口にも、入れる道は無い
@@ -28,16 +30,29 @@ class Stop(RuntimeError):
     """資源の側を読まずに止まる理由。"""
 
 
+class Unreachable(Stop):
+    """つながらない（DB が起きていない）ので止まる。印が合わないこととは別の理由。cause は元の例外。"""
+
+    def __init__(self, message, cause):
+        super().__init__(message)
+        self.cause = cause
+
+
+DOWN = "資源の DB が起きていない（%s）。管理者が起動する"
+
+
 def describe():
     target = connections.resource_target()
     return {"target": target, "label": LABELS[target]}
 
 
-def _marks(read, driver, side):
+def _marks(read, driver, side, target):
     try:
         return read(driver)
     except Exception as e:
-        raise Stop("%sの印を読めない（%s）。印が無いとは扱わず、止まる。%s" % (side, type(e).__name__, BACK)) from None
+        if target == "public":
+            raise Unreachable(DOWN % type(e).__name__, e) from None
+        raise Unreachable("%sの印を読めない（%s）。印が無いとは扱わず、止まる。%s" % (side, type(e).__name__, BACK), e) from None
 
 
 def require(personal_driver, resource_driver, target=None):
@@ -45,13 +60,13 @@ def require(personal_driver, resource_driver, target=None):
     target = connections.resource_target() if target is None else target
     if target not in LABELS:
         raise Stop("資源の側の向き先 %r は使えない（public か fictional）" % (target,))
-    marked = _marks(db_marks.read_resource, resource_driver, "資源の側")
+    marked = _marks(db_marks.read_resource, resource_driver, "資源の側", target)
     if target == "public":
         if marked:
             raise Stop("向き先は公開なのに、資源の側に架空の印（%s）がある。公開の資源の DB に架空の機関が入っているので読まない。"
                        "管理者が資源の DB を確かめる" % db_marks.FICTIONAL_RESOURCE)
         return None
-    marks = _marks(db_marks.read, personal_driver, "個人の側")
+    marks = _marks(db_marks.read, personal_driver, "個人の側", target)
     if marks["real"] or not marks["fictional"]:
         raise Stop("向き先は架空の資源の DB なのに、個人の側に架空の印（%s）が無い（または実データの印がある）。"
                    "架空の資源の DB は、練習用の個人の DB とだけ使う。%s" % (db_marks.FICTIONAL, BACK))
@@ -66,9 +81,10 @@ def _open(side, target):
     try:
         return connections.driver(side)
     except Exception as e:
-        raise Stop("%s（%sの DB）を開けない（%s）。%s" % (
-            "架空の資源の DB に向いているが、起きていないか、つながらない" if target == "fictional" else "資源の側を開けない",
-            "個人の側" if side == "personal" else "資源の側", type(e).__name__, BACK)) from None
+        if target != "fictional":
+            raise Unreachable(DOWN % type(e).__name__, e) from None
+        raise Unreachable("架空の資源の DB に向いているが、起きていないか、つながらない（%sの DB）を開けない（%s）。%s" % (
+            "個人の側" if side == "personal" else "資源の側", type(e).__name__, BACK), e) from None
 
 
 @contextmanager
