@@ -11,6 +11,8 @@
   多いので、所在地の表示（location）は住所にする。名前も所在地の表示も同じ候補は、見分けられないので選べない（shown）
 - 2026-12-30（河原さん。台帳 G-134）：実際の資源の側では住所の登録がほとんど無かった。候補に「見分ける情報」（detail：種類・
   サービスの種類・事業所番号）を足す。見分けられないのは、名前・所在地・見分ける情報が全部同じときだけ。上限で切る前の全件で決める
+- 2026-12-31（河原さん。台帳 G-135）：機関の住所が無いときは、有効なサービスの拠点の住所を所在地に出す。住所に市・町・村の字が
+  無ければ区域の名前を前に付ける。種類は日本語の表示名（KIND_NAMES）。所在地の表示は location の一か所で作る
 """
 import re
 import unicodedata
@@ -55,24 +57,22 @@ INVOLVEMENT_SEARCH = SEARCH.split("RETURN")[0] + """WITH o, CASE WHEN own CONTAI
 OPTIONAL MATCH (o)-[:LOCATED_IN]->(a:Area)
 WITH o, matchedBy, collect(DISTINCT a.name) AS areas
 OPTIONAL MATCH (o)-[:PROVIDES]->(s:Service {status: 'Active'})
-WITH o, matchedBy, areas, collect(DISTINCT s.serviceTypeName) AS services
-RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, matchedBy, areas, o.address AS address, services,
+WITH o, matchedBy, areas, collect(DISTINCT s.serviceTypeName) AS services, collect(DISTINCT s.siteAddress) AS sites
+RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, matchedBy, areas, o.address AS address, services, sites,
        o.wamnetOfficeNo AS wamnet, o.kaigoOfficeNo AS kaigo
 ORDER BY name, orgId"""
 
 
 def for_involvement(driver, name, limit=20, database="neo4j"):
     """関わりの機関の候補。返り値 {"query", "candidates": [{orgId, name, kind, matchedBy, areas, address, serviceTypes,
-    wamnetOfficeNo, kaigoOfficeNo, twins}], "truncated"}。
+    wamnetOfficeNo, kaigoOfficeNo, siteAddresses, twins}], "truncated"}。
     twins は、名前・所在地の表示・見分ける情報が全部同じ、ほかの機関の数。上限で切る前の全件で数える（切れた先に同じ機関が
     あっても「選べる」と出さない。2026-12-30 河原さん。台帳 G-134）。"""
     key = _key(name)
     with driver.session(database=database) as s:
         def work(tx):
-            return [{"orgId": r["orgId"], "name": r["name"], "kind": r["kind"], "matchedBy": r["matchedBy"],
-                     "areas": sorted(x for x in r["areas"] if x), "address": r.get("address"),
-                     "serviceTypes": sorted(x for x in r["services"] if x),
-                     "wamnetOfficeNo": r.get("wamnet"), "kaigoOfficeNo": r.get("kaigo")} for r in tx.run(INVOLVEMENT_SEARCH, name=key)]
+            return [dict(from_row(r), orgId=r["orgId"], name=r["name"], matchedBy=r["matchedBy"])
+                    for r in tx.run(INVOLVEMENT_SEARCH, name=key)]
         rows = s.execute_read(work)
     counts = {}
     for c in rows:
@@ -88,12 +88,79 @@ NO_DETAIL = "見分ける情報の登録なし"
 TWIN_NOTE = "名前も所在地も見分ける情報も同じ機関がほかにあり、見分けられない。選べない（管理者が資源の側を確かめる）"
 
 
-def location(areas, address=None):
-    """候補の所在地を、人が読む一行にする（2026-12-30 河原さん。台帳 G-133）。住所（資源の側の Organization.address）が
-    あれば住所。無ければ、区域の名前（「・」でつなぐ）に「住所の登録なし」を添える。"""
+SITE_HEAD = "拠点の住所 "
+# 機関の種類（資源の側の Organization.kind）の表示名。対応表はここだけに置く（2026-12-31 河原さん。台帳 G-135）。
+# 表に無い値は、止めずに元の値のまま出す（kind_name）。
+KIND_NAMES = {
+    "ChildGuidanceCenter": "児童相談所", "ChildFamilyCenter": "こども家庭センター", "ElderlyDivision": "高齢福祉の担当課",
+    "CareInsuranceDivision": "介護保険の担当課", "GuardianshipCenter": "成年後見センター（中核機関）",
+    "CommunityGeneralSupportCenter": "地域包括支援センター", "DisabilityDivision": "障害福祉の担当課",
+    "DisabilityServiceSupervision": "障害福祉サービス事業者の指定・指導の担当", "BasicConsultationCenter": "基幹相談支援センター",
+    "DisabilityConsultationOffice": "相談支援事業所", "DisabilityServiceOffice": "障害福祉サービス事業所",
+    "MentalHealthDesk": "精神保健の窓口", "WelfareOffice": "福祉事務所", "HardshipSupportDesk": "生活困窮者自立相談支援機関",
+    "School": "学校", "Nursery": "保育所", "CareManagementOffice": "居宅介護支援事業所", "CareServiceOffice": "介護サービス事業所",
+    "TaxOffice": "市税事務所", "SocialWelfareCouncil": "社会福祉協議会", "ChildWelfareFacility": "児童福祉施設",
+    "PensionOffice": "年金事務所", "NationalPensionDesk": "国民年金の窓口", "NationalHealthInsuranceDesk": "国民健康保険の窓口",
+    "LateElderlyMedicalDesk": "後期高齢者医療の窓口", "MedicalSubsidyDesk": "医療費助成の窓口", "ChildcareDesk": "保育・幼稚園の窓口",
+    "SingleParentDesk": "ひとり親の窓口", "HealthCenter": "保健センター", "PublicHealthCenter": "保健所",
+    "MunicipalTaxDesk": "市区町村の税務の窓口", "ConsumerAffairsCenter": "消費生活センター", "LegalSupportCenter": "法テラス",
+    "BoardOfEducation": "教育委員会", "HousingDesk": "住宅の担当", "DomesticViolenceCenter": "配偶者暴力相談支援センター",
+    "RehabilitationCounselingCenter": "更生相談所"}
+
+
+def kind_name(kind):
+    """種類の表示名。表に無い値は元の値のまま。"""
+    return KIND_NAMES.get(kind, kind)
+
+
+def from_row(r):
+    """資源の側の照会の一行から、所在地と見分ける情報のもとになる欄を取り出す。候補（for_involvement）も、一覧・show・承認の
+    出力（nest.gate.approve._org_places）も、ここを通る（同じ表示にするため）。"""
+    return {"kind": r.get("kind"), "areas": sorted(x for x in r.get("areas") or [] if x), "address": r.get("address"),
+            "serviceTypes": sorted(x for x in r.get("services") or [] if x),
+            "wamnetOfficeNo": r.get("wamnet"), "kaigoOfficeNo": r.get("kaigo"),
+            "siteAddresses": sorted(x for x in r.get("sites") or [] if isinstance(x, str) and x.strip())}
+
+
+def _clean(address):
+    """住所の表記の揺れをそろえる：全角・半角（NFKC）、空白、数字をつなぐ横線の種類。"""
+    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", address))
+    text = re.sub("[‐‑‒–—―−]", "-", text)
+    return re.sub(r"(?<=\d)ー(?=\d)", "-", text)
+
+
+def _with_area(address, areas):
+    """住所に市・町・村の字が無いときは、区域の名前を前に付ける（2026-12-31 河原さん。G-133 (a) を改めた）。
+    区域の名前の終わりと住所の始まりが重なるとき（2 字以上）は、二度書かない。区域が二つ以上なら「・」でつなぎ、間を空ける。"""
+    names = [_clean(x) for x in sorted(x for x in areas or [] if x)]
+    if re.search("[市町村]", address) or not names:
+        return address
+    if len(names) > 1:
+        return "%s %s" % ("・".join(names), address)
+    for k in range(min(len(names[0]), len(address)), 1, -1):
+        if names[0].endswith(address[:k]):
+            return names[0] + address[k:]
+    return names[0] + address
+
+
+def location(areas, address=None, site_addresses=None):
+    """所在地を、人が読む一行にする。候補・可否の画面・一覧・show・承認の出力は、全部ここで作る（別々に作らない）。
+    1. 機関の住所（資源の側の Organization.address）があれば、その住所
+    2. 無ければ、有効なサービスの拠点の住所（Service.siteAddress）。「拠点の住所」と頭に書き、表記の揺れをそろえて重複を除き、
+       決まった順（文字の順）で全部を「、」でつなぐ（2026-12-31 河原さん。台帳 G-135）
+    3. どちらも無ければ、区域の名前（「・」でつなぐ）に「住所の登録なし」を添える
+    1・2 の住所に市・町・村の字が無いときは、区域の名前を前に付ける。"""
     if isinstance(address, str) and address.strip():
-        return address.strip()
+        return _with_area(address.strip(), areas)
+    sites = sorted({_with_area(_clean(x), areas) for x in site_addresses or [] if isinstance(x, str) and x.strip()})
+    if sites:
+        return SITE_HEAD + "、".join(sites)
     return "%s（%s）" % ("・".join(sorted(x for x in areas or [] if x)) or NO_AREA, NO_ADDRESS)
+
+
+def place(c):
+    """候補（for_involvement・from_row の形）の所在地の表示。"""
+    return location(c.get("areas"), c.get("address"), c.get("siteAddresses"))
 
 
 def _norm(text):
@@ -105,7 +172,7 @@ def detail(c):
     実際の資源の側では住所の登録がほとんど無く、名前と所在地だけでは同じ表示の機関が並ぶため。"""
     parts = []
     if c.get("kind"):
-        parts.append("種類 %s" % c["kind"])
+        parts.append("種類 %s" % kind_name(c["kind"]))
     services = sorted(x for x in c.get("serviceTypes") or [] if x)
     if services:
         parts.append("サービス %s" % "・".join(services))
@@ -117,7 +184,7 @@ def detail(c):
 
 def same_key(c):
     """見分けられないかを決める鍵：名前・所在地の表示・見分ける情報。全部同じときだけ「同じ」。"""
-    return (_norm(c["name"]), _norm(location(c.get("areas"), c.get("address"))), _norm(detail(c)))
+    return (_norm(c["name"]), _norm(place(c)), _norm(detail(c)))
 
 
 def shown(candidates):
@@ -129,7 +196,7 @@ def shown(candidates):
         seen[same_key(c)] = seen.get(same_key(c), 0) + 1
     for n, c in enumerate(candidates, start=1):
         item = {"number": n, "orgId": c["orgId"], "name": c["name"], "kind": c["kind"],
-                "location": location(c.get("areas"), c.get("address")), "detail": detail(c),
+                "location": place(c), "detail": detail(c),
                 "serviceTypes": list(c.get("serviceTypes") or []),
                 "selectable": seen[same_key(c)] == 1 and not c.get("twins")}
         if not item["selectable"]:

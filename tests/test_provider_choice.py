@@ -408,9 +408,9 @@ def test_the_detail_puts_kind_services_and_office_numbers_in_one_line():
     d = org_candidates.detail
     assert d({"kind": "Government", "serviceTypes": []}) == "種類 Government"
     assert d({"kind": "DisabilityServiceOffice", "serviceTypes": ["生活介護", "就労継続支援B型"], "wamnetOfficeNo": "4010000001"}) == \
-        "種類 DisabilityServiceOffice／サービス 就労継続支援B型・生活介護／事業所番号 4010000001（障害福祉）"
+        "種類 障害福祉サービス事業所／サービス 就労継続支援B型・生活介護／事業所番号 4010000001（障害福祉）"
     assert d({"kind": "CareServiceOffice", "serviceTypes": [], "wamnetOfficeNo": "4010000001", "kaigoOfficeNo": "4070000002"}) == \
-        "種類 CareServiceOffice／事業所番号 4010000001（障害福祉）・4070000002（介護）"
+        "種類 介護サービス事業所／事業所番号 4010000001（障害福祉）・4070000002（介護）"
     assert d({"kind": None, "serviceTypes": []}) == "見分ける情報の登録なし"
 
 

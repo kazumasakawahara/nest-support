@@ -22,7 +22,7 @@ C2 = {"orgId": ORG2, "name": "つばさ第二（架空）", "kind": "DisabilityS
       "areas": ["架空市"], "address": None, "serviceTypes": []}
 LOC1, LOC2 = "架空市架空町 1-1（架空）", "架空市（住所の登録なし）"
 OTHER = "ORG-01CCCCCCCCCCCCCCCCCCCCCCCC"
-DETAIL1 = "種類 DisabilityServiceOffice／サービス 生活介護"
+DETAIL1 = "種類 障害福祉サービス事業所／サービス 生活介護"
 
 
 @pytest.fixture
@@ -219,7 +219,7 @@ def test_the_link_tool_checks_the_guard_and_reads_back_the_names(env, monkeypatc
 
 def test_a_detail_that_does_not_match_the_org_id_stops(env):
     token = env.offer()["choiceToken"]
-    out = env.confirm(token, shown_detail="種類 DisabilityServiceOffice")
+    out = env.confirm(token, shown_detail="種類 障害福祉サービス事業所")
     assert not out["ok"] and env.sent == []
     assert any("見分ける情報" in e and "合わない" in e for e in out["errors"]), out["errors"]
 

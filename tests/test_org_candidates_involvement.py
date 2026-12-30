@@ -43,7 +43,7 @@ def test_each_candidate_carries_its_city_and_service_types():
     first, second = out["candidates"]
     assert first == {"orgId": "ORG-B", "name": "つばさ（い）", "kind": "DisabilityServiceOffice", "matchedBy": "name",
                      "areas": ["北九州市小倉北区"], "address": "架空の住所 1-1", "serviceTypes": ["就労継続支援B型", "生活介護"],
-                     "wamnetOfficeNo": None, "kaigoOfficeNo": None, "twins": 0}  # 2026-12-30：住所・事業所番号・同じ機関の数を足した
+                     "wamnetOfficeNo": None, "kaigoOfficeNo": None, "twins": 0, "siteAddresses": []}  # 2026-12-30：住所・事業所番号・同じ機関の数を足した
     assert second["areas"] == [] and second["serviceTypes"] == [] and second["address"] is None
     assert out["query"] == "つばさ" and out["truncated"] is False
 
@@ -115,4 +115,4 @@ def test_office_numbers_tell_twins_apart_even_beyond_the_cut():
     assert [c["twins"] for c in out["candidates"]] == [0, 0]
     shown = oc.shown(out["candidates"])
     assert all(c["selectable"] for c in shown)
-    assert shown[0]["detail"] == "種類 DisabilityServiceOffice／サービス 生活介護／事業所番号 4010000001（障害福祉）"
+    assert shown[0]["detail"] == "種類 障害福祉サービス事業所／サービス 生活介護／事業所番号 4010000001（障害福祉）"

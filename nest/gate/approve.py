@@ -231,7 +231,8 @@ OPTIONAL MATCH (o)-[:LOCATED_IN]->(a:Area)
 WITH o, collect(DISTINCT a.name) AS areas
 OPTIONAL MATCH (o)-[:PROVIDES]->(s:Service {status: 'Active'})
 RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, o.address AS address, areas,
-       collect(DISTINCT s.serviceTypeName) AS services, o.wamnetOfficeNo AS wamnet, o.kaigoOfficeNo AS kaigo"""
+       collect(DISTINCT s.serviceTypeName) AS services, collect(DISTINCT s.siteAddress) AS sites,
+       o.wamnetOfficeNo AS wamnet, o.kaigoOfficeNo AS kaigo"""
 NAME_NOT_HELD = "DB に持っていない。原文で確かめる"
 
 
@@ -241,10 +242,8 @@ def _org_places(resource_driver, org_ids):
         return {}
     from nest import org_candidates
     rows = resource_driver.execute_query(ORG_PLACES, {"ids": sorted(org_ids)}).records
-    return {r["orgId"]: {"name": r["name"], "location": org_candidates.location(r.get("areas"), r.get("address")),
-                         "detail": org_candidates.detail({"kind": r.get("kind"), "serviceTypes": r.get("services"),
-                                                          "wamnetOfficeNo": r.get("wamnet"), "kaigoOfficeNo": r.get("kaigo")})}
-            for r in rows}
+    places = {r["orgId"]: (r["name"], org_candidates.from_row(r)) for r in rows}
+    return {o: {"name": name, "location": org_candidates.place(c), "detail": org_candidates.detail(c)} for o, (name, c) in places.items()}
 
 
 def provider_content(org_ids, places):

@@ -122,7 +122,8 @@ def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_
         return {"ok": False, "errors": out["errors"]}
     chosen = next(c for c in candidates["candidates"] if c["orgId"] == org_id)
     return {"ok": True, "involvementId": involvement_id, "orgId": org_id, "name": chosen["name"], "kind": chosen["kind"],
-            "areas": chosen["areas"], "address": chosen.get("address"), "serviceTypes": chosen["serviceTypes"]}
+            "areas": chosen["areas"], "address": chosen.get("address"), "siteAddresses": chosen.get("siteAddresses"),
+            "serviceTypes": chosen["serviceTypes"]}
 
 
 def issue(staff_id, code, involvement_id, org_name, found, now=time.time, store=STORE):

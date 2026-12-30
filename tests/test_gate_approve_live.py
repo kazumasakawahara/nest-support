@@ -114,11 +114,15 @@ def test_estimated_org_reference_is_active_and_review_shows_the_involvement(driv
             st = _one(driver, "MATCH (o:Organization {orgId: $id}) RETURN o.status AS s, o.origin AS o", id=org["orgId"])
             assert st == [{"s": "Active", "o": "AiExtracted"}]
         items = {i["id"]: i for i in ga.review_items(driver, client, resource_driver=resource)}
+        places = ga._org_places(resource, [org["orgId"]])
     assert org["orgId"] not in items                                     # 機関の写しは承認の対象に出ない
     inv = items[out["ids"]["i"]]
+    place = places[org["orgId"]]  # 所在地と見分ける情報は、一覧・show と同じ所（_org_places）から（台帳 G-134・G-135）
+    assert place["location"] and place["detail"].startswith("種類 ")
     assert inv["content"] == {"kind": "Consultation", "certainty": "Inference", "howEnded": "Unknown",
                               "inferenceBasis": "CurrentResidenceArea", "note": None,
-                              "organizations": [{"orgId": org["orgId"], "name": org["name"]}], "organizationUndecided": False}
+                              "organizations": [{"orgId": org["orgId"], "name": org["name"], "location": place["location"],
+                                                 "detail": place["detail"]}], "organizationUndecided": False}
     assert [q["quote"] for q in inv["quotes"]] == ["架空の相談 %s" % mark]
 
 
