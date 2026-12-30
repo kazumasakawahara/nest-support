@@ -290,7 +290,8 @@ def org(a, driver, resource_driver):
                                               "（多いので途中まで。この一覧に無いものは、この道具では結べない）" if got["truncated"] else ""))
             for c in got["candidates"]:
                 n += 1
-                print("%d. %s\t%s\t%s\t%s\t%s" % (n, c["orgId"], c["name"], c["kind"], "・".join(c["areas"]) or "所在地の区域無し",
+                print("%d. %s\t%s\t%s\t%s\t%s" % (n, c["orgId"], c["name"], c["kind"],
+                                                  "%s／%s" % (org_candidates.place(c), org_candidates.detail(c)),
                                                     "・".join(c["serviceTypes"]) or "サービス無し"))
         if len(labels) > 1 and a.label is None:
             print("引用に置き換えた名前が二つ以上ある。この関わりがどれのものかを引用で確かめ、結ぶときに --label %s のように指す" % sorted(labels)[0])
@@ -304,7 +305,7 @@ def org(a, driver, resource_driver):
         raise ps.Stop("／".join(out["errors"]))
     print("（この出力は Claude に貼らない）")
     print("%s の関わり %s を機関「%s」（%s）に結んだ。関わりは未確定のまま。確定は職員の承認"
-          % (a.code, a.id, out["name"], "・".join(out["areas"]) or "所在地の区域無し"))
+          % (a.code, a.id, out["name"], org_candidates.place(out)))
     return 0
 
 

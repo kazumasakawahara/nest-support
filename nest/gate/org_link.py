@@ -9,12 +9,22 @@
 - 手元で仮名にした文（台帳 G-118・G-119）では、引用にあるのは置き換え（施設A）で、候補を引くのは対応表の元の名前。
   link の lookup_name で二つを分けられるのは、手元の道具（scripts/pseudonymize.py の org）だけ。MCP の道具からは渡せない。
   止めた理由の文には org_name（引用の側の名前）だけを書き、lookup_name は書かない
+- 2026-12-30（河原さん。台帳 G-133 の B）：書き込み受付の道具は、提供元（provider_choice）と同じ確かめ方にする。
+  offer が候補の全部（所在地は住所。見分けられない候補は選べない）と候補の印を返し、confirm が、印・名前・所在地・機関 ID の
+  一致を確かめてから link を呼ぶ。印はその関わりと候補の一覧に結び付け、一度だけ、短い時間だけ有効。
+  手元の道具（scripts/pseudonymize.py の org）は、人が端末で選ぶので、今までどおり link を直に呼ぶ
 """
 import re
+import time
 import uuid
 
 from nest import ids, org_candidates
 from nest.gate import write as gw
+from nest.gate.choice import VALID_SECONDS, Store, chosen_errors, same
+
+STORE = Store()
+NO_CANDIDATE = "候補が無い。関わりは機関未確定のまま"
+TWINS_ONLY = "候補は、名前も所在地も見分ける情報も同じで見分けられない。選べない。関わりは機関未確定のまま（管理者が資源の側を確かめる）"
 
 FACTS = """MATCH (i:Involvement {involvementId: $id})
 OPTIONAL MATCH (i)-[:CONCERNS]->(c:Client {displayCode: $code})
@@ -112,4 +122,58 @@ def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_
         return {"ok": False, "errors": out["errors"]}
     chosen = next(c for c in candidates["candidates"] if c["orgId"] == org_id)
     return {"ok": True, "involvementId": involvement_id, "orgId": org_id, "name": chosen["name"], "kind": chosen["kind"],
-            "areas": chosen["areas"], "serviceTypes": chosen["serviceTypes"]}
+            "areas": chosen["areas"], "address": chosen.get("address"), "siteAddresses": chosen.get("siteAddresses"),
+            "serviceTypes": chosen["serviceTypes"]}
+
+
+def issue(staff_id, code, involvement_id, org_name, found, now=time.time, store=STORE):
+    """候補（for_involvement の返り値）を、職員に見せる形にし、選べる候補があれば候補の印を出す。"""
+    shown = org_candidates.shown(found["candidates"])
+    item = {"involvementId": involvement_id, "orgName": org_name, "candidates": shown, "truncated": found["truncated"],
+            "choiceToken": None, "validSeconds": 0}
+    if not shown:
+        item["note"] = NO_CANDIDATE
+    elif not any(c["selectable"] for c in shown):
+        item["note"] = TWINS_ONLY
+    elif involvement_id:
+        item["choiceToken"] = store.issue({"staff": staff_id, "code": code, "involvementId": involvement_id, "orgName": org_name,
+                                           "candidates": shown}, now())
+        item["validSeconds"] = VALID_SECONDS
+    return item
+
+
+def offer(driver, resource_driver, staff_id, code, involvement_id, org_name, now=time.time, store=STORE):
+    """未確定で機関の無い関わりの候補を引き直す（読むだけ）。返り値：{"ok": True, involvementId, orgName, candidates,
+    choiceToken, validSeconds} か {"ok": False, "errors"}。"""
+    errors = input_errors(code, involvement_id, org_name, "ORG-" + "0" * 26)
+    if not errors:
+        facts = _facts(driver, code, involvement_id)
+        errors = involvement_errors(facts, code, involvement_id)
+        if not errors and not any(_norm(org_name) in _norm(q) for q in facts["quotes"]):
+            errors.append("名前 %r が関わり %s の根拠の記録の引用に無い（引用に書かれた名前だけで引く）" % (org_name, involvement_id))
+    if errors:
+        return {"ok": False, "errors": errors}
+    try:
+        found = org_candidates.for_involvement(resource_driver, org_name)
+    except ValueError as e:
+        return {"ok": False, "errors": ["名前 %r では候補を引けない：%s" % (org_name, e)]}
+    return dict(issue(staff_id, code, involvement_id, org_name, found, now, store), ok=True)
+
+
+def confirm(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id, shown_name, shown_location, shown_detail,
+            token, now=time.time, store=STORE):
+    """職員が選んだ機関を結ぶ。印・名前・所在地・機関 ID の一致を確かめてから link を呼ぶ。印はここで捨てる（一度だけ）。"""
+    entry, reason = store.take(token, now())
+    if entry is None:
+        return {"ok": False, "errors": [reason + "。organization_candidates で候補を引き直す"]}
+    errors = []
+    if entry["staff"] != staff_id or entry["code"] != code or entry["involvementId"] != involvement_id:
+        errors.append("候補の印は、別の関わり・別の本人・別の職員のもの")
+    if not same(org_name, entry["orgName"]):
+        errors.append("原文の機関の名前が、候補を出したときのもの（%s）と合わない" % entry["orgName"])
+    more, chosen = chosen_errors(entry["candidates"], org_id, shown_name, shown_location, shown_detail)
+    errors += more
+    if errors:
+        return {"ok": False, "errors": errors}
+    out = link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id)
+    return dict(out, location=chosen["location"], detail=chosen["detail"]) if out["ok"] else out

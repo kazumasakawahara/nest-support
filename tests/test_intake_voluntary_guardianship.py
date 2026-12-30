@@ -276,3 +276,32 @@ def test_ng_actions_are_listed_in_a_fixed_order():
 ])
 def test_more_wordings_that_stop(quote):
     assert not _check(quote)["ok"], quote
+
+
+# --- 無関係な文で止まったときの出し直し方（2026-12-30 河原さん。台帳 G-131） ---
+UNRELATED = "架空のメモ\n任意後見の契約を公証役場でした（まだ効力はない）。\n携帯電話の契約は解約した。\n"
+MEMO = "補足メモ（記録者 架空の職員、2026-12-30）：本人は任意後見の契約をしている。まだ効力はない。"
+
+
+def test_an_unrelated_sentence_in_the_original_stops_it():
+    rep = _check("任意後見の契約を公証役場でした（まだ効力はない）。", UNRELATED)
+    assert not rep["ok"]
+    assert any("携帯電話の契約は解約した" in e for e in rep["errors"]), rep["errors"]
+
+
+def test_a_memo_added_to_the_same_original_still_stops():
+    rep = _check(MEMO, UNRELATED + MEMO + "\n")
+    assert not rep["ok"], "元の原文に足すと、無関係な文が原文に残るので止まる"
+    assert any("携帯電話の契約は解約した" in e for e in rep["errors"]), rep["errors"]
+
+
+def test_the_memo_alone_as_the_original_passes():
+    rep = _check(MEMO, MEMO + "\n")
+    assert rep["ok"], rep["errors"]
+    assert _involvement(rep["request"])["properties"]["guardianshipType"] == CONTRACTED
+    assert any("原文で確かめる" in w for w in rep["warnings"]), "メモだけで通った案にも、原文で確かめる注意が出る"
+
+
+def test_a_memo_that_uses_a_stop_word_stops_even_alone():
+    memo = "補足メモ（記録者 架空の職員、2026-12-30）：任意後見の契約は本人のもので、解除されておらず、まだ効力は無い。"
+    assert not _check(memo, memo + "\n")["ok"], "「解除されておらず」のような打ち消しは読めない。メモには止める語を書かない"

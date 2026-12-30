@@ -48,6 +48,7 @@ WITH n, [x IN collect(DISTINCT c.displayCode) + collect(DISTINCT t.displayCode) 
          + collect(DISTINCT w.displayCode) WHERE x IS NOT NULL] AS codes,
      collect(DISTINCT CASE WHEN r IS NULL THEN NULL ELSE {kind: r.kind, status: r.status, code: rc.displayCode} END) AS relations
 RETURN labels(n)[0] AS label, n.origin AS origin, n.registeredAt AS at, codes, relations, n AS node,
+       COLLECT { MATCH (n)-[:PROVIDED_BY]->(po:Organization) RETURN po.orgId ORDER BY po.orgId } AS providerOrgs,
        COLLECT { MATCH (n)-[:EVIDENCED_BY]->(ev:Record) RETURN ev.quote ORDER BY ev.recordId } AS evidenceQuotes,
        COLLECT { MATCH (n)-[rr:RELATED_TO]->(:Client) MATCH (re:Record) WHERE re.recordId IN rr.evidenceRecordIds
                  RETURN re.quote ORDER BY re.recordId } AS relationQuotes
@@ -110,11 +111,50 @@ def _snippet(r):
     return "「%s」" % (quote if len(quote) <= SNIPPET else quote[:SNIPPET] + "…")
 
 
-def _list(d, code=None):
+def _places(resource_driver, org_ids, open_resource=None):
+    """機関の名前と所在地（資源の側。読むだけ）。資源の側を開けなくても、一覧と表示は止めない。"""
+    if not org_ids:
+        return {}
+    if resource_driver is not None:
+        return ap._org_places(resource_driver, org_ids)
+    if open_resource is None:
+        return {}
+    try:
+        with open_resource() as r:
+            return ap._org_places(r, org_ids)
+    except Exception:
+        return {}
+
+
+def _place(places, org_id):
+    p = places.get(org_id)
+    return "%s・所在地 %s" % (p["name"], p["location"]) if p else "名前を引けない"
+
+
+def _detail_line(places, org_id, head):
+    p = places.get(org_id)
+    return ["  %s：%s" % (head, p["detail"])] if p else []
+
+
+def _provider_lines(s, target_id, resource_driver, open_resource=None):
+    """他の機関の書面の記録に、原文の提供元の名前と、職員が選んだ機関を並べて出す（L-ウ。2026-12-30 河原さんの条件 4）。"""
+    orgs = s.execute_read(lambda tx: [r["orgId"] for r in tx.run(ap.RECORD_PROVIDERS, id=target_id)])
+    if not orgs:
+        return []
+    places = _places(resource_driver, orgs, open_resource)
+    lines = ["  原文の提供元の名前：%s" % ap.NAME_NOT_HELD]
+    for o in orgs:
+        lines.append("  提供元（職員が選んだ機関）：%s（%s）" % (_place(places, o), o))
+        lines += _detail_line(places, o, "見分ける情報")
+    return lines + ["  原文の提供元と、選んだ機関が違っていれば差し戻す（reject）"]
+
+
+def _list(d, code=None, resource_driver=None, open_resource=None):
     with d.session(database="neo4j") as s:
         rows = s.execute_read(lambda tx: [r.data() for r in tx.run(PENDING, labels=sorted(ap.DECIDABLE))])
     if code:
         rows = [r for r in rows if code in r["codes"]]
+    places = _places(resource_driver, sorted({o for r in rows for o in r.get("providerOrgs") or []}), open_resource)
     print("未確定 %d 件（古い順%s）" % (len(rows), "・本人 %s" % code if code else ""))
     for r in rows:
         node_id = r["node"][gw.key_of(r["label"])]
@@ -122,6 +162,8 @@ def _list(d, code=None):
         line = "%s  %s  %s  %s  本人 %s" % (node_id, r["label"], r["origin"], r["at"], "・".join(codes) or "―")
         if r["label"] == "Person":
             line += "  続柄 %s" % ("、".join("%s・%s" % (_relation_name(x["kind"]), x["status"]) for x in r.get("relations") or []) or "無い")
+        for o in r.get("providerOrgs") or []:  # 他の機関の書面の記録：職員が選んだ提供元
+            line += "  提供元 %s" % ("%s・%s" % (_place(places, o), places[o]["detail"]) if o in places else "名前を引けない（%s）" % o)
         print(line + "  " + _snippet(r))
     if not code and any(not r["codes"] for r in rows):
         print(DASH)
@@ -189,10 +231,16 @@ def _org_lines(s, resource_driver, target_id):
     if not orgs:
         return ["  機関：機関未確定"]
     names = ap._org_names(resource_driver, orgs)
-    return ["  機関：%s（%s）" % (names.get(o) or "名前を引けない", o) for o in orgs]
+    places = ap._org_places(resource_driver, orgs)  # 所在地と見分ける情報（2026-12-30 河原さん。台帳 G-134）
+    lines = []
+    for o in orgs:
+        lines.append("  機関：%s（%s）" % (names.get(o) or "名前を引けない", o))
+        if o in places:
+            lines.append("  機関の所在地：%s／見分ける情報：%s" % (places[o]["location"], places[o]["detail"]))
+    return lines
 
 
-def _show(d, label, target_id, resource_driver=None):
+def _show(d, label, target_id, resource_driver=None, open_resource=None):
     with d.session(database="neo4j") as s:
         rows = s.execute_read(lambda tx: [r.data() for r in tx.run(
             "MATCH (n:%s {%s: $id}) RETURN n AS node" % (label, gw.key_of(label)), id=target_id)])
@@ -204,6 +252,8 @@ def _show(d, label, target_id, resource_driver=None):
         orgs = _org_lines(s, resource_driver, target_id) if label == "Involvement" else []
         if label == "Person":
             orgs += _relation_lines(s.execute_read(ap.relations, target_id))
+        if label == "Record":
+            orgs += _provider_lines(s, target_id, resource_driver, open_resource)
     node = dict(rows[0]["node"])
     print("%s  %s  状態 %s  由来 %s" % (target_id, label, node.get("status"), node.get("origin")))
     items = items_of(label, node)
@@ -233,7 +283,7 @@ def _involvement_lines(d, target_id, resource_driver):
     return out
 
 
-def _decide(d, a, label, resource_driver=None):
+def _decide(d, a, label, resource_driver=None, open_resource=None):
     target, rid = {"label": label, "id": a.id}, "req-review-" + uuid.uuid4().hex
     out = ap.approve(d, a.staff, target, rid) if a.cmd == "approve" else ap.reject(d, a.staff, target, rid, reason=a.reason)
     if not out["ok"]:
@@ -250,17 +300,22 @@ def _decide(d, a, label, resource_driver=None):
     if label == "Involvement":
         for line in _involvement_lines(d, a.id, resource_driver):
             print(line)
+    if label == "Record":
+        with d.session(database="neo4j") as s:
+            lines = _provider_lines(s, a.id, resource_driver, open_resource)
+        for line in lines[:-1]:
+            print(line)
     _print_quotes(out["shown"], a.id)
     return 0
 
 
-def _run(d, a, resource_driver=None):
+def _run(d, a, resource_driver=None, open_resource=None):
     if a.cmd == "list":
-        return _list_rejected(d) if a.rejected else _list(d, a.code)
+        return _list_rejected(d) if a.rejected else _list(d, a.code, resource_driver, open_resource)
     label = label_of(a.id)
     if a.cmd == "show":
-        return _show(d, label, a.id, resource_driver)
-    return _decide(d, a, label, resource_driver)
+        return _show(d, label, a.id, resource_driver, open_resource)
+    return _decide(d, a, label, resource_driver, open_resource)
 
 
 def main(argv=None, driver=None, resource_driver=None):
@@ -278,7 +333,8 @@ def main(argv=None, driver=None, resource_driver=None):
         if a.cmd in ("show", "approve", "reject") and label_of(a.id) == "Involvement":  # 機関の名前は資源の側から引く（読むだけ）
             with connections.driver("resource") as r:
                 return _run(d, a, r)
-        return _run(d, a)
+        # 書面の記録の提供元の名前と所在地は、要るときだけ資源の側から引く（読むだけ。開けなくても止めない）
+        return _run(d, a, open_resource=lambda: connections.driver("resource"))
 
 
 if __name__ == "__main__":

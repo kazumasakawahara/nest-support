@@ -224,9 +224,46 @@ RETURN o.orgId AS orgId ORDER BY orgId"""
 ORG_NAMES = "MATCH (o:Organization) WHERE o.orgId IN $ids RETURN o.orgId AS orgId, o.name AS name"
 
 
-def involvement_content(props, org_ids, names):
-    """承認の前に見せる関わりの中身（止まる点 4。台帳 G-59）。機関の名前は資源の側から引いたもの（無ければ None）。"""
+RECORD_PROVIDERS = """MATCH (:Record {recordId: $id})-[:PROVIDED_BY]->(o:Organization)
+RETURN o.orgId AS orgId ORDER BY orgId"""
+ORG_PLACES = """MATCH (o:Organization) WHERE o.orgId IN $ids
+OPTIONAL MATCH (o)-[:LOCATED_IN]->(a:Area)
+WITH o, collect(DISTINCT a.name) AS areas
+OPTIONAL MATCH (o)-[:PROVIDES]->(s:Service {status: 'Active'})
+RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, o.address AS address, areas,
+       collect(DISTINCT s.serviceTypeName) AS services, collect(DISTINCT s.siteAddress) AS sites,
+       o.wamnetOfficeNo AS wamnet, o.kaigoOfficeNo AS kaigo"""
+NAME_NOT_HELD = "DB に持っていない。原文で確かめる"
+
+
+def _org_places(resource_driver, org_ids):
+    """機関の名前・所在地・見分ける情報（資源の側。読むだけ）。{orgId: {"name", "location", "detail"}}。引けなければ空。"""
+    if resource_driver is None or not org_ids:
+        return {}
+    from nest import org_candidates
+    rows = resource_driver.execute_query(ORG_PLACES, {"ids": sorted(org_ids)}).records
+    places = {r["orgId"]: (r["name"], org_candidates.from_row(r)) for r in rows}
+    return {o: {"name": name, "location": org_candidates.place(c), "detail": org_candidates.detail(c)} for o, (name, c) in places.items()}
+
+
+def provider_content(org_ids, places):
+    """承認の前に見せる、書面の提供元（L-ウ。2026-12-30 河原さん）。職員が選んだ機関の名前と所在地は資源の側から引いたもの。
+    原文の提供元の名前は、正典に置き場所が無いので持っていない（計画 L-正典 (i)）。"""
+    places = places or {}
+    return {"organizations": [{"orgId": o, "name": (places.get(o) or {}).get("name"),
+                               "location": (places.get(o) or {}).get("location"),
+                               "detail": (places.get(o) or {}).get("detail")} for o in org_ids],
+            "nameInDocument": None, "nameInDocumentNote": NAME_NOT_HELD}
+
+
+def involvement_content(props, org_ids, names, places=None):
+    """承認の前に見せる関わりの中身（止まる点 4。台帳 G-59）。機関の名前は資源の側から引いたもの（無ければ None）。
+    places（_org_places の返り値）を渡せば、機関ごとに所在地と見分ける情報を添える（2026-12-30 河原さん。台帳 G-134）。"""
     names = names or {}
+    if places is not None:
+        return dict(involvement_content(props, org_ids, names),
+                    organizations=[{"orgId": o, "name": names.get(o), "location": (places.get(o) or {}).get("location"),
+                                    "detail": (places.get(o) or {}).get("detail")} for o in org_ids])
     return {"kind": props.get("kind"), "certainty": props.get("certainty"), "howEnded": props.get("howEnded"),
             "inferenceBasis": props.get("inferenceBasis"), "note": props.get("note"),
             "organizations": [{"orgId": o, "name": names.get(o)} for o in org_ids], "organizationUndecided": not org_ids}
@@ -241,7 +278,8 @@ def _org_names(resource_driver, org_ids):
 
 def review_items(driver, client_id, database="neo4j", resource_driver=None):
     """本人のまわりの Pending を、事実ごとに原文の引用を添えて返す（読むだけ）。
-    関わりには中身（content：種類・確度・終わり方・推定の根拠・注記・機関）を添える。resource_driver を渡せば機関の名前も引く。"""
+    関わりには中身（content：種類・確度・終わり方・推定の根拠・注記・機関）を添える。resource_driver を渡せば機関の名前も引く。
+    他の機関の書面の記録には、提供元（provider：職員が選んだ機関の名前と所在地）を添える。"""
     items = []
     with driver.session(database=database) as s:
         for row in s.execute_read(lambda tx: list(tx.run(PENDING_AROUND, c=client_id))):
@@ -253,6 +291,11 @@ def review_items(driver, client_id, database="neo4j", resource_driver=None):
             item = {"label": label, "id": node[key], "origin": node.get("origin"), "quotes": quotes}
             if label == "Involvement":
                 orgs = [r["orgId"] for r in s.execute_read(lambda tx: list(tx.run(INVOLVEMENT_ORGS, id=node[key])))]
-                item["content"] = involvement_content(dict(node), orgs, _org_names(resource_driver, orgs))
+                item["content"] = involvement_content(dict(node), orgs, _org_names(resource_driver, orgs),
+                                                      _org_places(resource_driver, orgs) if resource_driver is not None else None)
+            if label == "Record":  # 他の機関の書面の記録には、提供元を添える
+                orgs = [r["orgId"] for r in s.execute_read(lambda tx: list(tx.run(RECORD_PROVIDERS, id=node[key])))]
+                if orgs:
+                    item["provider"] = provider_content(orgs, _org_places(resource_driver, orgs))
             items.append(item)
     return items
