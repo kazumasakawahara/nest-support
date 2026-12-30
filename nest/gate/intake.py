@@ -56,7 +56,9 @@ Claude が語り・書面・自分の面談記録から作った「書き込み�
 - 新規の欄（計画 L-イ。2026-12-30 河原さん。台帳 G-124・G-127）：手帳・診断・希望・親の役割・年金・生活歴。どれも quote は案の事実の引用のどれかで、
   その記録を根拠に結ぶ（EVIDENCED_BY）。確度は書かせない。本文に引用に無い数字を足さない。いつも AI 由来（Pending）。
   親の役割の優先度（判断を含む）は書かせない。担う人（performedBy）は、既にいる人の ID か newPeople の ref
-- 日付（新規の欄と、名前のある関わりの endDate）：YYYY-MM-DD の実在する日で、その年月日が引用にひと続きで書かれていること（西暦）。
+- 日付（新規の欄と、名前のある関わりの endDate）：YYYY-MM-DD の実在する日で、その年月日が引用にひと続きで、原文の一行の中に書かれていること。
+  「年・月」で書かれた日付は「日」まであるときだけ読む。和暦（令和・平成・昭和。元年を含む）は点検が西暦に換算して確かめ、換算したことを注意に出す。
+  元号の期間に合わない日付は止める。R9.3.31 などの略記は読まない（2026-12-30 河原さん。台帳 G-128）。
   年月までの日付は止め、日を職員に聞くよう理由に出す（補わない。G-124 (3)）。例外は一つ：値が YYYY-MM で、引用に同じ年月の
   「○年○月末まで」「○年○月末日」があるときだけ、点検が月の末日に換算し、換算したことを注意（warnings）と関わりの note に残す。
   「ごろ」が付くもの、年が引用に無いもの、月だけのものは換算しない（G-127 (4)）。Claude が自分で末日を書いたら、引用に無い数字として止まる
@@ -107,8 +109,17 @@ NEW_FIELDS = {
 }
 ASK_STAFF = "年月までしか分からない日付は書かない。日を職員に聞く（職員の補足メモから引用する。補わない）"
 # 年のある「○月末まで」「○月末日」だけを月の末日と読む（2026-12-30 河原さん。台帳 G-127 (4)）。「ごろ」「頃」が付くものは読まない
-WRITTEN_DATE = re.compile(r"(\d{4})(?:年|[-/.])(\d{1,2})(?:月|[-/.])(\d{1,2})日?")  # 引用にひと続きで書かれた年月日（西暦）
-MONTH_END = re.compile(r"(\d{4})年(\d{1,2})月末(?:まで|日)(?!ごろ|頃|ころ)")
+# 引用にひと続きで書かれた年月日。「年・月」で書かれたものは「日」まであるときだけ（2026-12-30 河原さん）。「30 日分」「30 日ごろ」は日付に数えない
+NOT_A_DAY = r"(?!分|間|目|ごろ|頃|ころ)"
+YMD_KANJI = re.compile(r"(?<!\d)(\d{4})年(\d{1,2})月(\d{1,2})日" + NOT_A_DAY)
+YMD_SEP = re.compile(r"(?<!\d)(?<!\d[-/.])(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?!\d|[-/.]\d)")
+# 年のある「○月末まで」「○月末日」だけを月の末日と読む（2026-12-30 河原さん。台帳 G-127 (4)）。「ごろ」「頃」が付くものは読まない
+MONTH_END = re.compile(r"(?<!\d)(\d{4})年(\d{1,2})月末(?:まで|日)(?!ごろ|頃|ころ)")
+# 和暦（令和・平成・昭和。元年を含む）は点検が西暦に換算する（2026-12-30 河原さん。台帳 G-128）。R9.3.31 などの略記は読まない
+ERAS = {"令和": (dt.date(2019, 5, 1), None), "平成": (dt.date(1989, 1, 8), dt.date(2019, 4, 30)),
+        "昭和": (dt.date(1926, 12, 25), dt.date(1989, 1, 7))}
+ERA_YMD = re.compile(r"(令和|平成|昭和)(元|\d{1,2})年(\d{1,2})月(\d{1,2})日" + NOT_A_DAY)
+ERA_MONTH_END = re.compile(r"(令和|平成|昭和)(元|\d{1,2})年(\d{1,2})月末(?:まで|日)(?!ごろ|頃|ころ)")
 ENDED = ("Lapsed", "DeclinedByPerson", "EndedByAgency")
 ORG_NAME_MIN = 2  # 候補を引く名前の短さの下限（nest.org_candidates.MIN_LENGTH と同じ）
 SCHEMA = Path(__file__).resolve().parents[2] / "docs" / "SCHEMA.md"
@@ -150,16 +161,74 @@ def _ints(text):
     return {int(d) for d in _digits(text)}
 
 
-def date_from_quote(value, quote):
+def _era_day(era, year, month, day):
+    """和暦の年月日を西暦の日にする。実在しない日、元号の期間に合わない日は None。"""
+    start, end = ERAS[era]
+    try:
+        got = dt.date(start.year + (1 if year == "元" else int(year)) - 1, int(month), int(day))
+    except ValueError:
+        return None
+    return got if start <= got and (end is None or got <= end) else None
+
+
+def written_dates(lines):
+    """文の中に、ひと続きで書かれた日付を拾う（行ごと。行の中の空白は無視し、全角の数字は半角に直す）。
+    返り値 {"days": {日: 和暦の書き方 | None}, "ends": {(年, 月): 書き方}, "bad": [元号の期間に合わない書き方]}。
+    「年・月」で書かれた日付は「日」まであるときだけ拾う（「11 月 2 級」「11 月 30 名」を日と読まない。2026-12-30 河原さん）。
+    「30 日分」「30 日間」「30 日ごろ」は日付に数えない。R9.3.31 のような略記は拾わない。"""
+    out = {"days": {}, "ends": {}, "bad": []}
+    for line in lines:
+        flat = _norm(line).translate(WIDE)
+        for y, m, d in YMD_KANJI.findall(flat):
+            try:
+                out["days"].setdefault(dt.date(int(y), int(m), int(d)), None)
+            except ValueError:
+                pass
+        for y, _, m, d in YMD_SEP.findall(flat):
+            try:
+                out["days"].setdefault(dt.date(int(y), int(m), int(d)), None)
+            except ValueError:
+                pass
+        for y, m in MONTH_END.findall(flat):
+            if 1 <= int(m) <= 12:
+                out["ends"].setdefault((int(y), int(m)), "%d 年 %d 月末" % (int(y), int(m)))
+        for era, y, m, d in ERA_YMD.findall(flat):
+            label = "%s %s 年 %d 月 %d 日" % (era, y, int(m), int(d))
+            got = _era_day(era, y, m, d)
+            if got is None:
+                out["bad"].append(label)
+            else:
+                out["days"][got] = label
+        for era, y, m in ERA_MONTH_END.findall(flat):
+            label = "%s %s 年 %d 月末" % (era, y, int(m))
+            first = _era_day(era, y, m, 1) if 1 <= int(m) <= 12 else None
+            last = first and _era_day(era, y, m, calendar.monthrange(first.year, first.month)[1])
+            if not last:  # 月の末日が元号の期間に入らない（例：平成 31 年 5 月末）
+                out["bad"].append(label)
+            else:
+                out["ends"][(last.year, last.month)] = label
+    return out
+
+
+def date_from_quote(value, quote, original=None):
     """案の日付を、その引用と突き合わせる。返り値 (日付の文字列 | None, 止める理由 | None, 換算の注記 | None)。
-    YYYY-MM-DD は、年・月・日の数字が引用にあること。YYYY-MM は、引用に同じ年月の「○年○月末まで」「○年○月末日」があるときだけ月の末日にする。"""
-    flat = _norm(quote).translate(WIDE)
-    ends = {(int(y), int(m)) for y, m in MONTH_END.findall(flat)}
+    YYYY-MM-DD は、その年月日が引用にひと続きで書かれていること（西暦か、令和・平成・昭和。和暦は点検が西暦に換算して確かめ、注記を返す）。
+    YYYY-MM は、引用に同じ年月の「○年○月末まで」「○年○月末日」があるときだけ月の末日にする。
+    original を渡すと、原文で一行の中に書かれていることも確かめる（行をまたぐ年月日は、別の事柄のことがあるので読まない）。"""
+    in_quote = written_dates([quote])
+    in_lines = written_dates(original.splitlines()) if original is not None else in_quote
+    era_stop = "引用の和暦「%s」は元号の期間に合わない（実在する日でないか、その元号の始まりの前・終わりの後）。%s"
+    across = "原文では、この日付が行をまたいで書かれている（別の事柄のことがあるので読まない）。%s"
     if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}", value):
-        year, month = int(value[:4]), int(value[5:])
-        if 1 <= month <= 12 and (year, month) in ends:
-            day = calendar.monthrange(year, month)[1]
-            return "%s-%02d" % (value, day), None, "引用の「%d 年 %d 月末」を月の末日 %s-%02d に換算した（点検による換算。台帳 G-127）" % (year, month, value, day)
+        key = (int(value[:4]), int(value[5:]))
+        if key in in_quote["ends"]:
+            if key not in in_lines["ends"]:
+                return None, "%r：%s" % (value, across % ASK_STAFF), None
+            day = calendar.monthrange(*key)[1]
+            return "%s-%02d" % (value, day), None, "引用の「%s」を月の末日 %s-%02d に換算した（点検による換算。台帳 G-127）" % (
+                in_quote["ends"][key], value, day)
+        if in_quote["bad"]:
+            return None, "%r：%s" % (value, era_stop % ("・".join(in_quote["bad"]), ASK_STAFF)), None
         return None, "%r：%s" % (value, ASK_STAFF), None
     try:
         day = dt.date.fromisoformat(value) if isinstance(value, str) and FULL_DATE.match(value) else None
@@ -167,15 +236,23 @@ def date_from_quote(value, quote):
         day = None
     if day is None:
         return None, "%r は日付（YYYY-MM-DD の実在する日）でない。%s" % (value, ASK_STAFF), None
+    if day in in_quote["days"]:
+        if day not in in_lines["days"]:
+            return None, "%s：%s" % (value, across % ASK_STAFF), None
+        era = in_quote["days"][day]
+        return value, None, ("引用の「%s」を西暦 %s に換算した（点検による換算。台帳 G-128）" % (era, value)) if era else None
+    if in_quote["bad"]:
+        return None, "%s：%s" % (value, era_stop % ("・".join(in_quote["bad"]), ASK_STAFF)), None
+    eras = sorted("「%s」は %s" % (label, d.isoformat()) for d, label in in_quote["days"].items() if label)
+    if eras:
+        return None, "%s：引用の和暦を西暦に直すと %s で、値と違う（補わない・読み替えない）" % (value, "・".join(eras)), None
     extra = sorted({day.year, day.month, day.day} - _ints(quote))
+    if (day.year, day.month) in in_quote["ends"]:
+        return None, "%s に引用に無い数字 %s がある（補わない。月末の換算は点検が行う。値は %s と書く）" % (
+            value, "・".join(str(x) for x in extra) or str(day.day), value[:7]), None
     if extra:
-        hint = ""
-        if (day.year, day.month) in ends:
-            hint = "。月末の換算は点検が行う。値は %s と書く" % value[:7]
-        return None, "%s に引用に無い数字 %s がある（補わない%s）" % (value, "・".join(str(x) for x in extra), hint), None
-    if (day.year, day.month, day.day) not in {(int(y), int(m), int(d)) for y, m, d in WRITTEN_DATE.findall(flat)}:
-        return None, "%s：引用に、この年月日がひと続きで書かれていない（別々の数字を組み合わせて日付を作らない。%s）" % (value, ASK_STAFF), None
-    return value, None, None
+        return None, "%s に引用に無い数字 %s がある（補わない）。%s" % (value, "・".join(str(x) for x in extra), ASK_STAFF), None
+    return None, "%s：引用に、この年月日がひと続きで書かれていない（「日」まで書かれた年月日だけを読む。別々の数字を組み合わせて日付を作らない。%s）" % (value, ASK_STAFF), None
 
 
 def mark_of(quote, original):
@@ -258,7 +335,7 @@ def receiver_certainty(provider):
     return provider if provider in ("Inference", "Unspecified") else "Hearsay"
 
 
-def _check_involvements(p, estimate, errors, warnings):
+def _check_involvements(p, estimate, errors, warnings, original=None):
     """N-24a。関わりの案の点検。concerns は誰の関わりか（既定は本人。既にいる人の PER-… か newPeople の ref。正典 v0.7。台帳 G-60）。"""
     people = {x.get("ref") for x in p.get("newPeople") or []}
     quotes = {_norm(f.get("quote")) for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
@@ -302,7 +379,7 @@ def _check_involvements(p, estimate, errors, warnings):
             if name is None:
                 errors.append("%s: endDate（終了予定日）は機関の名前（orgName）のある関わりにだけ書ける" % where)
             elif isinstance(inv.get("quote"), str):
-                fixed, why, note = date_from_quote(inv["endDate"], inv["quote"])
+                fixed, why, note = date_from_quote(inv["endDate"], inv["quote"], original)
                 if why:
                     errors.append("%s: endDate %s" % (where, why))
                 else:
@@ -350,7 +427,7 @@ def _check_candidates(p, errors, warnings):
                 warnings.append("%s: 根拠が見立て（確度 推測）の記録だけの推奨ケア。承認の前に、試してよい支え方か確かめる" % where)
 
 
-def _check_new_fields(p, refs, errors, warnings):
+def _check_new_fields(p, refs, errors, warnings, original=None):
     """計画 L-イ。新規の欄は、同じ案の事実の引用を根拠に指す。確度を持たせない。引用に無い数字・日付を足さない。"""
     quotes = {_norm(f.get("quote")): f.get("quote") for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
     views = {_norm(f.get("quote")) for f in p.get("facts") or [] if isinstance(f.get("quote"), str) and f.get("certainty") == "Inference"}
@@ -388,7 +465,7 @@ def _check_new_fields(p, refs, errors, warnings):
             for d in spec["dates"]:
                 if d not in item:
                     continue
-                fixed, why, note = date_from_quote(item[d], quote)
+                fixed, why, note = date_from_quote(item[d], quote, original)
                 if why:
                     errors.append("%s: %s %s" % (where, d, why))
                 else:
@@ -537,8 +614,8 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
                               % (where, f["informantKind"], want_kind, f.get("recordKind")))
             if f.get("certainty") != marked:
                 errors.append("%s: 確度 %r が原文の印（%s）と違う（格上げも格下げもしない）" % (where, f.get("certainty"), marked))
-    _check_involvements(p, estimate, errors, warnings)
-    _check_new_fields(p, refs, errors, warnings)
+    _check_involvements(p, estimate, errors, warnings, original)
+    _check_new_fields(p, refs, errors, warnings, original)
     _check_candidates(p, errors, warnings)
     _check_support_log(p, original, errors)
     _check_relations(p, errors)

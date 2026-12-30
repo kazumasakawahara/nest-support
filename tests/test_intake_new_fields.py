@@ -344,3 +344,125 @@ def test_a_supplementary_memo_by_the_staff_is_handled_as_an_original():
     # 職員の判断で決めた日に、Claude が印を足すと止まる（確度は原文の印のまま）
     p["facts"][1]["certainty"] = "Confirmed"
     assert not _check(p, MEMO)["ok"]
+
+
+# --- 2026-12-30 河原さんの直し：「日」の無い数字を日と読まない。改行をまたぐ日付は読まない。和暦を西暦に換算して認める ---
+
+def _cert(quote_text, value, original=None):
+    """引用 1 つと手帳 1 件の案を点検に通す。original を渡さなければ、引用をそのまま 1 行の原文にする。"""
+    p = {"documentKind": "OwnCaseRecord", "clientId": CLIENT,
+         "facts": [{"quote": quote_text, "recordKind": "Observation", "certainty": "Unspecified", "informantKind": "Agency"}],
+         "certificates": [{"quote": quote_text, "type": "Other", "nextRenewalDate": value}]}
+    return _check(p, original or "架空のメモ\n" + quote_text + "\n")
+
+
+@pytest.mark.parametrize("quote,value", [
+    ("次の更新は 2027 年 11 月 2 級の手帳", "2027-11-02"),
+    ("説明会は 2027 年 11 月 30 名の予定", "2027-11-30"),
+    ("2027 年 11 月 2 回目の更新", "2027-11-02"),
+    ("2027 年 11 月 30", "2027-11-30"),
+    ("2027年11月30 日分の薬", "2027-11-03"),
+])
+def test_a_number_without_the_word_day_is_not_read_as_a_day(quote, value):
+    rep = _cert(quote, value)
+    assert not rep["ok"], "「日」の無い数字を日と読んだ：%s → %s" % (quote, value)
+    assert any("日を職員に聞く" in e for e in rep["errors"]), rep["errors"]
+
+
+def test_a_date_written_with_separators_is_still_read():
+    for written in ("2027-11-02", "2027/11/2", "2027.11.02"):
+        assert _cert("次の更新は %s" % written, "2027-11-02")["ok"], written
+    for written in ("2027-11-021", "12027-11-02", "2027-11/02"):
+        assert not _cert("番号 %s" % written, "2027-11-02")["ok"], written
+
+
+def test_a_date_across_a_line_break_is_not_read():
+    # 行の終わりの「11 月」と、次の行の頭の「2 級」「30 日」は、別の事柄のことがある。行をまたぐ年月日は読まず、職員に聞く
+    for second, value in (("2 級の手帳を持っている", "2027-11-02"), ("30 日分の薬が出た", "2027-11-30"), ("30 日", "2027-11-30")):
+        original = "架空のメモ\n次の更新は 2027 年 11 月\n%s\n" % second
+        for quote in ("次の更新は 2027 年 11 月\n%s" % second, "次の更新は 2027 年 11 月%s" % second):  # 引用が改行を落としていても同じ
+            rep = _cert(quote, value, original)
+            assert not rep["ok"], (quote, value)
+            assert any("日を職員に聞く" in e for e in rep["errors"]), rep["errors"]
+    # 月末も同じ
+    original = "架空のメモ\n有効期間は 2027 年 3\n月末まで\n"
+    rep = _cert("有効期間は 2027 年 3月末まで", "2027-03", original)
+    assert not rep["ok"] and any("日を職員に聞く" in e for e in rep["errors"]), rep["errors"]
+    # 同じ行に書かれていれば通る（行の中の空白は無視する）
+    assert _cert("次の更新は 2027 年 11 月  30 日", "2027-11-30")["ok"]
+
+
+@pytest.mark.parametrize("quote,value", [
+    ("次の更新は令和 9 年 11 月 30 日", "2027-11-30"),
+    ("交付は令和元年 5 月 1 日", "2019-05-01"),
+    ("交付は平成 31 年 4 月 30 日", "2019-04-30"),
+    ("交付は平成元年 1 月 8 日", "1989-01-08"),
+    ("交付は昭和 64 年 1 月 7 日", "1989-01-07"),
+    ("交付は昭和元年 12 月 25 日", "1926-12-25"),
+    ("交付は昭和 50 年 4 月 1 日", "1975-04-01"),
+    ("次の更新は令和９年１１月３０日", "2027-11-30"),
+])
+def test_a_japanese_era_date_is_converted_by_the_check_and_noted(quote, value):
+    rep = _cert(quote, value)
+    assert rep["ok"], rep["errors"]
+    assert _one(rep["request"], "Certificate")["properties"]["nextRenewalDate"] == value
+    assert any(value in w and "換算" in w and quote[quote.index("は") + 1:][:2] in w for w in rep["warnings"]), rep["warnings"]
+    assert gv.validate(rep["request"])["ok"]
+
+
+@pytest.mark.parametrize("quote,value", [
+    ("交付は令和元年 4 月 30 日", "2019-04-30"),   # 令和は 2019-05-01 から
+    ("交付は平成 31 年 5 月 1 日", "2019-05-01"),  # 平成は 2019-04-30 まで
+    ("交付は平成元年 1 月 7 日", "1989-01-07"),    # 平成は 1989-01-08 から
+    ("交付は昭和 64 年 1 月 8 日", "1989-01-08"),  # 昭和は 1989-01-07 まで
+    ("交付は昭和元年 12 月 24 日", "1926-12-24"),  # 昭和は 1926-12-25 から
+    ("交付は平成 40 年 4 月 1 日", "2028-04-01"),
+    ("交付は令和 9 年 2 月 30 日", "2027-02-30"),  # 実在しない日
+])
+def test_a_japanese_era_date_outside_its_era_stops(quote, value):
+    rep = _cert(quote, value)
+    assert not rep["ok"], quote
+    assert any("元号の期間に合わない" in e or "実在する日" in e for e in rep["errors"]), rep["errors"]
+
+
+def test_a_japanese_era_date_that_was_converted_wrongly_stops():
+    for value in ("2028-11-30", "2027-11-03", "2027-11"):
+        rep = _cert("次の更新は令和 9 年 11 月 30 日", value)
+        assert not rep["ok"], value
+
+
+def test_a_japanese_era_month_end_is_converted():
+    for quote, month, day in (("有効期間は令和 9 年 3 月末まで", "2027-03", "2027-03-31"), ("有効期間は令和 10 年 2 月末日", "2028-02", "2028-02-29"),
+                              ("有効期間は平成 31 年 4 月末まで", "2019-04", "2019-04-30")):
+        rep = _cert(quote, month)
+        assert rep["ok"], rep["errors"]
+        assert _one(rep["request"], "Certificate")["properties"]["nextRenewalDate"] == day
+        assert any(day in w and "月の末日" in w and "換算" in w for w in rep["warnings"]), rep["warnings"]
+        assert not _cert(quote, day)["ok"], "Claude が自分で末日を書いたら止まる"
+    for quote, month in (("有効期間は令和 9 年 3 月末ごろまで", "2027-03"), ("有効期間は令和 9 年 3 月まで", "2027-03"),
+                         ("有効期間は平成 31 年 5 月末まで", "2019-05"), ("有効期間は令和元年 4 月末まで", "2019-04")):
+        rep = _cert(quote, month)
+        assert not rep["ok"], quote
+
+
+@pytest.mark.parametrize("quote", ["次の更新は R9.11.30", "次の更新は R9 年 11 月 30 日", "次の更新は 令9.11.30", "次の更新は 9 年 11 月 30 日",
+                                   "次の更新は H31.4.30"])
+def test_abbreviated_era_dates_still_stop(quote):
+    assert not _cert(quote, "2027-11-30")["ok"] and not _cert(quote, "2019-04-30")["ok"]
+
+
+def test_an_era_date_on_an_involvement_is_noted_like_the_month_end():
+    quote = "「架空相談室あおば」の計画相談は令和 9 年 3 月 31 日まで"
+    p = {"documentKind": "OwnCaseRecord", "clientId": CLIENT,
+         "facts": [{"quote": quote, "recordKind": "Interview", "certainty": "Hearsay", "informantKind": "Family"}],
+         "involvements": [{"quote": quote, "kind": "CaseManagement", "orgName": "架空相談室あおば", "endDate": "2027-03-31"}]}
+    rep = _check(p, "架空のメモ\n%s。【伝聞】\n" % quote)
+    assert rep["ok"], rep["errors"]
+    assert any("2027-03-31" in w and "換算" in w for w in rep["warnings"]), rep["warnings"]
+
+
+@pytest.mark.parametrize("quote", ["薬は 2027 年 11 月 30 日分が出た", "入院は 2027 年 11 月 30 日間の予定", "更新は 2027 年 11 月 30 日ごろ",
+                                   "更新は 2027 年 11 月 30 日頃", "更新は令和 9 年 11 月 30 日ごろ", "2027 年 11 月 30 日目"])
+def test_days_worth_and_around_a_day_are_not_dates(quote):
+    rep = _cert(quote, "2027-11-30")
+    assert not rep["ok"], quote
