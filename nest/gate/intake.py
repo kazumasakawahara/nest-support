@@ -13,7 +13,7 @@ Claude が語り・書面・自分の面談記録から作った「書き込み�
               "aboutDate"?, "heardOn"?, "toldBy"?}],
    "involvements": [...]（任意。下の N-24a）,
    "ngActions": [{"quote", "action", "riskLevel", "reason"?}]（任意。禁忌の候補。G-63）,
-   "carePreferences": [{"quote", "category", "instruction", "priority"?}]（任意。推奨ケアの候補。G-63）,
+   "carePreferences": [{"quote", "category", "instruction"}]（任意。推奨ケアの候補。G-63。優先度は書かせない。台帳 G-129）,
    "supportLog": {"quote", "date", "contactKind"?, "situation", "action"?, "nextAction"?, "note"?}（任意。面接記録。正典 v0.13）,
    "certificates": [{"quote", "type", "grade"?, "issuedDate"?, "nextRenewalDate"?}]（任意。手帳・受給者証。計画 L-イ）,
    "conditions": [{"quote", "name", "diagnosisDate"?}]（任意。診断）,
@@ -39,6 +39,10 @@ Claude が語り・書面・自分の面談記録から作った「書き込み�
   確度は書かせず、機関の名前の無い関わりはいつも Inference・終わり方 Unknown・AI 由来（Pending）。
   orgName のある関わりは、根拠の記録（同じ引用の事実）の確度を写す（SEMANTICS SEM-REC-05。2026-11-11 河原さん）。
   終わり方（howEnded）は orgName のある関わりにだけ、Ongoing だけを書ける。終わった値は止める（2026-11-12 河原さん）。候補から選んだら、推定の根拠（inferenceBasis）を推定の結果から付ける（案には書かせない）。後見は推定で作らない。推定の注記は結果の notes に載せる
+- 任意後見（効力前。2026-12-30 河原さん。台帳 G-129）：kind Guardianship の関わりは、guardianshipType VoluntaryGuardianshipContracted だけを書ける。
+  引用に、任意後見の契約をしたことと、まだ効力が無いことがはっきり書かれているときだけ通す。効力の有無が読めない・効力が生じている・
+  ほかの類型は止める（事実の記録としては入る）。受任者は推定しない：orgId（住所からの推定）は書けない。引用に機関の名前があれば orgName に写し、
+  職員が候補から選ぶ。名前が無ければ機関にも人にも結ばない。確度は根拠の記録の確度を写す（推定ではないので Inference にしない）
 - 禁忌・推奨ケアの候補（G-63。正典 v0.9）：quote は案の事実の引用のどれかで、その記録を根拠に結ぶ（EVIDENCED_BY）。
   根拠が同じ案の中に無い候補は作らない。確度は書かせない（根拠の記録の確度を引き継ぐ。§6）。本文に引用に無い数字を足さない。
   いつも AI 由来（Pending）。本人から MUST_AVOID・REQUIRES で結ぶ
@@ -87,11 +91,20 @@ SUPPORT_LOG_TEXTS = ("situation", "action", "nextAction", "note")
 FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # 禁忌・推奨ケアの候補（G-63）：案の欄 → (ラベル, 本人からの関係, 項目, 本文として数字を確かめる項目)
 CANDIDATES = {"ngActions": ("NgAction", "MUST_AVOID", {"quote", "action", "riskLevel", "reason"}, ("action", "reason")),
-              "carePreferences": ("CarePreference", "REQUIRES", {"quote", "category", "instruction", "priority"},
+              "carePreferences": ("CarePreference", "REQUIRES", {"quote", "category", "instruction"},
                                   ("category", "instruction"))}
 # orgName（原文に書かれた機関の名前）・serviceTypeName は任意（2026-11-11 河原さん）。機関 ID は案に書かせない（N-24）
 # howEnded は名前のある関わりに Ongoing だけ（2026-11-12 河原さん。SEM-REC-05）
-INVOLVEMENT_KEYS = {"quote", "kind", "orgId", "concerns", "orgName", "serviceTypeName", "howEnded", "endDate"}
+INVOLVEMENT_KEYS = {"quote", "kind", "orgId", "concerns", "orgName", "serviceTypeName", "howEnded", "endDate", "guardianshipType"}
+# 任意後見（効力前）：案に書ける後見の類型はこれだけ（2026-12-30 河原さん。台帳 G-129。SCHEMA §4.2、SEMANTICS SEM-GUARD-01）
+CONTRACTED = "VoluntaryGuardianshipContracted"
+VG_NOT_DONE = re.compile(r"予定|つもり|検討|考えて|したい|これから|未契約|契約[はをも]?(?:まだ)?(?:して|結んで|交わして)い?(?:ない|ません)")
+VG_UNCLEAR = re.compile(r"分からない|わからない|不明|かもしれない|かどうか|と思う|らしい|はず|わけではない|とはいえない|とは言えない")
+VG_NOT_YET = re.compile(r"(?:まだ)?効力[はが]?(?:まだ)?(?:ない|無い|ありません|(?:生じて|発生して)い?(?:ない|ません))"
+                        r"|(?:まだ)?発効してい?(?:ない|ません)|未発効|発効前|効力の?前"
+                        r"|監督人[はが]?(?:まだ)?(?:選任されてい?(?:ない|ません)|いない|付いていない|ついていない)")
+VG_IN_EFFECT = re.compile(r"効力[はが]?(?:生じた|生じている|生じました|発生した|発生している|ある|あります)|発効(?:した|している|済)"
+                          r"|監督人[はが]?選任され(?:た|ている|ました)")
 # 新規の欄（計画 L-イ。台帳 G-124・G-127）：案の欄 → ラベル、本人との関係（型, 本人から出る向きか）、必須、本文として数字を確かめる項目、
 # 日付の項目、列挙値を確かめる項目。項目は正典にあるものだけ。親の役割の優先度（priority）は判断を含むので書かせない
 NEW_FIELDS = {
@@ -335,6 +348,23 @@ def receiver_certainty(provider):
     return provider if provider in ("Inference", "Unspecified") else "Hearsay"
 
 
+def guardianship_not_clear(quote):
+    """任意後見（効力前）の案にしてよいかを、引用の文で確かめる。よければ None、だめなら理由。
+    任意後見の契約をしたことと、まだ効力が無いことが、はっきり書かれているときだけ通す。迷う書き方は止める（決めるのは人）。"""
+    text = _norm(quote)
+    if "任意後見" not in text:
+        return "引用に「任意後見」と書かれていない"
+    if not ("契約" in text or "公正証書" in text) or VG_NOT_DONE.search(text):
+        return "任意後見の契約をしたことが、引用からはっきり読めない"
+    if VG_UNCLEAR.search(text):
+        return "効力の有無が読めない（はっきりしない書き方）"
+    if VG_IN_EFFECT.search(VG_NOT_YET.sub("", text)):
+        return "効力が生じていると読める（効力の後の任意後見は、今は案に書けない）"
+    if not VG_NOT_YET.search(text):
+        return "効力の有無が読めない（まだ効力が無いことが引用に書かれていない）"
+    return None
+
+
 def _check_involvements(p, estimate, errors, warnings, original=None):
     """N-24a。関わりの案の点検。concerns は誰の関わりか（既定は本人。既にいる人の PER-… か newPeople の ref。正典 v0.7。台帳 G-60）。"""
     people = {x.get("ref") for x in p.get("newPeople") or []}
@@ -353,7 +383,19 @@ def _check_involvements(p, estimate, errors, warnings, original=None):
         if inv.get("kind") not in kinds:
             errors.append("%s: kind %r は involvementKind のどれか" % (where, inv.get("kind")))
         elif inv["kind"] == "Guardianship":
-            errors.append("%s: 後見（Guardianship）は推定で作らない" % where)
+            gtype = inv.get("guardianshipType")
+            if gtype != CONTRACTED:
+                errors.append("%s: 後見（Guardianship）の関わりで案に書けるのは、任意後見受任者（guardianshipType %s。効力前）だけ（%r は書けない）。"
+                              "ほかの類型は案にせず、事実の記録としてだけ残す。後見は推定で作らない" % (where, CONTRACTED, gtype))
+            elif isinstance(inv.get("quote"), str):
+                why = guardianship_not_clear(inv["quote"])
+                if why:
+                    errors.append("%s: 任意後見（効力前。%s）の案は、契約をしたことと、まだ効力が無いことが引用にはっきり書かれているときだけ：%s。"
+                                  "案にせず、事実の記録としてだけ残す" % (where, CONTRACTED, why))
+            if inv.get("orgId") is not None:
+                errors.append("%s: 後見の関わりを、住所からの推定の候補（orgId）に結ばない（受任者を推定しない。原文に無ければ未確定のまま）" % where)
+        elif "guardianshipType" in inv:
+            errors.append("%s: guardianshipType は kind が Guardianship の関わりにだけ書ける（kind %r）" % (where, inv.get("kind")))
         org = inv.get("orgId")
         if org is not None and org not in offered:
             errors.append("%s: orgId %r は担当機関の推定の候補に無い（候補の中から選ぶ。選べなければ書かない）" % (where, org))
@@ -411,7 +453,8 @@ def _check_candidates(p, errors, warnings):
                 errors.append("%s: オブジェクトでなければならない" % where)
                 continue
             for k in sorted(set(cand) - keys):
-                note = "確度は根拠の事実のものを引き継ぐ" if k == "certainty" else "直さずに止める"
+                note = ("確度は根拠の事実のものを引き継ぐ" if k == "certainty"
+                        else "優先度は職員が決める。案に書かない" if k == "priority" else "直さずに止める")
                 errors.append("%s: %s という項目は無い（%s）" % (where, k, note))
             quote = quotes.get(_norm(cand.get("quote")))
             if quote is None:
@@ -677,12 +720,14 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
         ref = "involvement-%d" % n
         nodes.append({"ref": ref, "label": "Involvement", "origin": "AiExtracted",
                       "properties": {"kind": inv["kind"], "howEnded": "Unknown", "certainty": "Inference"}})
-        if inv.get("orgName"):  # 名前のある関わりは根拠の記録の確度を写す。強くしない（SEM-REC-05）
+        if inv.get("guardianshipType"):  # 任意後見（効力前）。原文に書かれた契約で、推定ではない。受任者が原文に無ければ結ばない
+            nodes[-1]["properties"]["guardianshipType"] = inv["guardianshipType"]
+        if inv.get("orgName") or inv["kind"] == "Guardianship":  # 原文に書かれた関わりは根拠の記録の確度を写す。強くしない（SEM-REC-05）
             evidence = next(n for n in nodes if n["ref"] == fact_refs[_norm(inv["quote"])])
             nodes[-1]["properties"]["certainty"] = evidence["properties"]["certainty"]
-            if inv.get("howEnded") == "Ongoing":
+            if inv.get("orgName") and inv.get("howEnded") == "Ongoing":
                 nodes[-1]["properties"]["howEnded"] = "Ongoing"
-            if inv.get("endDate"):
+            if inv.get("orgName") and inv.get("endDate"):
                 nodes[-1]["properties"]["endDate"] = inv["endDate"]
                 if inv.get("_note"):
                     nodes[-1]["properties"]["note"] = "終了予定日：" + inv["_note"]

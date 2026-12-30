@@ -126,3 +126,30 @@ def test_gate_accepts_human_carepreference_with_a_staff_observation():
     rep = gv.validate({"requestId": "req-cp", "actorStaffId": ACTOR, "nodes": [cp, rec],
                        "relationships": [{"type": "EVIDENCED_BY", "from": "cp", "to": "rec"}]})
     assert not any("推奨ケア" in e and "根拠" in e for e in rep["errors"]), rep["errors"]
+
+
+def test_priority_of_a_care_preference_is_not_written_in_a_proposal():
+    """2026-12-30 河原さん（台帳 G-129）：推奨ケアの優先度は案に書かせない（親の役割と同じ）。優先度は職員が決める。禁忌の危険度は今のまま案に書く。"""
+    for value in ("High", "Medium", "Low", "高"):
+        rep = _check(_proposal(carePreferences=[dict(CP, priority=value)]))
+        assert not rep["ok"] and rep["request"] is None, value
+        assert any("carePreferences 1" in e and "priority" in e and "職員が決める" in e for e in rep["errors"]), rep["errors"]
+    assert _check(_proposal(carePreferences=[CP]))["ok"]
+    rep = _check(_proposal(ngActions=[NG]))
+    assert rep["ok"] and _by_label(rep["request"], "NgAction")[0]["properties"]["riskLevel"] == "Panic"
+    skill = (REPO / "claude-skills" / "narrative-extractor" / "SKILL.md").read_text(encoding="utf-8")
+    assert '"carePreferences": [{"quote", "category", "instruction"}]' in skill
+    assert '"priority"' not in skill and "`priority`：" not in skill
+
+
+def test_care_preferences_and_care_roles_are_listed_in_a_fixed_order():
+    """2026-12-30 河原さん（台帳 G-129）：優先度が同じか無いものの順が毎回同じになるよう、並びの最後に ID（発番の順）を置く。"""
+    import re
+    skills = REPO / "claude-skills"
+    wanted = {"emergency-protocol": "p.carePreferenceId", "neo4j-support-db": "p.carePreferenceId", "resilience-checker": "r.careRoleId"}
+    for name, last in wanted.items():
+        text = (skills / name / "SKILL.md").read_text(encoding="utf-8")
+        orders = [line for line in text.splitlines() if line.startswith("ORDER BY") and ".priority WHEN" in line]
+        assert orders, name
+        for line in orders:
+            assert re.search(r", %s$" % re.escape(last), line.strip()), "%s：並びの最後が ID でない：%s" % (name, line)

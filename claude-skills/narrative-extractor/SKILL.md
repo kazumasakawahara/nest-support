@@ -38,7 +38,8 @@ description: 母親・支援者の語り（ナラティブ）、自分の面談�
     - 和暦（令和・平成・昭和。元年を含む）の年月日は、西暦に直した値を書く。書き込み受付が同じ換算をして確かめ、換算したことを注意で返す。合わなければ止まる。`R9.3.31` などの略記は書かず、職員に聞く
     - 例外は一つだけ：引用に年のある「○年○月末まで」「○年○月末日」（西暦か和暦）があるときは、値を `YYYY-MM` と書く。月の末日への換算は書き込み受付が行い、換算したことを注意で返す。自分で末日を書かない（止まる）。「ごろ」が付くもの、年の無いもの、月だけのものは書かない
 16. **職員が後から答えた日付や指定は、職員の言葉のままの補足メモを原文にする。** 職員に「補足メモ（記録者、日付）」の形で書いてもらい、その文をそのまま原文に足して、そこから引用する。職員の答えを言い換えたり、メモを代わりに書いたり、印を足したりしない。職員の判断で決めた日は、メモにそう書いてもらう
-17. 開発と試験では架空の文だけを使う
+17. **後見の関わりは、任意後見の効力前だけを案にする。** 引用に、任意後見の契約をしたことと、まだ効力が無いことがはっきり書かれているときだけ、`involvements` に `kind: Guardianship`・`guardianshipType: VoluntaryGuardianshipContracted` で書く。効力の有無が読めないとき、効力が生じていると読めるとき、法定後見（後見・保佐・補助）は、案にせず事実として残し、職員に知らせる。受任者は推し量らない：引用に機関の名前があれば `orgName` に写し、無ければ何も書かない（`orgId` は書かない）。契約の日が年月までなら書かない。親が親自身のために結んだ任意後見は、その親（`concerns`）の関わりにする
+18. 開発と試験では架空の文だけを使う
 
 ## 案の形
 
@@ -49,9 +50,9 @@ description: 母親・支援者の語り（ナラティブ）、自分の面談�
  "newPeople": [{"ref", "relation"?: {"kind", "quote"}}]（任意。役割の名前で呼ぶ人。実名は書かない。relation は本人との続柄）,
  "facts": [{"quote", "text"?, "recordKind", "certainty", "providerCertainty"?（書面のとき）,
             "informantKind", "aboutDate"?, "heardOn"?, "toldBy"?}],
- "involvements": [{"quote", "kind", "orgName"?（引用に書かれた機関の名前）, "serviceTypeName"?（原文のサービスの種類）, "howEnded"?（"Ongoing" だけ。orgName のあるときだけ）, "endDate"?（終了予定日。orgName のあるときだけ）, "orgId"?, "concerns"?}]（任意）,
+ "involvements": [{"quote", "kind", "orgName"?（引用に書かれた機関の名前）, "serviceTypeName"?（原文のサービスの種類）, "howEnded"?（"Ongoing" だけ。orgName のあるときだけ）, "endDate"?（終了予定日。orgName のあるときだけ）, "guardianshipType"?（kind が Guardianship のときだけ。VoluntaryGuardianshipContracted だけ）, "orgId"?, "concerns"?}]（任意）,
  "ngActions": [{"quote", "action", "riskLevel", "reason"?}]（任意。禁忌の候補）,
- "carePreferences": [{"quote", "category", "instruction", "priority"?}]（任意。推奨ケアの候補）,
+ "carePreferences": [{"quote", "category", "instruction"}]（任意。推奨ケアの候補。優先度は書かない）,
  "supportLog": {"quote", "date", "contactKind"?, "situation", "action"?, "nextAction"?, "note"?}（任意。面接記録。面接 1 回に一つ）,
  "certificates": [{"quote", "type", "grade"?, "issuedDate"?, "nextRenewalDate"?}]（任意。手帳・受給者証）,
  "conditions": [{"quote", "name", "diagnosisDate"?}]（任意。診断）,
@@ -68,7 +69,7 @@ description: 母親・支援者の語り（ナラティブ）、自分の面談�
 - `recordKind`：`Observation`（職員が見た）・`Interview`（聞いた）・`Notification`・`MeetingMinutes`・`Plan`・`Document`
 - `informantKind`：`Self`（本人）・`Family`・`Agency`・`Neighbor`・`DocumentOnly`
 - 書面では確度を二段で持つ：`providerCertainty` は原文の印、`certainty` は受けた側から見た確度（点検が決まった値を求める）
-- `riskLevel`：`LifeThreatening`（生命に関わる）・`Panic`（パニック誘発）・`Discomfort`（不快）。`priority`：`High`・`Medium`・`Low`
+- `riskLevel`：`LifeThreatening`（生命に関わる）・`Panic`（パニック誘発）・`Discomfort`（不快）。推奨ケアと親の役割の優先度は書かない（職員が決める）
 - `contactKind`：`Visit`（訪問）・`OfficeVisit`（来所）・`Phone`（電話）・`Accompaniment`（同行）・`Meeting`（会議）・`Correspondence`（文書・メール・FAX 等）。合わなければ書かない。`date` は接触の日（`YYYY-MM-DD`。原文に年まであるときだけ）
 - 書き込み受付は、今は自分の記録（`OwnCaseRecord`）だけを受ける。書面の案は作れるが、出すと止まる
 

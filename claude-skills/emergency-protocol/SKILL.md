@@ -53,7 +53,7 @@ OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference)
   WHERE p.status IN ['Active', 'Pending']
 WITH c, ngActions, p,
      $situation <> '' AND (coalesce(p.category, '') CONTAINS $situation OR coalesce(p.instruction, '') CONTAINS $situation) AS cpMatch
-ORDER BY cpMatch DESC, CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END
+ORDER BY cpMatch DESC, CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, p.carePreferenceId
 RETURN c.bloodType AS bloodType, ngActions,
        collect(CASE WHEN p IS NULL THEN NULL ELSE {category: p.category, instruction: p.instruction, priority: p.priority,
        status: p.status, matchesSituation: cpMatch} END) AS carePreferences

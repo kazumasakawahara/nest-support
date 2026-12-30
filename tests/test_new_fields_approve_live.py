@@ -110,3 +110,29 @@ def test_each_new_field_is_rejected_with_a_reason_and_stays(driver, admin, clien
     # 差し戻しても、根拠の記録と引用は残る
     assert _one(driver, "MATCH (r:Record {recordId: $id}) RETURN r.status AS s, r.quote AS q", id=record["id"]) \
         == [{"s": "Pending", "q": quote}]
+
+
+def test_a_contracted_voluntary_guardianship_is_written_pending_without_a_guardian_and_approved(driver, admin, client):
+    """計画 L-1 のうち任意後見（効力前）（2026-12-30。台帳 G-129）。クラウドでは流していない。"""
+    from nest.gate import approve as ga
+    from nest.gate import intake
+    from nest.gate import write as gw
+    quote = "架空の話 %s 任意後見の契約を公証役場でした（まだ効力はない）" % uuid.uuid4().hex
+    proposal = {"documentKind": "OwnCaseRecord", "clientId": client,
+                "facts": [{"quote": quote, "recordKind": "Document", "certainty": "Unspecified", "informantKind": "Family"}],
+                "involvements": [{"quote": quote, "kind": "Guardianship", "guardianshipType": "VoluntaryGuardianshipContracted"}]}
+    got = intake.check(proposal, "架空のメモ\n%s\n" % quote, admin, _rid())
+    assert got["ok"], got["errors"]
+    out = gw.submit(got["request"], driver)
+    assert out["ok"], out["errors"]
+    inv = {"label": "Involvement", "id": out["ids"]["involvement-1"]}
+    row = _one(driver, """MATCH (i:Involvement {involvementId: $id})-[:CONCERNS]->(:Client {clientId: $c})
+                          RETURN i.status AS status, i.kind AS kind, i.guardianshipType AS type, i.certainty AS certainty,
+                                 i.howEnded AS ended, COUNT { ()-[:HAS_INVOLVEMENT]->(i) } AS holders""", id=inv["id"], c=client)
+    assert row == [{"status": "Pending", "kind": "Guardianship", "type": "VoluntaryGuardianshipContracted",
+                    "certainty": "Unspecified", "ended": "Unknown", "holders": 0}]
+    items = {i["id"]: i for i in ga.review_items(driver, client)}
+    assert quote in [q["quote"] for q in items[inv["id"]]["quotes"]]
+    assert ga.approve(driver, admin, {"label": "Record", "id": out["ids"]["fact-1"]}, _rid())["ok"]
+    assert ga.approve(driver, admin, inv, _rid())["ok"]
+    assert _status(driver, inv) == [{"s": "Active"}]
