@@ -14,7 +14,13 @@ Claude が語り・書面・自分の面談記録から作った「書き込み�
    "involvements": [...]（任意。下の N-24a）,
    "ngActions": [{"quote", "action", "riskLevel", "reason"?}]（任意。禁忌の候補。G-63）,
    "carePreferences": [{"quote", "category", "instruction", "priority"?}]（任意。推奨ケアの候補。G-63）,
-   "supportLog": {"quote", "date", "contactKind"?, "situation", "action"?, "nextAction"?, "note"?}（任意。面接記録。正典 v0.13）}
+   "supportLog": {"quote", "date", "contactKind"?, "situation", "action"?, "nextAction"?, "note"?}（任意。面接記録。正典 v0.13）,
+   "certificates": [{"quote", "type", "grade"?, "issuedDate"?, "nextRenewalDate"?}]（任意。手帳・受給者証。計画 L-イ）,
+   "conditions": [{"quote", "name", "diagnosisDate"?}]（任意。診断）,
+   "wishes": [{"quote", "content"}]（任意。本人の希望）,
+   "careRoles": [{"quote", "name", "frequency"?, "note"?, "performedBy"?}]（任意。親などが担っている役割）,
+   "publicAssistances": [{"quote", "type", "startDate"?, "endDate"?}]（任意。年金・手当）,
+   "lifeHistories": [{"quote", "episode", "era"?}]（任意。生活歴）}
 
 点検：
 - quote は原文にそのまま有ること（空白・改行の違いだけは無視する）（N-12）
@@ -47,8 +53,18 @@ Claude が語り・書面・自分の面談記録から作った「書き込み�
 - 面接記録（supportLog。決めごと 1〜5）：面接 1 回に 0 か 1 件。quote は案の事実の引用のどれか（その記録を根拠に結ぶ）。date は実在する日、
   situation は必須、contactKind は書くなら正典の列挙値。effectiveness は書かせない（判定は職員）。本文に原文全体に無い数字を足さない。
   AI 由来（Pending）で、本人に ABOUT、職員に AUTHORED_BY、根拠の記録に EVIDENCED_BY で結ぶ
+- 新規の欄（計画 L-イ。2026-12-30 河原さん。台帳 G-124・G-127）：手帳・診断・希望・親の役割・年金・生活歴。どれも quote は案の事実の引用のどれかで、
+  その記録を根拠に結ぶ（EVIDENCED_BY）。確度は書かせない。本文に引用に無い数字を足さない。いつも AI 由来（Pending）。
+  親の役割の優先度（判断を含む）は書かせない。担う人（performedBy）は、既にいる人の ID か newPeople の ref
+- 日付（新規の欄と、名前のある関わりの endDate）：YYYY-MM-DD の実在する日で、その年月日が引用にひと続きで、原文の一行の中に書かれていること。
+  「年・月」で書かれた日付は「日」まであるときだけ読む。和暦（令和・平成・昭和。元年を含む）は点検が西暦に換算して確かめ、換算したことを注意に出す。
+  元号の期間に合わない日付は止める。R9.3.31 などの略記は読まない（2026-12-30 河原さん。台帳 G-128）。
+  年月までの日付は止め、日を職員に聞くよう理由に出す（補わない。G-124 (3)）。例外は一つ：値が YYYY-MM で、引用に同じ年月の
+  「○年○月末まで」「○年○月末日」があるときだけ、点検が月の末日に換算し、換算したことを注意（warnings）と関わりの note に残す。
+  「ごろ」が付くもの、年が引用に無いもの、月だけのものは換算しない（G-127 (4)）。Claude が自分で末日を書いたら、引用に無い数字として止まる
 - 案に、上の形に無い項目があれば止める。snake_case などの別の綴りも直さない（N-15）。ゲートの検証（validate.py）も同じ考え方
 """
+import calendar
 import copy
 import datetime as dt
 import hashlib
@@ -63,7 +79,8 @@ DOC_KINDS = ("ProvisionDocument", "OwnCaseRecord")
 VIEW_RECORD_KIND = {"Self": "Interview", "Family": "Interview", "Neighbor": "Interview",
                     "Agency": "Observation", "DocumentOnly": "Document"}
 TOP_KEYS = {"documentKind", "providerName", "clientId", "receivedOn", "newPeople", "facts", "involvements",
-            "ngActions", "carePreferences", "supportLog"}
+            "ngActions", "carePreferences", "supportLog",
+            "certificates", "conditions", "wishes", "careRoles", "publicAssistances", "lifeHistories"}
 # 面接記録の欄（確認点 L-0。正典 v0.13）。effectiveness は案に書かせない（決めごと 5）
 SUPPORT_LOG_KEYS = {"quote", "date", "contactKind", "situation", "action", "nextAction", "note"}
 SUPPORT_LOG_TEXTS = ("situation", "action", "nextAction", "note")
@@ -74,7 +91,35 @@ CANDIDATES = {"ngActions": ("NgAction", "MUST_AVOID", {"quote", "action", "riskL
                                   ("category", "instruction"))}
 # orgName（原文に書かれた機関の名前）・serviceTypeName は任意（2026-11-11 河原さん）。機関 ID は案に書かせない（N-24）
 # howEnded は名前のある関わりに Ongoing だけ（2026-11-12 河原さん。SEM-REC-05）
-INVOLVEMENT_KEYS = {"quote", "kind", "orgId", "concerns", "orgName", "serviceTypeName", "howEnded"}
+INVOLVEMENT_KEYS = {"quote", "kind", "orgId", "concerns", "orgName", "serviceTypeName", "howEnded", "endDate"}
+# 新規の欄（計画 L-イ。台帳 G-124・G-127）：案の欄 → ラベル、本人との関係（型, 本人から出る向きか）、必須、本文として数字を確かめる項目、
+# 日付の項目、列挙値を確かめる項目。項目は正典にあるものだけ。親の役割の優先度（priority）は判断を含むので書かせない
+NEW_FIELDS = {
+    "certificates": {"label": "Certificate", "tie": ("HAS_CERTIFICATE", True), "required": "type", "texts": ("grade",),
+                     "dates": ("issuedDate", "nextRenewalDate"), "enum": "certificateType"},
+    "conditions": {"label": "Condition", "tie": ("HAS_CONDITION", True), "required": "name", "texts": ("name",),
+                   "dates": ("diagnosisDate",)},
+    "wishes": {"label": "Wish", "tie": ("HAS_WISH", True), "required": "content", "texts": ("content",), "dates": ()},
+    "careRoles": {"label": "CareRole", "tie": ("ROLE_FOR", False), "required": "name", "texts": ("name", "frequency", "note"),
+                  "dates": (), "people": ("performedBy",)},
+    "publicAssistances": {"label": "PublicAssistance", "tie": ("RECEIVES", True), "required": "type", "texts": (),
+                          "dates": ("startDate", "endDate"), "enum": "publicAssistanceType"},
+    "lifeHistories": {"label": "LifeHistory", "tie": ("HAS_HISTORY", True), "required": "episode", "texts": ("episode", "era"),
+                      "dates": ()},
+}
+ASK_STAFF = "年月までしか分からない日付は書かない。日を職員に聞く（職員の補足メモから引用する。補わない）"
+# 年のある「○月末まで」「○月末日」だけを月の末日と読む（2026-12-30 河原さん。台帳 G-127 (4)）。「ごろ」「頃」が付くものは読まない
+# 引用にひと続きで書かれた年月日。「年・月」で書かれたものは「日」まであるときだけ（2026-12-30 河原さん）。「30 日分」「30 日ごろ」は日付に数えない
+NOT_A_DAY = r"(?!分|間|目|ごろ|頃|ころ)"
+YMD_KANJI = re.compile(r"(?<!\d)(\d{4})年(\d{1,2})月(\d{1,2})日" + NOT_A_DAY)
+YMD_SEP = re.compile(r"(?<!\d)(?<!\d[-/.])(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?!\d|[-/.]\d)")
+# 年のある「○月末まで」「○月末日」だけを月の末日と読む（2026-12-30 河原さん。台帳 G-127 (4)）。「ごろ」「頃」が付くものは読まない
+MONTH_END = re.compile(r"(?<!\d)(\d{4})年(\d{1,2})月末(?:まで|日)(?!ごろ|頃|ころ)")
+# 和暦（令和・平成・昭和。元年を含む）は点検が西暦に換算する（2026-12-30 河原さん。台帳 G-128）。R9.3.31 などの略記は読まない
+ERAS = {"令和": (dt.date(2019, 5, 1), None), "平成": (dt.date(1989, 1, 8), dt.date(2019, 4, 30)),
+        "昭和": (dt.date(1926, 12, 25), dt.date(1989, 1, 7))}
+ERA_YMD = re.compile(r"(令和|平成|昭和)(元|\d{1,2})年(\d{1,2})月(\d{1,2})日" + NOT_A_DAY)
+ERA_MONTH_END = re.compile(r"(令和|平成|昭和)(元|\d{1,2})年(\d{1,2})月末(?:まで|日)(?!ごろ|頃|ころ)")
 ENDED = ("Lapsed", "DeclinedByPerson", "EndedByAgency")
 ORG_NAME_MIN = 2  # 候補を引く名前の短さの下限（nest.org_candidates.MIN_LENGTH と同じ）
 SCHEMA = Path(__file__).resolve().parents[2] / "docs" / "SCHEMA.md"
@@ -90,7 +135,8 @@ RELATION_REDO = "続柄を書かない案で出し直せる。その人は本人
 # 名札（newPeople の ref）。依頼の中の目印で、照会の文には入らない。途中の大文字は許す（2026-11-11 河原さん）
 REF = re.compile(r"^[a-z][A-Za-z0-9-]*$")
 # 点検が自分で付ける名札。新しい人の名札に使うとぶつかる
-RESERVED_REF = re.compile(r"^(client|provider|support-log|(fact|involvement|ngAction|carePreference|estimated-org)-\d+)$")
+RESERVED_REF = re.compile(r"^(client|provider|support-log|(fact|involvement|ngAction|carePreference|estimated-org"
+                          r"|certificate|condition|wish|careRole|publicAssistance|lifeHistory)-\d+)$")
 REF_RULE = "英小文字で始め、英字・数字・ハイフンだけ（例：supportWorker、mother、sister-2）"
 DIGITS = re.compile(r"[0-9０-９]+")
 WIDE = str.maketrans("０１２３４５６７８９", "0123456789")
@@ -109,6 +155,104 @@ def _in_original(quote, original):
 
 def _digits(text):
     return {d.translate(WIDE) for d in DIGITS.findall(text or "")}
+
+
+def _ints(text):
+    return {int(d) for d in _digits(text)}
+
+
+def _era_day(era, year, month, day):
+    """和暦の年月日を西暦の日にする。実在しない日、元号の期間に合わない日は None。"""
+    start, end = ERAS[era]
+    try:
+        got = dt.date(start.year + (1 if year == "元" else int(year)) - 1, int(month), int(day))
+    except ValueError:
+        return None
+    return got if start <= got and (end is None or got <= end) else None
+
+
+def written_dates(lines):
+    """文の中に、ひと続きで書かれた日付を拾う（行ごと。行の中の空白は無視し、全角の数字は半角に直す）。
+    返り値 {"days": {日: 和暦の書き方 | None}, "ends": {(年, 月): 書き方}, "bad": [元号の期間に合わない書き方]}。
+    「年・月」で書かれた日付は「日」まであるときだけ拾う（「11 月 2 級」「11 月 30 名」を日と読まない。2026-12-30 河原さん）。
+    「30 日分」「30 日間」「30 日ごろ」は日付に数えない。R9.3.31 のような略記は拾わない。"""
+    out = {"days": {}, "ends": {}, "bad": []}
+    for line in lines:
+        flat = _norm(line).translate(WIDE)
+        for y, m, d in YMD_KANJI.findall(flat):
+            try:
+                out["days"].setdefault(dt.date(int(y), int(m), int(d)), None)
+            except ValueError:
+                pass
+        for y, _, m, d in YMD_SEP.findall(flat):
+            try:
+                out["days"].setdefault(dt.date(int(y), int(m), int(d)), None)
+            except ValueError:
+                pass
+        for y, m in MONTH_END.findall(flat):
+            if 1 <= int(m) <= 12:
+                out["ends"].setdefault((int(y), int(m)), "%d 年 %d 月末" % (int(y), int(m)))
+        for era, y, m, d in ERA_YMD.findall(flat):
+            label = "%s %s 年 %d 月 %d 日" % (era, y, int(m), int(d))
+            got = _era_day(era, y, m, d)
+            if got is None:
+                out["bad"].append(label)
+            else:
+                out["days"][got] = label
+        for era, y, m in ERA_MONTH_END.findall(flat):
+            label = "%s %s 年 %d 月末" % (era, y, int(m))
+            first = _era_day(era, y, m, 1) if 1 <= int(m) <= 12 else None
+            last = first and _era_day(era, y, m, calendar.monthrange(first.year, first.month)[1])
+            if not last:  # 月の末日が元号の期間に入らない（例：平成 31 年 5 月末）
+                out["bad"].append(label)
+            else:
+                out["ends"][(last.year, last.month)] = label
+    return out
+
+
+def date_from_quote(value, quote, original=None):
+    """案の日付を、その引用と突き合わせる。返り値 (日付の文字列 | None, 止める理由 | None, 換算の注記 | None)。
+    YYYY-MM-DD は、その年月日が引用にひと続きで書かれていること（西暦か、令和・平成・昭和。和暦は点検が西暦に換算して確かめ、注記を返す）。
+    YYYY-MM は、引用に同じ年月の「○年○月末まで」「○年○月末日」があるときだけ月の末日にする。
+    original を渡すと、原文で一行の中に書かれていることも確かめる（行をまたぐ年月日は、別の事柄のことがあるので読まない）。"""
+    in_quote = written_dates([quote])
+    in_lines = written_dates(original.splitlines()) if original is not None else in_quote
+    era_stop = "引用の和暦「%s」は元号の期間に合わない（実在する日でないか、その元号の始まりの前・終わりの後）。%s"
+    across = "原文では、この日付が行をまたいで書かれている（別の事柄のことがあるので読まない）。%s"
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}", value):
+        key = (int(value[:4]), int(value[5:]))
+        if key in in_quote["ends"]:
+            if key not in in_lines["ends"]:
+                return None, "%r：%s" % (value, across % ASK_STAFF), None
+            day = calendar.monthrange(*key)[1]
+            return "%s-%02d" % (value, day), None, "引用の「%s」を月の末日 %s-%02d に換算した（点検による換算。台帳 G-127）" % (
+                in_quote["ends"][key], value, day)
+        if in_quote["bad"]:
+            return None, "%r：%s" % (value, era_stop % ("・".join(in_quote["bad"]), ASK_STAFF)), None
+        return None, "%r：%s" % (value, ASK_STAFF), None
+    try:
+        day = dt.date.fromisoformat(value) if isinstance(value, str) and FULL_DATE.match(value) else None
+    except ValueError:
+        day = None
+    if day is None:
+        return None, "%r は日付（YYYY-MM-DD の実在する日）でない。%s" % (value, ASK_STAFF), None
+    if day in in_quote["days"]:
+        if day not in in_lines["days"]:
+            return None, "%s：%s" % (value, across % ASK_STAFF), None
+        era = in_quote["days"][day]
+        return value, None, ("引用の「%s」を西暦 %s に換算した（点検による換算。台帳 G-128）" % (era, value)) if era else None
+    if in_quote["bad"]:
+        return None, "%s：%s" % (value, era_stop % ("・".join(in_quote["bad"]), ASK_STAFF)), None
+    eras = sorted("「%s」は %s" % (label, d.isoformat()) for d, label in in_quote["days"].items() if label)
+    if eras:
+        return None, "%s：引用の和暦を西暦に直すと %s で、値と違う（補わない・読み替えない）" % (value, "・".join(eras)), None
+    extra = sorted({day.year, day.month, day.day} - _ints(quote))
+    if (day.year, day.month) in in_quote["ends"]:
+        return None, "%s に引用に無い数字 %s がある（補わない。月末の換算は点検が行う。値は %s と書く）" % (
+            value, "・".join(str(x) for x in extra) or str(day.day), value[:7]), None
+    if extra:
+        return None, "%s に引用に無い数字 %s がある（補わない）。%s" % (value, "・".join(str(x) for x in extra), ASK_STAFF), None
+    return None, "%s：引用に、この年月日がひと続きで書かれていない（「日」まで書かれた年月日だけを読む。別々の数字を組み合わせて日付を作らない。%s）" % (value, ASK_STAFF), None
 
 
 def mark_of(quote, original):
@@ -191,7 +335,7 @@ def receiver_certainty(provider):
     return provider if provider in ("Inference", "Unspecified") else "Hearsay"
 
 
-def _check_involvements(p, estimate, errors):
+def _check_involvements(p, estimate, errors, warnings, original=None):
     """N-24a。関わりの案の点検。concerns は誰の関わりか（既定は本人。既にいる人の PER-… か newPeople の ref。正典 v0.7。台帳 G-60）。"""
     people = {x.get("ref") for x in p.get("newPeople") or []}
     quotes = {_norm(f.get("quote")) for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
@@ -231,6 +375,18 @@ def _check_involvements(p, estimate, errors):
                 errors.append("%s: howEnded %r：終わった関わりは今は案に書けない。事実の記録としては入る" % (where, ended))
             elif ended != "Ongoing":
                 errors.append("%s: howEnded に書けるのは Ongoing だけ（原文から今も続いていると読めるとき。%r）" % (where, ended))
+        if "endDate" in inv:
+            if name is None:
+                errors.append("%s: endDate（終了予定日）は機関の名前（orgName）のある関わりにだけ書ける" % where)
+            elif isinstance(inv.get("quote"), str):
+                fixed, why, note = date_from_quote(inv["endDate"], inv["quote"], original)
+                if why:
+                    errors.append("%s: endDate %s" % (where, why))
+                else:
+                    inv["endDate"] = fixed
+                    if note:
+                        inv["_note"] = note
+                        warnings.append("%s: endDate は%s" % (where, note))
         service = inv.get("serviceTypeName")
         if service is not None and (not isinstance(service, str) or not service.strip()):
             errors.append("%s: serviceTypeName は原文に書かれたサービスの種類の文字列（%r）" % (where, service))
@@ -269,6 +425,59 @@ def _check_candidates(p, errors, warnings):
                               "事実として残し、確かめてから禁忌の案にする" % where)
             elif _norm(quote) in views:
                 warnings.append("%s: 根拠が見立て（確度 推測）の記録だけの推奨ケア。承認の前に、試してよい支え方か確かめる" % where)
+
+
+def _check_new_fields(p, refs, errors, warnings, original=None):
+    """計画 L-イ。新規の欄は、同じ案の事実の引用を根拠に指す。確度を持たせない。引用に無い数字・日付を足さない。"""
+    quotes = {_norm(f.get("quote")): f.get("quote") for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
+    views = {_norm(f.get("quote")) for f in p.get("facts") or [] if isinstance(f.get("quote"), str) and f.get("certainty") == "Inference"}
+    enums = canon.load(SCHEMA)["enums"]
+    for key, spec in NEW_FIELDS.items():
+        if key in p and not isinstance(p[key], list):
+            errors.append("%s: 一覧（[...]）で書く" % key)
+            continue
+        keys = {"quote", spec["required"], *spec["texts"], *spec["dates"], *spec.get("people", ())}
+        for n, item in enumerate(p.get(key) or [], start=1):
+            where = "%s %d" % (key, n)
+            if not isinstance(item, dict):
+                errors.append("%s: オブジェクトでなければならない" % where)
+                continue
+            for k in sorted(set(item) - keys):
+                note = ("確度は根拠の事実のものを引き継ぐ" if k == "certainty"
+                        else "優先度は判断を含むので案に書かない" if k == "priority" else "直さずに止める")
+                errors.append("%s: %s という項目は無い（%s）" % (where, k, note))
+            quote = quotes.get(_norm(item.get("quote")))
+            if quote is None:
+                errors.append("%s: quote は案の事実の引用のどれか（根拠の記録に結ぶ。根拠が案に無ければ書かない）" % where)
+                continue
+            required = item.get(spec["required"])
+            if not isinstance(required, str) or not required.strip():
+                errors.append("%s: 必須の %s が無い" % (where, spec["required"]))
+            elif "enum" in spec and required not in enums[spec["enum"]]:
+                errors.append("%s: %s %r は %s（%s）のどれか（読み替えない）"
+                              % (where, spec["required"], required, spec["enum"], "・".join(enums[spec["enum"]])))
+            for t in spec["texts"]:
+                if t in item and not isinstance(item[t], str):
+                    errors.append("%s: %s は文字列（%r）" % (where, t, item[t]))
+            extra = sorted(set().union(*(_digits(item.get(t)) for t in spec["texts"] if isinstance(item.get(t), str))) - _digits(quote))
+            if extra:
+                errors.append("%s: 原文の引用に無い数字 %s がある（補わない）" % (where, "・".join(extra)))
+            for d in spec["dates"]:
+                if d not in item:
+                    continue
+                fixed, why, note = date_from_quote(item[d], quote, original)
+                if why:
+                    errors.append("%s: %s %s" % (where, d, why))
+                else:
+                    item[d] = fixed
+                    if note:
+                        warnings.append("%s: %s は%s" % (where, d, note))
+            for person in spec.get("people", ()):
+                who = item.get(person)
+                if person in item and not (ids.is_valid_id(who, "PER") or (isinstance(who, str) and who in refs)):
+                    errors.append("%s: %s %r は既にいる人の ID（PER-…）か newPeople の ref（名前で結び付けない。本人は書かない）" % (where, person, who))
+            if _norm(quote) in views:
+                warnings.append("%s: 根拠が見立て（確度 推測）の記録だけ。承認の前に、原文と見比べて確かめる" % where)
 
 
 def _check_support_log(p, original, errors):
@@ -405,7 +614,8 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
                               % (where, f["informantKind"], want_kind, f.get("recordKind")))
             if f.get("certainty") != marked:
                 errors.append("%s: 確度 %r が原文の印（%s）と違う（格上げも格下げもしない）" % (where, f.get("certainty"), marked))
-    _check_involvements(p, estimate, errors)
+    _check_involvements(p, estimate, errors, warnings, original)
+    _check_new_fields(p, refs, errors, warnings, original)
     _check_candidates(p, errors, warnings)
     _check_support_log(p, original, errors)
     _check_relations(p, errors)
@@ -472,6 +682,10 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
             nodes[-1]["properties"]["certainty"] = evidence["properties"]["certainty"]
             if inv.get("howEnded") == "Ongoing":
                 nodes[-1]["properties"]["howEnded"] = "Ongoing"
+            if inv.get("endDate"):
+                nodes[-1]["properties"]["endDate"] = inv["endDate"]
+                if inv.get("_note"):
+                    nodes[-1]["properties"]["note"] = "終了予定日：" + inv["_note"]
         if inv.get("serviceTypeName"):
             nodes[-1]["properties"]["serviceTypeName"] = inv["serviceTypeName"].strip()
         target = inv.get("concerns")
@@ -494,6 +708,17 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
                           "properties": {k: v for k, v in cand.items() if k != "quote"}})
             rels.append({"type": rel, "from": client, "to": ref})
             rels.append({"type": "EVIDENCED_BY", "from": ref, "to": fact_refs[_norm(cand["quote"])]})
+    for key, spec in NEW_FIELDS.items():
+        label, (tie, from_client) = spec["label"], spec["tie"]
+        for n, item in enumerate(p.get(key) or [], start=1):
+            ref = "%s-%d" % (label[0].lower() + label[1:], n)
+            nodes.append({"ref": ref, "label": label, "origin": "AiExtracted",
+                          "properties": {k: v for k, v in item.items() if k not in ("quote", *spec.get("people", ()))}})
+            rels.append({"type": tie, "from": client, "to": ref} if from_client else {"type": tie, "from": ref, "to": client})
+            rels.append({"type": "EVIDENCED_BY", "from": ref, "to": fact_refs[_norm(item["quote"])]})
+            who = item.get("performedBy")
+            if who:
+                rels.append({"type": "PERFORMS", "from": {"label": "Person", "id": who} if who.startswith("PER-") else who, "to": ref})
     log = p.get("supportLog")
     if log is not None:
         nodes.append({"ref": "support-log", "label": "SupportLog", "origin": "AiExtracted",

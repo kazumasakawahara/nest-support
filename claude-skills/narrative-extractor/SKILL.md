@@ -33,7 +33,12 @@ description: 母親・支援者の語り（ナラティブ）、自分の面談�
 11. **面接記録**（訪問・来所・電話・同行・会議・文書のやり取り）は、面接 1 回を `supportLog` 一つにし、聞いた事実・見たことは事実ごとに `facts` に分ける（SEM-REC-04）。`supportLog` の `quote` は接触の一文の事実の引用。同席者は `situation` に役割の名前で書く。次の調整は `nextAction` に置き、事実にしない。`effectiveness` は書かない（効果の判定は職員）。`supportLog` の本文に原文に無い数字を足さない
 12. **新しい人（`newPeople`）は、どれかの事実の `toldBy` か関わりの `concerns` か、続柄（`relation`）に使う。** どこにも使わない人は案に入れない（止まる）
 13. **続柄**（新しい人と本人との続柄。SEMANTICS SEM-REC-06）：原文に続柄が書いてあるときだけ、`newPeople` の人に `relation: {"kind", "quote"}` を書く。推し量らない。`quote` はその続柄が読める事実の引用。確度は書かない（根拠の記録から写す）。書ける値は親族の 8 つ（`Parent`・`Child`・`Spouse`・`Partner`・`Sibling`・`Grandparent`・`Grandchild`・`OtherRelative`）と `PrimaryDoctor`・`Neighbor`。`PrimaryDoctor` は個人の主治医として人を作るときだけ（医療機関の医師は、関わりと機関の側で持つ）。`KeyPerson`・`Helper`・`OtherSupporter` は書かない（判断や役割の評価を含む。`KeyPerson` は職員が決める。書くと止まる）。入口の点検が原文の続柄の語を確かめ、合わなければ止まる。止まったら理由をそのまま示す：続柄を書かない案で出し直せる（その人は本人と結ばれないので、後で結ぶ必要がある）。機関の職員（事業所の生活支援員など）には書ける続柄が無い
-14. 開発と試験では架空の文だけを使う
+14. **手帳・受給者証・診断・本人の希望・親の役割・年金や手当・生活歴**は、それぞれの欄（下の「案の形」）に書く。どれも、まず事実（`facts`）として引用で残し、欄の `quote` にその事実の引用をそのまま書く。確度は書かない。引用に無い数字を足さない。未確定で入り、承認は一つずつ
+15. **日付は、引用に年月日が「日」までひと続きで書かれているときだけ書く**（`YYYY-MM-DD`）。年月までしか無い日付、年の無い日付は書かず、日を職員に聞く。日を補わない。別々の数字を組み合わせて日付を作らない（「11 月 2 級」の 2 を日にしない）。原文で行をまたいでいる年月日、「30 日分」「30 日ごろ」も書かない
+    - 和暦（令和・平成・昭和。元年を含む）の年月日は、西暦に直した値を書く。書き込み受付が同じ換算をして確かめ、換算したことを注意で返す。合わなければ止まる。`R9.3.31` などの略記は書かず、職員に聞く
+    - 例外は一つだけ：引用に年のある「○年○月末まで」「○年○月末日」（西暦か和暦）があるときは、値を `YYYY-MM` と書く。月の末日への換算は書き込み受付が行い、換算したことを注意で返す。自分で末日を書かない（止まる）。「ごろ」が付くもの、年の無いもの、月だけのものは書かない
+16. **職員が後から答えた日付や指定は、職員の言葉のままの補足メモを原文にする。** 職員に「補足メモ（記録者、日付）」の形で書いてもらい、その文をそのまま原文に足して、そこから引用する。職員の答えを言い換えたり、メモを代わりに書いたり、印を足したりしない。職員の判断で決めた日は、メモにそう書いてもらう
+17. 開発と試験では架空の文だけを使う
 
 ## 案の形
 
@@ -44,11 +49,21 @@ description: 母親・支援者の語り（ナラティブ）、自分の面談�
  "newPeople": [{"ref", "relation"?: {"kind", "quote"}}]（任意。役割の名前で呼ぶ人。実名は書かない。relation は本人との続柄）,
  "facts": [{"quote", "text"?, "recordKind", "certainty", "providerCertainty"?（書面のとき）,
             "informantKind", "aboutDate"?, "heardOn"?, "toldBy"?}],
- "involvements": [{"quote", "kind", "orgName"?（引用に書かれた機関の名前）, "serviceTypeName"?（原文のサービスの種類）, "howEnded"?（"Ongoing" だけ。orgName のあるときだけ）, "orgId"?, "concerns"?}]（任意）,
+ "involvements": [{"quote", "kind", "orgName"?（引用に書かれた機関の名前）, "serviceTypeName"?（原文のサービスの種類）, "howEnded"?（"Ongoing" だけ。orgName のあるときだけ）, "endDate"?（終了予定日。orgName のあるときだけ）, "orgId"?, "concerns"?}]（任意）,
  "ngActions": [{"quote", "action", "riskLevel", "reason"?}]（任意。禁忌の候補）,
  "carePreferences": [{"quote", "category", "instruction", "priority"?}]（任意。推奨ケアの候補）,
- "supportLog": {"quote", "date", "contactKind"?, "situation", "action"?, "nextAction"?, "note"?}（任意。面接記録。面接 1 回に一つ）}
+ "supportLog": {"quote", "date", "contactKind"?, "situation", "action"?, "nextAction"?, "note"?}（任意。面接記録。面接 1 回に一つ）,
+ "certificates": [{"quote", "type", "grade"?, "issuedDate"?, "nextRenewalDate"?}]（任意。手帳・受給者証）,
+ "conditions": [{"quote", "name", "diagnosisDate"?}]（任意。診断）,
+ "wishes": [{"quote", "content"}]（任意。本人の希望）,
+ "careRoles": [{"quote", "name", "frequency"?, "note"?, "performedBy"?（担っている人。PER-… か newPeople の ref）}]（任意。親などが担っている役割）,
+ "publicAssistances": [{"quote", "type", "startDate"?, "endDate"?}]（任意。年金・手当）,
+ "lifeHistories": [{"quote", "episode", "era"?}]（任意。生活歴）}
 ```
+
+- 手帳の `type`：`IntellectualDisabilityHandbook`（療育手帳）・`PhysicalDisabilityHandbook`（身体障害者手帳）・`MentalDisabilityHandbook`（精神障害者保健福祉手帳）・`DisabilityServiceRecipientCertificate`（障害福祉サービス受給者証）・`ChildDayServiceRecipientCertificate`（通所受給者証）・`SupportiveMedicalCareCertificate`（自立支援医療受給者証）・`Other`
+- 年金・手当の `type`：`PublicAssistance`（生活保護）・`DisabilityBasicPension`（障害基礎年金）・`DisabilityEmployeesPension`（障害厚生年金）・`SpecialDisabilityAllowance`（特別障害者手当）・`SpecialChildRearingAllowance`（特別児童扶養手当）・`Other`
+- 親の役割に優先度は書かない（判断を含む。職員が決める）
 
 - `recordKind`：`Observation`（職員が見た）・`Interview`（聞いた）・`Notification`・`MeetingMinutes`・`Plan`・`Document`
 - `informantKind`：`Self`（本人）・`Family`・`Agency`・`Neighbor`・`DocumentOnly`
