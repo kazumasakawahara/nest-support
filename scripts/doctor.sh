@@ -29,7 +29,7 @@ SKILLS_DIR="${HOME}/.claude/skills"
 ENV_FILE="${HOME}/.config/nest/neo4j-redesign.env"
 DESKTOP_CONFIG="${HOME}/Library/Application Support/Claude/claude_desktop_config.json"
 OLD_CONTAINERS=(nest-support-neo4j support-db-neo4j)
-NEW_CONTAINERS=(nest-redesign-personal nest-redesign-resource nest-redesign-test)  # test は DB を使う試験の専用（2026-11-12 台帳 G-103）
+NEW_CONTAINERS=(nest-redesign-personal nest-redesign-resource nest-redesign-test nest-redesign-resource-fictional)  # test は DB を使う試験の専用（2026-11-12 台帳 G-103）
 REMOVED_SKILLS=(wamnet-provider-sync livelihood-support)
 
 PASS=0
@@ -75,6 +75,9 @@ for name in "${NEW_CONTAINERS[@]}"; do
     ok "${name}: 127.0.0.1 だけで待ち受けている"
     if [ "${name}" = "nest-redesign-test" ]; then  # ふだんの down では止まらない（2026-11-12 河原さん）
       info "試験用の DB が起きている（使い終わったら stop neo4j-test も打つ。down だけでは止まらない）"
+    fi
+    if [ "${name}" = "nest-redesign-resource-fictional" ]; then  # 架空の 3 事例の通し用（D-1。台帳 G-137）
+      info "架空の資源の DB が起きている（通しが終わったら stop neo4j-resource-fictional を打つ。down だけでは止まらない）"
     fi
   fi
 done
@@ -205,6 +208,15 @@ if [ -f "${DESKTOP_CONFIG}" ]; then
     info "Desktop の設定に nest-gate（書き込み受付）がある"
   else
     info "Desktop の設定に nest-gate（書き込み受付）が無い（uv run python scripts/desktop_config.py add を打つ）"
+  fi
+  # 資源の側の向き先（D-1。台帳 G-137）。架空のままなら、戻し忘れを知らせる
+  if grep -q '"NEST_RESOURCE_TARGET": *"fictional"' "${DESKTOP_CONFIG}"; then
+    warn "資源の側の向き先が架空のまま（架空の 3 事例の通しが終わっていれば uv run python scripts/desktop_config.py public で戻し、Claude Desktop を起動し直す）"
+    if [ -z "$(running_line nest-redesign-resource-fictional)" ]; then
+      info "架空の資源の DB は止まっている（向き先が架空のままだと、機関を引く道具は止まる）"
+    fi
+  else
+    info "資源の側の向き先：公開（公開情報の資源の DB）"
   fi
 else
   info "Desktop の設定が無い（Claude Code だけなら要らない。Claude Desktop を使うなら uv run python scripts/desktop_config.py add を打つ）"

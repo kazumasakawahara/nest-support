@@ -1,0 +1,77 @@
+{
+  "_fictional": "架空の機関の一覧。人物・機関・住所・番号はすべて架空で、実在のものとは関係がない。架空の 3 事例（docs/fixtures/kakuu_*.md）の通しにだけ使う（D-1。台帳 G-137）。入れる先は、架空の機関だけの資源の DB（127.0.0.1:34687）だけ。公開情報の資源の DB には入れない。",
+  "areas": [
+    {
+      "areaCode": "991007",
+      "name": "架空市",
+      "partOf": null
+    },
+    {
+      "areaCode": "991015",
+      "name": "架空市あおば区",
+      "partOf": "991007"
+    },
+    {
+      "areaCode": "991023",
+      "name": "架空市しらさぎ区",
+      "partOf": "991007"
+    },
+    {
+      "areaCode": "991031",
+      "name": "架空市ほたる区",
+      "partOf": "991007"
+    }
+  ],
+  "organizations": [
+    {
+      "orgId": "ORG-0000000000FCT0000000000001",
+      "name": "架空相談室あおば",
+      "kind": "DisabilityConsultationOffice",
+      "area": "架空市あおば区",
+      "address": null,
+      "wamnetOfficeNo": "9930000001",
+      "kaigoOfficeNo": null,
+      "services": [
+        {
+          "serviceTypeName": "計画相談支援",
+          "siteAddress": "架空県架空市あおば区ひばり台（番地なし）"
+        }
+      ]
+    },
+    {
+      "orgId": "ORG-0000000000FCT0000000000002",
+      "name": "架空市しらさぎ区役所 生活保護担当",
+      "kind": "WelfareOffice",
+      "area": "架空市しらさぎ区",
+      "address": "架空県架空市しらさぎ区おおぞら（番地なし）",
+      "wamnetOfficeNo": null,
+      "kaigoOfficeNo": null,
+      "services": []
+    },
+    {
+      "orgId": "ORG-0000000000FCT0000000000003",
+      "name": "架空市しらさぎ区役所 生活保護担当 分室",
+      "kind": "WelfareOffice",
+      "area": "架空市しらさぎ区",
+      "address": "架空県架空市しらさぎ区かもめ台（番地なし）",
+      "wamnetOfficeNo": null,
+      "kaigoOfficeNo": null,
+      "services": []
+    },
+    {
+      "orgId": "ORG-0000000000FCT0000000000004",
+      "name": "架空デザイン工房",
+      "kind": "DisabilityServiceOffice",
+      "area": "架空市ほたる区",
+      "address": null,
+      "wamnetOfficeNo": "9910000002",
+      "kaigoOfficeNo": null,
+      "services": [
+        {
+          "serviceTypeName": "就労継続支援Ｂ型",
+          "siteAddress": "架空県架空市ほたる区せせらぎ（番地なし）"
+        }
+      ]
+    }
+  ]
+}

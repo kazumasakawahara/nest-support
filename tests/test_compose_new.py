@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 COMPOSE = Path(__file__).resolve().parents[1] / "docker-compose.yml"
-FORBIDDEN_PORTS = {"7474", "7475", "7687", "7688", "17474", "17687", "27474", "27687",
+FORBIDDEN_PORTS = {"7474", "7475", "7687", "7688", "17474", "17687", "27474", "27687", "35474", "35687",  # 35xxx：実データの DB（G-117）
                    "47474", "47687", "48687", "39687"}  # 2026-11-12：tsunagu-net の使い捨て・バックアップの試験の使い捨て
 OLD_TRACES = ("neo4j_data", "neo4j_backup", "neo4j_logs", "neo4j_plugins", "neo4j_livelihood", ".quarantine")
 
@@ -45,7 +45,8 @@ def test_project_name_is_separate_from_the_old_one():
 
 def test_two_services_personal_and_resource():
     names = [l.strip()[:-1] for l in _lines() if re.fullmatch(r"  [a-z][a-z0-9-]*:", l)]
-    assert names == ["neo4j-personal", "neo4j-resource", "neo4j-test"]  # 2026-11-12 neo4j-test を足した（台帳 G-103）
+    # 2026-11-12 neo4j-test を足した（台帳 G-103）。2026-12-31 neo4j-resource-fictional を足した（D-1。台帳 G-137）
+    assert names == ["neo4j-personal", "neo4j-resource", "neo4j-test", "neo4j-resource-fictional"]
 
 
 def test_the_test_db_is_in_the_test_profile_on_its_own_ports():
@@ -54,18 +55,20 @@ def test_the_test_db_is_in_the_test_profile_on_its_own_ports():
     assert 'profiles: ["test"]' in block and "container_name: nest-redesign-test" in block
     assert '"127.0.0.1:36474:7474"' in block and '"127.0.0.1:36687:7687"' in block
     assert "${NEST_PERSONAL_PASSWORD:?" in block  # 新しい設定を足さない（中身を読まずに済む）
+    block = block.split("\n  neo4j-resource-fictional:\n", 1)[0]
+    assert "34687" not in block and "34474" not in block
     for other in ("profiles:",):
         assert other not in text.split("\n  neo4j-test:\n", 1)[0]  # 試走と資源の側は profile を持たない
 
 
 def test_ports_listen_on_localhost_only_and_avoid_taken_ports():
     ports = _items("ports")
-    assert len(ports) == 6, ports  # 2026-11-12：試験用の DB の 2 つを足した
+    assert len(ports) == 8, ports  # 2026-11-12：試験用の DB の 2 つを足した。2026-12-31：架空の資源の DB の 2 つを足した
     for p in ports:
         m = re.fullmatch(r"127\.0\.0\.1:(\d+):(7474|7687)", p)
         assert m, p
         assert m.group(1) not in FORBIDDEN_PORTS, p
-    assert len({p.split(":")[1] for p in ports}) == 6
+    assert len({p.split(":")[1] for p in ports}) == 8
 
 
 def test_data_folders_are_new_and_old_traces_are_not_mounted():
@@ -85,14 +88,14 @@ def test_no_apoc_and_no_plugins():
 
 def test_image_is_pinned_by_version_and_digest():
     images = [l.split("image:", 1)[1].strip() for l in _lines() if l.strip().startswith("image:")]
-    assert len(images) == 3 and len(set(images)) == 1  # 2026-11-12：試験用の DB も同じ版
+    assert len(images) == 4 and len(set(images)) == 1  # 2026-11-12：試験用の DB も同じ版
     for img in images:
         assert re.fullmatch(r"neo4j:5\.26\.\d+-community@sha256:[0-9a-f]{64}", img), img
 
 
 def test_passwords_come_from_outside_the_repository():
     auth = [l for l in _lines() if "NEO4J_AUTH" in l]
-    assert len(auth) == 3  # 2026-11-12：試験用の DB は個人の側と同じ NEST_PERSONAL_PASSWORD
+    assert len(auth) == 4  # 2026-12-31：架空の資源の DB は資源の側と同じ NEST_RESOURCE_PASSWORD。 2026-11-12：試験用の DB は個人の側と同じ NEST_PERSONAL_PASSWORD
     for l in auth:
         assert re.search(r"\$\{NEST_[A-Z_]+_PASSWORD:\?", l), l
 
@@ -106,4 +109,4 @@ def test_usage_reporting_is_off_for_both_dbs():
     """2026-11-06（N-33 の試験で見つけた。台帳 G-75）：Neo4j は既定で匿名の利用の情報を Neo4j 社に送る
     （dbms.usage_report.enabled の既定は true。Neo4j Operations Manual）。docs/external-api.md に無い送信なので、二つとも止める"""
     lines = [l.strip() for l in _lines()]
-    assert lines.count('NEO4J_dbms_usage__report_enabled: "false"') == 3  # 2026-11-12：試験用の DB も止める
+    assert lines.count('NEO4J_dbms_usage__report_enabled: "false"') == 4  # 2026-11-12：試験用の DB も止める。2026-12-31：架空の資源の DB も

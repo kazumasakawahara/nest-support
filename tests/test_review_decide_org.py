@@ -64,6 +64,8 @@ def test_deciding_an_involvement_opens_the_resource_side_to_read_names(monkeypat
         yield fake[side]
 
     monkeypatch.setattr(connections, "driver", driver)
+    from nest import resource_target  # 印の確かめは tests/test_resource_target.py で見る（ここでは偽の接続なので通す）
+    monkeypatch.setattr(resource_target, "require", lambda *a, **kw: None)
     monkeypatch.setattr(ap, "approve", lambda *a, **kw: {"ok": True, "shown": [], "selfApproval": False, "relations": []})
     assert _script().main(["approve", "--staff", STAFF, "--id", INV]) == 0
     assert opened == ["personal", "resource"]

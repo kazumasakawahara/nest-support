@@ -122,8 +122,8 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     他の機関の書面（documentKind が ProvisionDocument）は、ここでは書かない。providerChoice（原文の提供元の名前・候補の全部・
     候補の印）が返るので、next のとおりに候補を全部職員に見せて尋ね、職員が選んだ後に choose_provider を呼ぶ。
     候補が無いときは、書かずに止まる。"""
-    from nest import connections
-    with connections.driver("personal") as d, connections.driver("resource") as r:
+    from nest import connections, resource_target
+    with connections.driver("personal") as d, resource_target.driver(d) as r:
         return _submit(d, code, original, proposal, resource_driver=r)
 
 
@@ -135,8 +135,8 @@ def organization_candidates(code: str, involvement_id: str, org_name_in_document
     code は本人の仮名、involvement_id は関わりの ID、org_name_in_document は根拠の記録の引用に書かれた機関の名前。
     返った候補を全部、番号つきで職員に見せて尋ねる。自分で選ばない。おすすめを付けない。候補が一件でも尋ねる。
     selectable が偽の候補は、見分けられないので選べない。職員が選んだ後に link_organization を呼ぶ。"""
-    from nest import connections
-    with connections.driver("personal") as d, connections.driver("resource") as r:
+    from nest import connections, resource_target
+    with connections.driver("personal") as d, resource_target.driver(d) as r:
         return _candidates(d, r, code, involvement_id, org_name_in_document)
 
 
@@ -156,8 +156,8 @@ def link_organization(code: str, involvement_id: str, org_name_in_document: str,
     名前・所在地・見分ける情報が機関 ID と合わなければ、候補の一覧に無ければ、見分けられない候補なら、印が切れていれば、何も書かずに止まる。
     止まったら印は使い切りなので、organization_candidates で候補を引き直す。関わりは未確定のまま結ばれ、確定は職員の承認。
     返り値の summary（仮名・関わり・機関）を職員にそのまま伝える。ok が偽なら何も書いていない。errors をそのまま示す。"""
-    from nest import connections
-    with connections.driver("personal") as d, connections.driver("resource") as r:
+    from nest import connections, resource_target
+    with connections.driver("personal") as d, resource_target.driver(d) as r:
         return _link(d, r, code, involvement_id, org_name_in_document, chosen_org_name, chosen_org_location, chosen_org_detail,
                      chosen_org_id, choice_token)
 

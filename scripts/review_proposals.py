@@ -119,9 +119,13 @@ def _places(resource_driver, org_ids, open_resource=None):
         return ap._org_places(resource_driver, org_ids)
     if open_resource is None:
         return {}
+    from nest import resource_target
     try:
         with open_resource() as r:
             return ap._org_places(r, org_ids)
+    except resource_target.Stop as e:
+        print("（資源の側を読まなかった：%s）" % e)
+        return {}
     except Exception:
         return {}
 
@@ -328,13 +332,17 @@ def main(argv=None, driver=None, resource_driver=None):
         return 1
     if driver is not None:
         return _run(driver, a, resource_driver)
-    from nest import connections
+    from nest import connections, resource_target
     with connections.driver("personal") as d:
         if a.cmd in ("show", "approve", "reject") and label_of(a.id) == "Involvement":  # 機関の名前は資源の側から引く（読むだけ）
-            with connections.driver("resource") as r:
-                return _run(d, a, r)
+            try:  # 資源の側は、二つの DB の架空の印を確かめてから開く（D-1。台帳 G-137）
+                with resource_target.driver(d) as r:
+                    return _run(d, a, r)
+            except resource_target.Stop as e:
+                print("止めた：%s" % e)
+                return 1
         # 書面の記録の提供元の名前と所在地は、要るときだけ資源の側から引く（読むだけ。開けなくても止めない）
-        return _run(d, a, open_resource=lambda: connections.driver("resource"))
+        return _run(d, a, open_resource=lambda: resource_target.driver(d))
 
 
 if __name__ == "__main__":

@@ -336,9 +336,12 @@ def parse(argv):
 def _org(a, driver, resource_driver):
     if driver is not None:
         return org(a, driver, resource_driver)
-    from nest import connections
-    with connections.driver("personal") as d, connections.driver("resource") as r:
-        return org(a, d, r)
+    from nest import connections, resource_target
+    try:  # 資源の側は、二つの DB の架空の印を確かめてから開く（D-1。台帳 G-137）
+        with connections.driver("personal") as d, resource_target.driver(d) as r:
+            return org(a, d, r)
+    except resource_target.Stop as e:
+        raise ps.Stop(str(e)) from None
 
 
 def main(argv=None, driver=None, resource_driver=None):

@@ -40,6 +40,7 @@ This file provides guidance to Claude Code / Claude Desktop when working with th
 | 個人の側（`nest-redesign-personal`） | 本人・家族・支援の記録 | 127.0.0.1:37687 | MCP `nest-personal`：`read_personal_cypher`・`read_quote`・`personal_schema` |
 | 資源の側（`nest-redesign-resource`） | 事業所・窓口・区域・サービスの公開情報 | 127.0.0.1:38687 | MCP `nest-resource`：`read_resource_cypher`・`resource_version` |
 | 試験用（`nest-redesign-test`） | DB を使う試験の架空の残りだけ（試験の始まりに毎回空にする） | 127.0.0.1:36687 | DB を使う試験だけ（`NEST_DB_TARGET=test`）。Claude Desktop の道具・端末の道具は向かない |
+| 架空の資源（`nest-redesign-resource-fictional`） | 架空の機関だけ（架空の 3 事例の通し用。`scripts/load_fictional_resource.py` で人が入れる） | 127.0.0.1:34687 | 向き先を架空にしたとき（`NEST_RESOURCE_TARGET=fictional`）だけ。個人の側と資源の側の両方に架空の印があるときだけ動く（`nest/resource_target.py`） |
 
 - 起動と停止：`docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d` ／ `… down`。`--remove-orphans` は使わない。試験用の DB を起こした場合は、stop neo4j-test も打つ。down だけでは止まらない（`… stop neo4j-test`）
 - 接続の設定のファイル（`~/.config/nest/neo4j-redesign.env`）の中身は読まない・表示しない
@@ -138,7 +139,7 @@ NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q   # DB を使う試験（試
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test
 ```
 
-DB を使う試験は試験用の DB だけで流す（2026-11-12 河原さん。台帳 G-103）。接続してよいのは 37687（試走）・38687（資源）・36687（試験用）だけ。起動の前に前の DB が動いていないことを `docker ps` で確かめ、起動の後に 127.0.0.1 だけで待ち受けていることを確かめる。試験用の DB を空にするのは試験の始まり（`tests/conftest.py`）だけで、試験用の印（`NestTestDbProbe`）が無ければ止まる。
+DB を使う試験は試験用の DB だけで流す（2026-11-12 河原さん。台帳 G-103）。接続してよいのは 37687（試走）・38687（資源）・36687（試験用）と、D-1 の通しと試験に限って 34687（架空の資源。2026-12-31 河原さん。台帳 G-137・G-138）だけ。35687・35474 は実データの DB の番号（台帳 G-117）で、つながない。起動の前に前の DB が動いていないことを `docker ps` で確かめ、起動の後に 127.0.0.1 だけで待ち受けていることを確かめる。試験用の DB を空にするのは試験の始まり（`tests/conftest.py`）だけで、試験用の印（`NestTestDbProbe`）が無ければ止まる。
 
 ---
 
