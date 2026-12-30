@@ -21,7 +21,8 @@ class Places:
 
     def execute_query(self, query, params=None, **kw):
         class Out:
-            records = [{"orgId": o, "name": n, "areas": a} for o, (n, a) in self.places.items() if o in (params or {}).get("ids", [])]
+            records = [{"orgId": o, "name": v[0], "areas": v[1], "address": v[2] if len(v) > 2 else None}
+                       for o, v in self.places.items() if o in (params or {}).get("ids", [])]
         return Out()
 
 
@@ -31,8 +32,9 @@ def _driver(providers=(ORG,), rows=()):
     return d
 
 
-PLACES = {ORG: ("架空市しらさぎ区役所 生活保護担当（架空）", ["架空市しらさぎ区"])}
-LINE = "提供元（職員が選んだ機関）：架空市しらさぎ区役所 生活保護担当（架空）・所在地 架空市しらさぎ区（%s）" % ORG
+ADDRESS = "架空市しらさぎ区架空町 1-1（架空）"
+PLACES = {ORG: ("架空市しらさぎ区役所 生活保護担当（架空）", ["架空市しらさぎ区"], ADDRESS)}
+LINE = "提供元（職員が選んだ機関）：架空市しらさぎ区役所 生活保護担当（架空）・所在地 %s（%s）" % (ADDRESS, ORG)
 NOT_HELD = "原文の提供元の名前：DB に持っていない。原文で確かめる"
 
 
@@ -63,7 +65,7 @@ def test_list_adds_the_chosen_provider_to_a_document_record(capsys):
     assert _script().main(["list"], driver=_driver(rows=rows), resource_driver=Places(PLACES)) == 0
     lines = capsys.readouterr().out.splitlines()
     (doc,) = [l for l in lines if l.startswith(REC)]
-    assert "提供元 架空市しらさぎ区役所 生活保護担当（架空）・所在地 架空市しらさぎ区" in doc
+    assert "提供元 架空市しらさぎ区役所 生活保護担当（架空）・所在地 %s" % ADDRESS in doc
     (own,) = [l for l in lines if l.startswith("REC-01BBBB")]
     assert "提供元" not in own
 
@@ -97,6 +99,7 @@ def test_review_items_carry_the_provider_of_a_document_record():
 def test_org_places_read_the_name_and_the_areas():
     from nest.gate import approve as ap
     assert ap._org_places(Places(PLACES), [ORG]) == {
-        ORG: {"name": "架空市しらさぎ区役所 生活保護担当（架空）", "location": "架空市しらさぎ区"}}
-    assert ap._org_places(Places({ORG: ("架空の役所（架空）", [])}), [ORG])[ORG]["location"] == "所在地の登録なし"
+        ORG: {"name": "架空市しらさぎ区役所 生活保護担当（架空）", "location": ADDRESS}}, "住所があれば住所を出す"
+    assert ap._org_places(Places({ORG: ("架空の役所（架空）", ["架空市しらさぎ区"])}), [ORG])[ORG]["location"] == "架空市しらさぎ区（住所の登録なし）"
+    assert ap._org_places(Places({ORG: ("架空の役所（架空）", [])}), [ORG])[ORG]["location"] == "区域の登録なし（住所の登録なし）"
     assert ap._org_places(None, [ORG]) == {}

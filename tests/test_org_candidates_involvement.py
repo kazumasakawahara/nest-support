@@ -10,9 +10,9 @@ import pytest
 from nest import org_candidates as oc
 
 ROWS = [{"orgId": "ORG-B", "name": "つばさ（い）", "kind": "DisabilityServiceOffice", "matchedBy": "name",
-         "areas": ["北九州市小倉北区"], "services": ["生活介護", "就労継続支援B型"]},
+         "areas": ["北九州市小倉北区"], "address": "架空の住所 1-1", "services": ["生活介護", "就労継続支援B型"]},
         {"orgId": "ORG-A", "name": "つばさ（ろ）", "kind": "CareServiceOffice", "matchedBy": "alias",
-         "areas": [], "services": []}]
+         "areas": [], "address": None, "services": []}]
 
 
 class _Driver:
@@ -42,8 +42,8 @@ def test_each_candidate_carries_its_city_and_service_types():
     out = oc.for_involvement(_Driver(ROWS), "つばさ")
     first, second = out["candidates"]
     assert first == {"orgId": "ORG-B", "name": "つばさ（い）", "kind": "DisabilityServiceOffice", "matchedBy": "name",
-                     "areas": ["北九州市小倉北区"], "serviceTypes": ["就労継続支援B型", "生活介護"]}
-    assert second["areas"] == [] and second["serviceTypes"] == []
+                     "areas": ["北九州市小倉北区"], "address": "架空の住所 1-1", "serviceTypes": ["就労継続支援B型", "生活介護"]}  # 2026-12-30：住所を足した
+    assert second["areas"] == [] and second["serviceTypes"] == [] and second["address"] is None
     assert out["query"] == "つばさ" and out["truncated"] is False
 
 

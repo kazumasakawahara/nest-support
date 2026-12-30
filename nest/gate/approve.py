@@ -228,7 +228,7 @@ RECORD_PROVIDERS = """MATCH (:Record {recordId: $id})-[:PROVIDED_BY]->(o:Organiz
 RETURN o.orgId AS orgId ORDER BY orgId"""
 ORG_PLACES = """MATCH (o:Organization) WHERE o.orgId IN $ids
 OPTIONAL MATCH (o)-[:LOCATED_IN]->(a:Area)
-RETURN o.orgId AS orgId, o.name AS name, collect(DISTINCT a.name) AS areas"""
+RETURN o.orgId AS orgId, o.name AS name, o.address AS address, collect(DISTINCT a.name) AS areas"""
 NAME_NOT_HELD = "DB に持っていない。原文で確かめる"
 
 
@@ -238,7 +238,7 @@ def _org_places(resource_driver, org_ids):
         return {}
     from nest import org_candidates
     rows = resource_driver.execute_query(ORG_PLACES, {"ids": sorted(org_ids)}).records
-    return {r["orgId"]: {"name": r["name"], "location": org_candidates.location(r["areas"])} for r in rows}
+    return {r["orgId"]: {"name": r["name"], "location": org_candidates.location(r["areas"], r["address"])} for r in rows}
 
 
 def provider_content(org_ids, places):

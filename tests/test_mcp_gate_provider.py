@@ -8,7 +8,7 @@ import inspect
 
 from nest import org_candidates
 from tests import test_mcp_gate as base
-from tests.test_provider_choice import C1, C2, CODE, NAME, _b3, _proposal
+from tests.test_provider_choice import C1, C2, CODE, LOC1, NAME, _b3, _proposal
 
 
 def _mcp():
@@ -68,9 +68,9 @@ def test_choosing_writes_pending_and_reads_back_the_names(sent, monkeypatch):
     _candidates(monkeypatch)
     m = _mcp()
     token = m._submit(base.FakeDriver(), CODE, _b3(), _proposal(), resource_driver=object())["providerChoice"]["choiceToken"]
-    out = m._choose(base.FakeDriver(), CODE, NAME, C1["name"], "架空市しらさぎ区", C1["orgId"], token)
+    out = m._choose(base.FakeDriver(), CODE, NAME, C1["name"], LOC1, C1["orgId"], token)
     assert out["ok"] and out["pending"] == 2 and len(sent) == 1
-    for word in (CODE, NAME, C1["name"], "架空市しらさぎ区", "未確定"):
+    for word in (CODE, NAME, C1["name"], LOC1, "未確定"):
         assert word in out["summary"], word
 
 
@@ -78,9 +78,17 @@ def test_a_wrong_name_writes_nothing_and_says_to_start_over(sent, monkeypatch):
     _candidates(monkeypatch)
     m = _mcp()
     token = m._submit(base.FakeDriver(), CODE, _b3(), _proposal(), resource_driver=object())["providerChoice"]["choiceToken"]
-    out = m._choose(base.FakeDriver(), CODE, NAME, C2["name"], "架空市しらさぎ区", C1["orgId"], token)
+    out = m._choose(base.FakeDriver(), CODE, NAME, C2["name"], LOC1, C1["orgId"], token)
     assert not out["ok"] and sent == [] and out["pending"] == 0
     assert "何も入れていない" in out["summary"] and "submit_proposal" in out["next"]
 
 
 sent = base.sent
+
+
+def test_twins_only_tells_to_show_them_and_not_to_decide(sent, monkeypatch):
+    twin = dict(C1, orgId="ORG-01HPPPPPPPPPPPPPPPPPPPPPP9")
+    _candidates(monkeypatch, found=(C1, twin))
+    out = _mcp()._submit(base.FakeDriver(), CODE, _b3(), _proposal(), resource_driver=object())
+    assert not out["ok"] and sent == [] and out["providerChoice"]["choiceToken"] is None
+    assert "見分けられない" in out["next"] and "choose_provider" not in out["next"]

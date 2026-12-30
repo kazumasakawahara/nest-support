@@ -7,6 +7,8 @@
 - 候補の印：その書面（原文と案）と候補の一覧に結び付けた、推測できない文字列。一度だけ、短い時間（VALID_SECONDS）だけ有効。
   使えば、通っても止まっても捨てる。書面と候補の控えは、このプロセスのメモリにだけ置く（DB にもファイルにも置かない）。
   受付を起動し直すと消える（一段目からやり直す）
+- 所在地は住所（資源の側の Organization.address）。無ければ区域の名前と「住所の登録なし」。名前も所在地も同じ候補は、
+  見分けられないことを示し、選べない（org_candidates.shown。2026-12-30 河原さん。台帳 G-133）
 - 二段目の引数に、原文の提供元の名前・選んだ機関の名前・所在地を読める文字で受ける（Claude Desktop の可否の窓に出すため）。
   名前・所在地が機関 ID と合わなければ止める。候補の一覧に無い機関は通さない
 - 限界：機関を選んで渡すのは Claude のまま。職員が可否の窓を読まずに許可すると通る。この道具を「常に許可」にしない
@@ -49,12 +51,6 @@ def _same(a, b):
     return norm(a) is not None and norm(a) == norm(b)
 
 
-def _shown(candidates):
-    return [{"number": n, "orgId": c["orgId"], "name": c["name"], "kind": c["kind"],
-             "location": org_candidates.location(c.get("areas")), "serviceTypes": list(c.get("serviceTypes") or [])}
-            for n, c in enumerate(candidates, start=1)]
-
-
 def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.time, store=STORE):
     """一段目。返り値はいつも ok が偽（何も書いていない）。候補があれば stage は choice で、providerChoice
     （providerName・candidates・choiceToken・validSeconds）が付く。"""
@@ -73,7 +69,10 @@ def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.
     if errors:  # 選ぶ前に、ほかの理由で止まる案は候補を引かない
         return _stop("intake", errors, checked["warnings"])
     name = proposal["providerName"]
-    found = org_candidates.for_involvement(resource_driver, name)
+    try:
+        found = org_candidates.for_involvement(resource_driver, name)
+    except ValueError as e:  # 名前が短すぎるなど、候補を引けない名前（2026-12-30 河原さん）
+        return _stop("intake", ["提供元の名前「%s」では候補を引けない：%s。原文に書かれた名前をそのまま書く" % (name, e)], checked["warnings"])
     if not found["candidates"]:
         return _stop("choice", ["提供元「%s」の候補が無い。何も書いていない（機関を選ばずに書面は入れない）" % name], checked["warnings"])
     if found["truncated"]:
@@ -81,8 +80,12 @@ def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.
                      checked["warnings"])
     current = now()
     store.sweep(current)
+    shown = org_candidates.shown(found["candidates"])
+    if not any(c["selectable"] for c in shown):  # 候補はあるが、どれも見分けられない。印を出さない
+        out = _stop("choice", ["提供元「%s」の候補は、名前も所在地も同じで見分けられない。何も書いていない" % name], checked["warnings"])
+        out["providerChoice"] = {"providerName": name, "candidates": shown, "choiceToken": None, "validSeconds": 0}
+        return out
     token = secrets.token_urlsafe(24)
-    shown = _shown(found["candidates"])
     store[token] = {"staff": staff_id, "code": code, "original": original, "proposal": proposal, "providerName": name,
                     "candidates": shown, "expires": current + VALID_SECONDS}
     out = _stop("choice", ["提供元の機関を職員が選ぶまで、何も書いていない"], checked["warnings"])
@@ -108,6 +111,8 @@ def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_
     chosen = next((c for c in entry["candidates"] if c["orgId"] == org_id), None)
     if chosen is None:
         errors.append("機関 ID %r は候補の一覧に無い（候補の中から職員が選んだ機関だけを通す）" % (org_id,))
+    elif not chosen["selectable"]:
+        errors.append("機関 ID %s は、名前も所在地も同じ機関がほかにあり、見分けられない。選べない" % org_id)
     else:
         if not _same(org_name, chosen["name"]):
             errors.append("選んだ機関の名前が、機関 ID %s の名前（%s）と合わない" % (org_id, chosen["name"]))

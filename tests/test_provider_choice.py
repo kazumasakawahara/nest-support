@@ -28,10 +28,11 @@ ORG9 = "ORG-01HPPPPPPPPPPPPPPPPPPPPPP9"
 NAME = "架空市しらさぎ区役所 生活保護担当"
 QUOTE = "本人からの申請により、2026 年 12 月 1 日付で生活保護を開始する。"
 C1 = {"orgId": ORG1, "name": "架空市しらさぎ区役所 生活保護担当（架空）", "kind": "Government", "matchedBy": "name",
-      "areas": ["架空市しらさぎ区"], "serviceTypes": []}
+      "areas": ["架空市しらさぎ区"], "address": "架空市しらさぎ区架空町 1-1（架空）", "serviceTypes": []}
+LOC1 = "架空市しらさぎ区架空町 1-1（架空）"
 C2 = {"orgId": ORG2, "name": "架空市しらさぎ区役所 生活保護担当 第二（架空）", "kind": "Government", "matchedBy": "name",
-      "areas": [], "serviceTypes": []}
-NO_AREA = "所在地の登録なし"
+      "areas": [], "address": None, "serviceTypes": []}
+NO_AREA = "区域の登録なし（住所の登録なし）"
 
 
 def _b3():
@@ -86,7 +87,7 @@ def env(monkeypatch):
 
         def confirm(self, token, staff=STAFF, code=CODE, provider_name=NAME, org=C1, **over):
             args = {"org_id": org["orgId"], "org_name": org["name"],
-                    "org_location": org_candidates.location(org["areas"])}
+                    "org_location": org_candidates.location(org["areas"], org.get("address"))}
             args.update(over)
             return pc.confirm(FakeDriver(), staff, code, token, provider_name, now=self.clock, store=self.store, **args)
 
@@ -114,7 +115,7 @@ def test_offering_b3_writes_nothing_and_returns_every_candidate_with_a_token(env
     ch = out["providerChoice"]
     assert ch["providerName"] == NAME and env.asked == [NAME]
     assert [(c["number"], c["orgId"], c["name"], c["location"]) for c in ch["candidates"]] == [
-        (1, ORG1, C1["name"], "架空市しらさぎ区"), (2, ORG2, C2["name"], NO_AREA)]
+        (1, ORG1, C1["name"], LOC1), (2, ORG2, C2["name"], NO_AREA)]
     assert isinstance(ch["choiceToken"], str) and len(ch["choiceToken"]) >= 20
     assert 0 < ch["validSeconds"] <= 600, "短い時間だけ有効"
 
@@ -122,7 +123,7 @@ def test_offering_b3_writes_nothing_and_returns_every_candidate_with_a_token(env
 def test_no_candidate_is_marked_as_recommended(env):
     ch = env.offer()["providerChoice"]
     for c in ch["candidates"]:
-        assert set(c) == {"number", "orgId", "name", "kind", "location", "serviceTypes"}, "おすすめ・一致の強さを返さない"
+        assert set(c) == {"number", "orgId", "name", "kind", "location", "serviceTypes", "selectable"}, "おすすめ・一致の強さを返さない"
     assert not {"chosen", "recommended", "best"} & set(ch)
 
 
@@ -192,7 +193,7 @@ def test_b3_goes_in_as_pending_with_two_step_certainty(env):
     assert org["properties"] == {"orgId": ORG1}
     assert {"type": "PROVIDED_BY", "from": "fact-1", "to": org["ref"]} in req["relationships"]
     assert out["pending"] == 2 and out["counts"] == {"Record": 1, "PublicAssistance": 1}
-    assert out["provider"] == {"providerName": NAME, "orgId": ORG1, "name": C1["name"], "location": "架空市しらさぎ区"}
+    assert out["provider"] == {"providerName": NAME, "orgId": ORG1, "name": C1["name"], "location": LOC1}
 
 
 def test_the_second_candidate_can_be_chosen(env):
@@ -329,3 +330,72 @@ def test_an_unmarked_opinion_is_not_confirmed(env):
 def test_the_receiving_side_is_never_confirmed(mark):
     from nest.gate import intake
     assert intake.receiver_certainty(mark) != "Confirmed"
+
+
+# ---- 2026-12-30 の直し（河原さん。台帳 G-133）：所在地に住所を出す。見分けられない候補は選べない。1 字の名前 ----
+
+def test_the_location_is_the_address_or_the_area_with_a_note():
+    loc = org_candidates.location
+    assert loc(["架空市しらさぎ区"], "架空市しらさぎ区架空町 1-1") == "架空市しらさぎ区架空町 1-1"
+    assert loc(["架空市しらさぎ区"], None) == "架空市しらさぎ区（住所の登録なし）"
+    assert loc(["架空市しらさぎ区"], "  ") == "架空市しらさぎ区（住所の登録なし）"
+    assert loc([], None) == "区域の登録なし（住所の登録なし）"
+
+
+TWIN_A = dict(C1, orgId=ORG1)
+TWIN_B = dict(C1, orgId=ORG9)  # 名前も住所も同じ、別の機関
+
+
+def test_candidates_with_the_same_name_and_location_are_shown_but_cannot_be_chosen(env):
+    env.candidates = [TWIN_A, TWIN_B, C2]
+    ch = env.offer()["providerChoice"]
+    assert [(c["orgId"], c["selectable"]) for c in ch["candidates"]] == [(ORG1, False), (ORG9, False), (ORG2, True)]
+    for c in ch["candidates"][:2]:
+        assert "見分けられない" in c["note"]
+    assert "note" not in ch["candidates"][2]
+    out = env.confirm(ch["choiceToken"], org=TWIN_A)
+    assert not out["ok"] and env.sent == []
+    assert any("見分けられない" in e for e in out["errors"]), out["errors"]
+
+
+def test_the_distinguishable_one_among_twins_can_still_be_chosen(env):
+    env.candidates = [TWIN_A, TWIN_B, C2]
+    token = env.offer()["providerChoice"]["choiceToken"]
+    assert env.confirm(token, org=C2)["ok"]
+
+
+def test_when_no_candidate_can_be_told_apart_there_is_no_token(env):
+    env.candidates = [TWIN_A, TWIN_B]
+    out = env.offer()
+    assert not out["ok"] and out["stage"] == "choice" and env.sent == []
+    assert out["providerChoice"]["choiceToken"] is None
+    assert len(out["providerChoice"]["candidates"]) == 2, "見分けられないことを職員に示す"
+    assert any("見分けられない" in e for e in out["errors"]), out["errors"]
+
+
+def test_same_name_with_different_addresses_can_be_told_apart(env):
+    env.candidates = [C1, dict(C1, orgId=ORG9, address="架空市しらさぎ区架空町 2-2（架空）")]
+    ch = env.offer()["providerChoice"]
+    assert [c["selectable"] for c in ch["candidates"]] == [True, True]
+
+
+def test_same_name_and_area_without_addresses_cannot_be_told_apart(env):
+    a = dict(C1, address=None)
+    env.candidates = [a, dict(a, orgId=ORG9)]
+    ch = env.offer()["providerChoice"]
+    assert [c["selectable"] for c in ch["candidates"]] == [False, False]
+    assert ch["candidates"][0]["location"] == "架空市しらさぎ区（住所の登録なし）"
+
+
+def test_a_one_letter_provider_name_stops_with_a_reason(env, monkeypatch):
+    def real_rule(driver, name, **kw):
+        org_candidates._key(name)  # 実物と同じ：短すぎる名前は ValueError
+        raise AssertionError("ここには来ない")
+    monkeypatch.setattr(org_candidates, "for_involvement", real_rule)
+    original = "区からの文書（2026-12-01）\n本人は 2026 年 11 月 1 日に来所した。【確認済み】\n"
+    p = _proposal(providerName="区", facts=[{"quote": "本人は 2026 年 11 月 1 日に来所した。", "recordKind": "Document",
+                                            "certainty": "Hearsay", "providerCertainty": "Confirmed", "informantKind": "DocumentOnly"}])
+    del p["publicAssistances"]
+    out = env.offer(p, original)
+    assert not out["ok"] and "providerChoice" not in out and env.sent == []
+    assert any("短すぎる" in e for e in out["errors"]), out["errors"]

@@ -31,10 +31,13 @@ CHOOSE = ("orgChoices の関わりごとに、候補を番号つきで職員に�
           "自分で選ばない（候補が一件でも尋ねる）。選ばれたら link_organization で結ぶ。「無い」と言われたら結ばない（機関未確定のまま）")
 
 CHOOSE_PROVIDER = ("書面は何も書いていない。providerChoice の候補を全部、番号つきで職員に見せ（名前・種類・所在地・サービスの種類）、"
+                   "selectable が偽の候補は「見分けられないので選べない」と添え、"
                    "原文の提供元の名前と並べて、どれかを尋ねる。自分で選ばない。おすすめを付けない。候補が一件でも尋ねる。"
                    "職員が会話で選んだ後にだけ、choose_provider を呼ぶ（印は一度だけ、%d 秒だけ有効）。"
                    "「無い」「分からない」と言われたら呼ばない（書面は入れない）" % provider_choice.VALID_SECONDS)
 NO_PROVIDER = "何も書いていない。候補を作らない・似た名前で代えない。職員に伝え、資源の側にその機関があるかを管理者に確かめてもらう"
+TWINS = ("何も書いていない。候補は、名前も所在地も同じで見分けられない。候補を職員に見せて、見分けられないことを伝える。"
+         "どれかに決めない。管理者に資源の側を確かめてもらう")
 CHOOSE_AGAIN = "何も書いていない。印は使い切った。submit_proposal からやり直し、候補を職員に見せ直す（理由を読み替えて通さない）"
 
 server = MCPServer("nest-gate")
@@ -57,7 +60,9 @@ def _submit(driver, code, original, proposal_, resource_driver=None):
     mcp_guard.require_personal_allowed(driver)
     if isinstance(proposal_, dict) and proposal_.get("documentKind") == "ProvisionDocument":  # 書面：候補と印を返すだけ（L-ウ）
         out = provider_choice.offer(driver, resource_driver, staff_id(), code, original, proposal_)
-        nxt = CHOOSE_PROVIDER if "providerChoice" in out else NO_PROVIDER if out["stage"] == "choice" else AGAIN
+        choice = out.get("providerChoice")
+        nxt = (CHOOSE_PROVIDER if choice and choice["choiceToken"] else TWINS if choice
+               else NO_PROVIDER if out["stage"] == "choice" else AGAIN)
         return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=nxt)
     out = proposal.submit(driver, staff_id(), code, original, proposal_, resource_driver=resource_driver)
     if out["ok"]:
