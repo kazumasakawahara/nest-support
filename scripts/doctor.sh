@@ -82,7 +82,7 @@ done
 echo ""
 echo "[3] 接続の設定のファイル（中身は読まない）"
 if [ -f "${ENV_FILE}" ]; then
-  mode="$(stat -f %Lp "${ENV_FILE}" 2>/dev/null || stat -c %a "${ENV_FILE}" 2>/dev/null)"
+  mode="$(stat -c %a "${ENV_FILE}" 2>/dev/null || stat -f %Lp "${ENV_FILE}" 2>/dev/null)"
   if [ "${mode}" = "600" ]; then
     ok "~/.config/nest/neo4j-redesign.env: 権限 600"
   else
@@ -97,7 +97,7 @@ for name in field-ui-staff.json external-api-record.json external-api-features.j
   if [ -L "${f}" ]; then
     fail "~/.config/nest/${name} がリンク（実体のファイルにする）"
   elif [ -f "${f}" ]; then
-    mode="$(stat -f %Lp "${f}" 2>/dev/null || stat -c %a "${f}" 2>/dev/null)"
+    mode="$(stat -c %a "${f}" 2>/dev/null || stat -f %Lp "${f}" 2>/dev/null)"
     if [ "${mode}" = "600" ]; then ok "~/.config/nest/${name}: 権限 600"; else fail "~/.config/nest/${name} の権限が ${mode}（600 にする: chmod 600）"; fi
   else
     warn "~/.config/nest/${name} が無い（新しい Mac なら使うときに作る。設定済みの Mac なら壊れている印）"
@@ -158,7 +158,7 @@ echo ""
 echo "[8] バックアップの置き場所（~/nest-backup/。要配慮個人情報の写し。N-33）"
 BACKUP_DIR="${HOME}/nest-backup"
 if [ -d "${BACKUP_DIR}" ]; then
-  bmode="$(stat -f %Lp "${BACKUP_DIR}" 2>/dev/null || stat -c %a "${BACKUP_DIR}" 2>/dev/null)"
+  bmode="$(stat -c %a "${BACKUP_DIR}" 2>/dev/null || stat -f %Lp "${BACKUP_DIR}" 2>/dev/null)"
   if [ "${bmode}" = "700" ]; then ok "~/nest-backup: 権限 700"; else fail "~/nest-backup の権限が ${bmode}（700 にする: chmod 700 ~/nest-backup）"; fi
   if tmutil isexcluded "${BACKUP_DIR}" 2>/dev/null | grep -q "\[Excluded\]"; then
     ok "~/nest-backup: Time Machine の対象外"
@@ -174,7 +174,7 @@ echo "[9] 音声の置き場所（nest_voice_data/。field-ui の録音。N-37�
 # NEST_VOICE_DIR は試験のときだけ使う（tests/test_doctor.py）
 VOICE_DIR="${NEST_VOICE_DIR:-${PROJECT_DIR}/nest_voice_data}"
 if [ -d "${VOICE_DIR}" ]; then
-  vmode="$(stat -f %Lp "${VOICE_DIR}" 2>/dev/null || stat -c %a "${VOICE_DIR}" 2>/dev/null)"
+  vmode="$(stat -c %a "${VOICE_DIR}" 2>/dev/null || stat -f %Lp "${VOICE_DIR}" 2>/dev/null)"
   if [ "${vmode}" = "700" ]; then ok "nest_voice_data: 権限 700"; else fail "nest_voice_data の権限が ${vmode}（700 にする: chmod 700 \"${VOICE_DIR}\"）"; fi
   if tmutil isexcluded "${VOICE_DIR}" 2>/dev/null | grep -q "\[Excluded\]"; then
     ok "nest_voice_data: Time Machine の対象外"
@@ -182,8 +182,8 @@ if [ -d "${VOICE_DIR}" ]; then
     fail "nest_voice_data が Time Machine の対象（tmutil addexclusion \"${VOICE_DIR}\"）"
   fi
   # 音声の名前は「64 桁の 16 進 ＋ 音声の拡張子」（nest/voice.py の NAME と同じ）
-  old="$(find -E "${VOICE_DIR}" -maxdepth 1 -type f -mtime +30 \
-    -regex '.*/[0-9a-f]{64}\.(webm|ogg|oga|mp3|m4a|mp4|wav|aac|flac)' 2>/dev/null | wc -l | tr -d ' ')"
+  old="$(find "${VOICE_DIR}" -maxdepth 1 -type f -mtime +30 2>/dev/null \
+    | grep -E '/[0-9a-f]{64}\.(webm|ogg|oga|mp3|m4a|mp4|wav|aac|flac)$' | wc -l | tr -d ' ')"
   if [ "${old}" = "0" ]; then
     ok "nest_voice_data: 30 日を過ぎた音声は無い"
   else
@@ -217,7 +217,7 @@ for name in nest-private nest-intake; do
   if [ -L "${PSEUDO_DIR}" ]; then
     fail "~/${name} がリンク（本物のフォルダにする）"
   elif [ -d "${PSEUDO_DIR}" ]; then
-    pmode="$(stat -f %Lp "${PSEUDO_DIR}" 2>/dev/null || stat -c %a "${PSEUDO_DIR}" 2>/dev/null)"
+    pmode="$(stat -c %a "${PSEUDO_DIR}" 2>/dev/null || stat -f %Lp "${PSEUDO_DIR}" 2>/dev/null)"
     if [ "${pmode}" != "700" ]; then
       fail "~/${name} の権限が ${pmode}（700 にする: chmod 700 ~/${name}）"
     else
