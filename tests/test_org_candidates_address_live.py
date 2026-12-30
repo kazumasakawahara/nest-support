@@ -138,11 +138,15 @@ def test_for_involvement_agrees_with_the_whole_count(resource, everything):
     assert wrong == 0, "同じ機関の数が全体の数え方と合わない候補が %d 件（%d 件中）" % (wrong, checked)
 
 
-def test_no_location_repeats_a_ward(everything, capsys):
-    """全機関の所在地を組み立て、区の名前が二重になるものが 0 件であること（2026-12-31 河原さん。台帳 G-136。件数だけ）"""
+def test_the_display_does_not_make_a_doubled_ward(everything, capsys):
+    """全機関の所在地を組み立て、元の住所に二重が無いのに、表示で区の名前が二重になったものが 0 件であること。
+    公開情報の住所にもともとある二重（「○○区役所内」など）は直さない。件数だけを出す（2026-12-31 河原さん。台帳 G-137）"""
     from nest import org_candidates as oc
-    doubled = sum(1 for c in everything if oc.doubled_wards(oc.place(c)) > 0)
+    counts = [oc.ward_doubles(c) for c in everything]
+    source = sum(1 for a, b in counts if a > 0)
+    made = sum(1 for a, b in counts if b > 0)
     with capsys.disabled():
-        print("\n[所在地] 有効な機関 %d 件。区の名前が二重になる所在地 %d 件" % (len(everything), doubled))
+        print("\n[所在地] 有効な機関 %d 件。元の住所に区の名前の二重がある機関 %d 件（直さない）。表示を作るときに二重になった機関 %d 件"
+              % (len(everything), source, made))
     assert len(everything) > 0, "機関を一件も読めなかった"
-    assert doubled == 0, "区の名前が二重になる所在地が %d 件" % doubled
+    assert made == 0, "表示を作るときに区の名前が二重になった機関が %d 件" % made

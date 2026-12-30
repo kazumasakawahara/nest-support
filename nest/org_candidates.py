@@ -150,7 +150,9 @@ def _with_area(address, areas):
     - 判定は、市・町・村の字の有無ではなく、区域の市町村名が住所に入っているかで行う（「大手町」などの町名に引かれない）
     - 頭の郵便番号と県名は、除いてから比べる（表示には残す）
     - 住所が区域の区の名前で始まるときは、市の名前だけを足す（区の名前を二度書かない）
+    - 住所が「市の名前から市の字を除いた形＋区域の区」で始まるときは、市の字の抜けとみて、市の名前に直す（二度書かない）
     - 住所の区と、区域の区が違うときは、何も付けず、住所をそのまま出す
+    - 限界：住所が区域と違う市で始まる機関には、区域の名前が誤って前に付く（今の資源の側には該当が無い。台帳 G-137）
     - 区域が二つ以上で、どの区とも重ならないときは、区域の名前を「・」でつないで前に置く"""
     names = [_clean(x) for x in sorted(x for x in areas or [] if x)]
     if not names:
@@ -162,17 +164,38 @@ def _with_area(address, areas):
     for city, ward, bare in parts:
         if ward and core.startswith(ward):
             return head + (city or "") + core
-    if LEADING_WARD.match(core) and any(ward for city, ward, bare in parts):
+    stems = sorted({city[:-1] for city, ward, bare in parts if city and ward and len(city) > 1}, key=len, reverse=True)
+    for city, ward, bare in parts:  # 「北九州若松区…」のように「市」が抜けた住所は、市の抜けとみて市の名前に直す（台帳 G-137）
+        if city and ward and len(city) > 1 and core.startswith(city[:-1] + ward):
+            return head + city + core[len(city) - 1:]
+    rest = next((core[len(x):] for x in stems if core.startswith(x)), core)
+    if any(ward for city, ward, bare in parts) and (LEADING_WARD.match(core) or LEADING_WARD.match(rest)):
         return address
     if len(names) > 1:
         return "%s %s" % ("・".join(names), address)
     return head + names[0] + core
 
 
-def doubled_wards(shown):
-    """所在地の表示のうち、一つの住所の中で区の名前が二度出るものの数（実際の資源の側の試験が、件数だけを見るのに使う）。"""
-    pieces = shown[len(SITE_HEAD):].split("、") if shown.startswith(SITE_HEAD) else [shown]
-    return sum(1 for x in pieces if re.search(r"(.{2}区).*\1", x))
+def _doubled(address):
+    return bool(re.search(r"(.{2}区).*\1", address))
+
+
+def _addresses(c):
+    """所在地のもとになる住所（表記の揺れをそろえた後）と、その表示の組。location と同じ順で選ぶ。"""
+    address = c.get("address")
+    if isinstance(address, str) and address.strip():
+        return [(address.strip(), _with_area(address.strip(), c.get("areas")))]
+    sources = sorted({_clean(x) for x in c.get("siteAddresses") or [] if isinstance(x, str) and x.strip()})
+    return [(x, _with_area(x, c.get("areas"))) for x in sources]
+
+
+def ward_doubles(c):
+    """(元の住所にもともと区の名前の二重があるものの数, 元には無いのに表示で二重になったものの数)。一つの住所ごとに見る。
+    公開情報の住所にもともとある二重（「○○区役所内」など）は直さず、そのまま出す。実際の資源の側の試験が、件数だけを見るのに使う
+    （2026-12-31 河原さん。台帳 G-137）。"""
+    pairs = _addresses(c)
+    return (sum(1 for source, shown in pairs if _doubled(source)),
+            sum(1 for source, shown in pairs if not _doubled(source) and _doubled(shown)))
 
 
 def location(areas, address=None, site_addresses=None):
@@ -182,11 +205,11 @@ def location(areas, address=None, site_addresses=None):
        決まった順（文字の順）で全部を「、」でつなぐ（2026-12-31 河原さん。台帳 G-135）
     3. どちらも無ければ、区域の名前（「・」でつなぐ）に「住所の登録なし」を添える
     1・2 の住所に区域の市町村名が入っていないときは、区域の名前を前に付ける（_with_area）。"""
+    pairs = _addresses({"areas": areas, "address": address, "siteAddresses": site_addresses})
     if isinstance(address, str) and address.strip():
-        return _with_area(address.strip(), areas)
-    sites = sorted({_with_area(_clean(x), areas) for x in site_addresses or [] if isinstance(x, str) and x.strip()})
-    if sites:
-        return SITE_HEAD + "、".join(sites)
+        return pairs[0][1]
+    if pairs:
+        return SITE_HEAD + "、".join(sorted({shown for source, shown in pairs}))
     return "%s（%s）" % ("・".join(sorted(x for x in areas or [] if x)) or NO_AREA, NO_ADDRESS)
 
 

@@ -55,12 +55,30 @@ def test_an_address_in_another_ward_is_shown_as_it_is():
     assert oc.location(["架空市しらさぎ区", "架空市あおば区"], "あおば区みどり台1-2-3") == "架空市あおば区みどり台1-2-3", "区域のどれかの区なら、その市を付ける"
 
 
-def test_doubled_wards_counts_the_addresses_that_repeat_a_ward():
-    """実際の資源の側の試験が使う数え方（件数だけを返す）"""
-    assert oc.doubled_wards("架空市しらさぎ区しらさぎ区みどり台1-2") == 1
-    assert oc.doubled_wards("拠点の住所 架空市しらさぎ区みどり台1-2、架空市しらさぎ区みどり台3-4") == 0, "別の住所に同じ区があるのは数えない"
-    assert oc.doubled_wards("拠点の住所 架空市しらさぎ区1-1、架空市あおば区あおば区2-2") == 1
-    assert oc.doubled_wards("架空市しらさぎ区（住所の登録なし）") == 0
+def test_a_city_name_without_its_last_letter_is_read_as_the_city():
+    """「架空しらさぎ区…」のように「市」が抜けた住所は、市の抜けとみて「架空市しらさぎ区…」と出す。二度書かない（台帳 G-137）"""
+    assert oc.location(["架空市しらさぎ区"], "架空しらさぎ区みどり台1-2") == "架空市しらさぎ区みどり台1-2"
+    assert oc.location(["架空市しらさぎ区"], None, ["〒800-0000架空県架空しらさぎ区みどり台１－２"]) == \
+        "拠点の住所 〒800-0000架空県架空市しらさぎ区みどり台1-2"
+    assert oc.location(["架空市しらさぎ区", "架空市あおば区"], "架空あおば区1-1") == "架空市あおば区1-1"
+    assert oc.location(["架空市しらさぎ区"], "架空あおば区1-1") == "架空あおば区1-1", "区域の区でなければ、そのまま"
+
+
+def test_ward_doubles_tells_the_doubles_we_made_from_the_ones_in_the_source():
+    """実際の資源の側の試験が使う数え方（件数だけ）。(元の住所にもともとある二重, 表示を作るときに出来た二重)"""
+    base = {"areas": ["架空市しらさぎ区"], "address": None, "siteAddresses": []}
+    assert oc.ward_doubles(dict(base, address="架空市しらさぎ区みどり台1-2")) == (0, 0)
+    assert oc.ward_doubles(dict(base, address="架空市しらさぎ区みどり台1-2 しらさぎ区役所内")) == (1, 0), "元からの二重は直さず、作った二重に数えない"
+    assert oc.location(["架空市しらさぎ区"], "架空市しらさぎ区みどり台1-2 しらさぎ区役所内") == "架空市しらさぎ区みどり台1-2 しらさぎ区役所内"
+    assert oc.ward_doubles(dict(base, siteAddresses=["架空市しらさぎ区1-1", "架空市しらさぎ区2-2"])) == (0, 0), "別の住所に同じ区があるのは数えない"
+    assert oc.ward_doubles(dict(base, siteAddresses=["架空市しらさぎ区1-1", "しらさぎ区しらさぎ区2-2"])) == (1, 0)
+    assert oc.ward_doubles(dict(base, address="架空しらさぎ区みどり台1-2")) == (0, 0), "市の抜けを補っても二重にしない"
+    assert oc.ward_doubles(base) == (0, 0)
+
+
+def test_ward_doubles_sees_a_double_that_the_display_makes(monkeypatch):
+    monkeypatch.setattr(oc, "_with_area", lambda address, areas: "架空市しらさぎ区" + address)
+    assert oc.ward_doubles({"areas": ["架空市しらさぎ区"], "address": "しらさぎ区みどり台1-2", "siteAddresses": []}) == (0, 1)
 
 
 def test_site_addresses_stand_in_when_the_org_has_no_address():
