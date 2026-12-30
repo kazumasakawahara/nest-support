@@ -27,7 +27,7 @@ description: 本人（仮名 displayCode）を真ん中に、禁忌・推奨ケ�
 MATCH (c:Client {displayCode: $code})
 WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
-WITH c, today, n ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, n.action
+WITH c, today, n ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, n.action, n.ngActionId
 WITH c, today, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, status: n.status} END) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status IN ['Active', 'Pending']
 WITH c, today, ngActions, collect(CASE WHEN p IS NULL THEN NULL ELSE {category: p.category, instruction: p.instruction,

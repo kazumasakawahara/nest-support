@@ -46,7 +46,7 @@ OPTIONAL MATCH (x:Record)-[k:CONTRADICTS]->(n) WHERE k.resolvedAt IS NULL
 WITH c, n, collect(DISTINCT nr.certainty) AS ngEvidence, count(DISTINCT k) AS ngOpen,
      $situation <> '' AND (coalesce(n.action, '') CONTAINS $situation OR coalesce(n.reason, '') CONTAINS $situation
                           OR ($situation CONTAINS 'パニック' AND n.riskLevel = 'Panic')) AS ngMatch
-ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, ngMatch DESC
+ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, ngMatch DESC, n.ngActionId
 WITH c, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, reason: n.reason,
        status: n.status, evidence: ngEvidence, openContradictions: ngOpen, matchesSituation: ngMatch} END) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference)
