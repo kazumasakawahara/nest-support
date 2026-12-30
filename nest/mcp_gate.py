@@ -1,7 +1,9 @@
 """書き込み受付の MCP（ADR-002 D1・D2・D6。段階 L の L-1 の最初の一つ）。新しい個人の側（127.0.0.1:37687）にだけつなぐ。
 
 - 照会口（nest/mcp_personal.py）とは別のプロセス。照会口に書く道具を足さない
-- 道具は submit_proposal と link_organization（承認・差し戻しは L-2 で足す。それまでは scripts/review_proposals.py）
+- 道具は submit_proposal・link_organization・choose_provider（承認・差し戻しは L-2 で足す。それまでは scripts/review_proposals.py）
+- choose_provider：他の機関の書面の提供元を、職員が候補から選んで渡す（L-ウ。2026-12-30 河原さん。nest/gate/provider_choice.py）。
+  submit_proposal は書面を書かず、候補の全部と候補の印を返す。Claude Desktop で「常に許可」にしない（docs/OPERATIONS.md）
 - link_organization：submit_proposal が返した機関の候補から職員が選んだ機関を、未確定の関わりに結ぶ（2026-11-11 河原さん）。
   Claude は候補を番号つきで見せて尋ねるだけで、自分で選ばない。資源の側は読むだけ
 - 職員の ID は道具の引数で受けない。環境変数 NEST_GATE_STAFF_ID か ~/.config/nest/nest-gate.env から読む（中身は Claude に読ませない）。
@@ -18,7 +20,7 @@ from pathlib import Path
 from mcp.server import MCPServer
 
 from nest import ids, mcp_guard
-from nest.gate import org_link, proposal
+from nest.gate import org_link, proposal, provider_choice
 
 CONFIG = Path.home() / ".config" / "nest" / "nest-gate.env"
 KEY = "NEST_GATE_STAFF_ID"
@@ -27,6 +29,13 @@ AGAIN = ("何も書いていない。止めた理由のとおりに案を作り�
 DONE = "未確定（Pending）で入れた。承認は職員が一件ずつ、引用を見てから行う（今は scripts/review_proposals.py）"
 CHOOSE = ("orgChoices の関わりごとに、候補を番号つきで職員に見せ（名前・種類・所在地の市区・サービスの種類）、どれかを尋ねる。"
           "自分で選ばない（候補が一件でも尋ねる）。選ばれたら link_organization で結ぶ。「無い」と言われたら結ばない（機関未確定のまま）")
+
+CHOOSE_PROVIDER = ("書面は何も書いていない。providerChoice の候補を全部、番号つきで職員に見せ（名前・種類・所在地・サービスの種類）、"
+                   "原文の提供元の名前と並べて、どれかを尋ねる。自分で選ばない。おすすめを付けない。候補が一件でも尋ねる。"
+                   "職員が会話で選んだ後にだけ、choose_provider を呼ぶ（印は一度だけ、%d 秒だけ有効）。"
+                   "「無い」「分からない」と言われたら呼ばない（書面は入れない）" % provider_choice.VALID_SECONDS)
+NO_PROVIDER = "何も書いていない。候補を作らない・似た名前で代えない。職員に伝え、資源の側にその機関があるかを管理者に確かめてもらう"
+CHOOSE_AGAIN = "何も書いていない。印は使い切った。submit_proposal からやり直し、候補を職員に見せ直す（理由を読み替えて通さない）"
 
 server = MCPServer("nest-gate")
 
@@ -46,6 +55,10 @@ def staff_id():
 
 def _submit(driver, code, original, proposal_, resource_driver=None):
     mcp_guard.require_personal_allowed(driver)
+    if isinstance(proposal_, dict) and proposal_.get("documentKind") == "ProvisionDocument":  # 書面：候補と印を返すだけ（L-ウ）
+        out = provider_choice.offer(driver, resource_driver, staff_id(), code, original, proposal_)
+        nxt = CHOOSE_PROVIDER if "providerChoice" in out else NO_PROVIDER if out["stage"] == "choice" else AGAIN
+        return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=nxt)
     out = proposal.submit(driver, staff_id(), code, original, proposal_, resource_driver=resource_driver)
     if out["ok"]:
         parts = "・".join("%s %d" % (k, v) for k, v in sorted(out["counts"].items()))
@@ -68,6 +81,18 @@ def _link(driver, resource_driver, code, involvement_id, org_name, org_id):
     return dict(out, code=code, summary=summary)
 
 
+def _choose(driver, code, provider_name, org_name, org_location, org_id, token):
+    mcp_guard.require_personal_allowed(driver)
+    out = provider_choice.confirm(driver, staff_id(), code, token, provider_name, org_id, org_name, org_location)
+    if out["ok"]:
+        parts = "・".join("%s %d" % (k, v) for k, v in sorted(out["counts"].items()))
+        p = out["provider"]
+        summary = "%s に未確定（Pending）で %d 件入れた（%s）。原文の提供元「%s」を、機関「%s」（所在地 %s）として結んだ" % (
+            code, out["pending"], parts, p["providerName"], p["name"], p["location"])
+        return dict(out, code=code, summary=summary, next=DONE + "。提供元が違っていれば、その記録を差し戻す")
+    return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=CHOOSE_AGAIN)
+
+
 @server.tool()
 def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     """書き込みの案（narrative-extractor の JSON）を、入口の点検とゲートに通し、未確定（Pending）で入れる。
@@ -76,7 +101,10 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     code は本人の仮名、original は職員が渡した原文（引用の照合と指紋にだけ使い、DB に入れない）、proposal は案。
     返り値の summary（入れた先の仮名と件数）は、通っても止まっても、そのまま職員に伝える。復唱した仮名と同じかを職員が確かめる。
     返り値の ok が偽なら何も書いていない。errors の理由を職員に示し、理由のとおりに案を作り直して出し直す。
-    stage は止まった場所（input：案の形・本人の指定、intake：入口の点検、gate：ゲート）。"""
+    stage は止まった場所（input：案の形・本人の指定、intake：入口の点検、gate：ゲート、choice：書面の提供元を選ぶ前）。
+    他の機関の書面（documentKind が ProvisionDocument）は、ここでは書かない。providerChoice（原文の提供元の名前・候補の全部・
+    候補の印）が返るので、next のとおりに候補を全部職員に見せて尋ね、職員が選んだ後に choose_provider を呼ぶ。
+    候補が無いときは、書かずに止まる。"""
     from nest import connections
     with connections.driver("personal") as d, connections.driver("resource") as r:
         return _submit(d, code, original, proposal, resource_driver=r)
@@ -94,6 +122,25 @@ def link_organization(code: str, involvement_id: str, org_name: str, org_id: str
     from nest import connections
     with connections.driver("personal") as d, connections.driver("resource") as r:
         return _link(d, r, code, involvement_id, org_name, org_id)
+
+
+@server.tool()
+def choose_provider(code: str, provider_name_in_document: str, chosen_org_name: str, chosen_org_location: str,
+                    chosen_org_id: str, choice_token: str) -> dict:
+    """他の機関の書面の提供元として、職員が候補から選んだ機関を渡し、書面の案を未確定（Pending）で入れる。
+
+    呼んでよいのは、submit_proposal が返した候補を全部、番号つきで職員に見せ、職員が会話で一つを選んだ後だけ。
+    自分で選ばない。おすすめを付けない。候補が一件でも職員に確かめる。「無い」「分からない」と言われたら呼ばない。
+    この道具は、Claude Desktop で毎回、人に可否を聞く設定で使う（「常に許可」にしない）。可否の画面で、職員が
+    原文の提供元の名前・選んだ機関の名前・所在地を読んでから許可する。
+    code は本人の仮名。provider_name_in_document は原文に書かれた提供元の名前（providerChoice の providerName）。
+    chosen_org_name・chosen_org_location・chosen_org_id は、職員が選んだ候補の name・location・orgId をそのまま。
+    choice_token は候補の印（choiceToken。一度だけ、短い時間だけ有効）。
+    名前・所在地が機関 ID と合わなければ、候補の一覧に無ければ、印が切れていれば、何も書かずに止まる。
+    止まったら印は使い切りなので、submit_proposal からやり直す。返り値の summary を職員にそのまま伝える。"""
+    from nest import connections
+    with connections.driver("personal") as d:
+        return _choose(d, code, provider_name_in_document, chosen_org_name, chosen_org_location, chosen_org_id, choice_token)
 
 
 if __name__ == "__main__":

@@ -73,7 +73,7 @@ def test_the_gate_server_is_separate_and_has_the_submit_and_link_tools():
     m = _mcp()
     assert m.server.name == "nest-gate"
     tools = [n for n, f in inspect.getmembers(m, inspect.isfunction) if f.__module__ == m.__name__ and not n.startswith("_")]
-    assert sorted(tools) == ["link_organization", "staff_id", "submit_proposal"]
+    assert sorted(tools) == ["choose_provider", "link_organization", "staff_id", "submit_proposal"]  # 2026-12-30：L-ウ で choose_provider
 
 
 def test_the_read_only_wrapper_has_no_write_tool():

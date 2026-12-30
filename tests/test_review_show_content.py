@@ -29,6 +29,8 @@ class FakeTx:
     def run(self, query, **params):
         if "RELATED_TO]->(c:Client)" in query:  # 2026-11-12：人の続柄（台帳 G-102）
             return [_Rec(r) for r in self.relations]
+        if "PROVIDED_BY]->(o:Organization)" in query:  # 2026-12-30：書面の提供元（L-ウ）
+            return [_Rec(orgId=o) for o in getattr(self, "providers", [])]
         if "HAS_INVOLVEMENT]->(:Involvement" in query:
             return [_Rec(orgId=o) for o in self.orgs]
         if "RETURN n AS node" in query:

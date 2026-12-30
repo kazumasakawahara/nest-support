@@ -70,3 +70,11 @@ def for_involvement(driver, name, limit=20, database="neo4j"):
             return out
         rows = s.execute_read(work)
     return {"query": name, "candidates": rows[:limit], "truncated": len(rows) > limit}
+
+
+NO_AREA = "所在地の登録なし"
+
+
+def location(areas):
+    """候補の所在地を、人が読む一行にする（区域の名前を「・」でつなぐ。無ければ「所在地の登録なし」）。"""
+    return "・".join(sorted(x for x in areas or [] if x)) or NO_AREA

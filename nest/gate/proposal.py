@@ -5,7 +5,8 @@
 - 入口の点検（intake.check）→ ゲート（write.submit）の順。どこかで止まれば理由を返し、何も書かない
 - 通った案は AI 由来なので、未確定（Pending）で入る
 - 原文は引用の照合と原本の指紋（documentHash）にだけ使う。原文そのものは DB に入れない
-- 今は自分の記録（OwnCaseRecord）だけを受ける。情報提供の書面（ProvisionDocument）は止める
+- ここは自分の記録（OwnCaseRecord）だけを受ける。情報提供の書面（ProvisionDocument）は、提供元を職員が選ぶ手順
+  （nest/gate/provider_choice.py。書き込み受付の submit_proposal → choose_provider）で受ける。ここでは止める
 - 通ったら、orgName のある関わりごとに機関の候補（nest.org_candidates.for_involvement。資源の側を読むだけ）を orgChoices で返す。
   候補が 0 件でも、候補を引けなくても、書いたことは変わらない（関わりは機関未確定のまま入っている。2026-11-11 河原さん）
 """
@@ -48,7 +49,7 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None):
     if not isinstance(proposal, dict):
         return _stop("input", ["案は JSON のオブジェクト"])
     if proposal.get("documentKind") != "OwnCaseRecord":
-        return _stop("input", ["今は自分の記録（OwnCaseRecord）だけを受ける（書面は段階 L で）"])
+        return _stop("input", ["ここは自分の記録（OwnCaseRecord）だけを受ける。書面は、書き込み受付で提供元を職員が選ぶ手順で出す"])
     records, _, _ = driver.execute_query(CLIENT_OF, {"code": code}, database_="neo4j")
     if not records:
         return _stop("input", ["仮名 %s の本人がいない" % code])
