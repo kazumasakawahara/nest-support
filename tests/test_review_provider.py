@@ -21,7 +21,8 @@ class Places:
 
     def execute_query(self, query, params=None, **kw):
         class Out:
-            records = [{"orgId": o, "name": v[0], "areas": v[1], "address": v[2] if len(v) > 2 else None}
+            records = [{"orgId": o, "name": v[0], "areas": v[1], "address": v[2] if len(v) > 2 else None, "kind": "WelfareOffice",
+                        "services": [], "wamnet": None, "kaigo": None}
                        for o, v in self.places.items() if o in (params or {}).get("ids", [])]
         return Out()
 
@@ -91,15 +92,58 @@ def test_deciding_a_document_record_prints_the_provider(capsys, monkeypatch):
 def test_review_items_carry_the_provider_of_a_document_record():
     from nest.gate import approve as ap
     assert ap.provider_content([ORG], {ORG: {"name": "架空の役所（架空）", "location": "架空市しらさぎ区"}}) == {
-        "organizations": [{"orgId": ORG, "name": "架空の役所（架空）", "location": "架空市しらさぎ区"}],
+        "organizations": [{"orgId": ORG, "name": "架空の役所（架空）", "location": "架空市しらさぎ区", "detail": None}],
         "nameInDocument": None, "nameInDocumentNote": "DB に持っていない。原文で確かめる"}
-    assert ap.provider_content([ORG], {})["organizations"] == [{"orgId": ORG, "name": None, "location": None}]
+    assert ap.provider_content([ORG], {})["organizations"] == [{"orgId": ORG, "name": None, "location": None, "detail": None}]
 
 
 def test_org_places_read_the_name_and_the_areas():
     from nest.gate import approve as ap
     assert ap._org_places(Places(PLACES), [ORG]) == {
-        ORG: {"name": "架空市しらさぎ区役所 生活保護担当（架空）", "location": ADDRESS}}, "住所があれば住所を出す"
+        ORG: {"name": "架空市しらさぎ区役所 生活保護担当（架空）", "location": ADDRESS, "detail": "種類 WelfareOffice"}}, "住所があれば住所を出す"
     assert ap._org_places(Places({ORG: ("架空の役所（架空）", ["架空市しらさぎ区"])}), [ORG])[ORG]["location"] == "架空市しらさぎ区（住所の登録なし）"
     assert ap._org_places(Places({ORG: ("架空の役所（架空）", [])}), [ORG])[ORG]["location"] == "区域の登録なし（住所の登録なし）"
     assert ap._org_places(None, [ORG]) == {}
+
+
+# ---- 2026-12-30（台帳 G-134）：見分ける情報を、名前・所在地と並べて出す ----
+DETAIL = "見分ける情報：種類 WelfareOffice"
+
+
+def test_show_and_decide_print_the_detail_of_the_provider(capsys, monkeypatch):
+    from nest.gate import approve as ap
+    assert _script().main(["show", "--id", REC], driver=_driver(), resource_driver=Places(PLACES)) == 0
+    out = capsys.readouterr().out
+    assert DETAIL in out and out.index(LINE) < out.index(DETAIL) < out.index("根拠 %s" % REC)
+    monkeypatch.setattr(ap, "approve", lambda *a, **kw: {"ok": True, "shown": [QUOTE], "selfApproval": False, "relations": []})
+    assert _script().main(["approve", "--staff", STAFF, "--id", REC], driver=_driver(), resource_driver=Places(PLACES)) == 0
+    assert DETAIL in capsys.readouterr().out
+
+
+def test_list_adds_the_detail_of_the_provider(capsys):
+    rows = [{"label": "Record", "origin": "AiExtracted", "at": "2026-12-30", "codes": [CODE], "node": {"recordId": REC, "quote": NODE["quote"]},
+             "relations": [], "providerOrgs": [ORG]}]
+    assert _script().main(["list"], driver=_driver(rows=rows), resource_driver=Places(PLACES)) == 0
+    (doc,) = [l for l in capsys.readouterr().out.splitlines() if l.startswith(REC)]
+    assert "所在地 %s・種類 WelfareOffice" % ADDRESS in doc
+
+
+def test_the_involvement_show_and_decide_print_the_location_and_detail_of_the_org(capsys, monkeypatch):
+    from nest.gate import approve as ap
+    from tests.test_review_show_content import INV
+    node = dict(BASE, involvementId=INV, kind="ServiceProvision", howEnded="Unknown", certainty="Inference")
+    line = "機関の所在地：%s／見分ける情報：種類 WelfareOffice" % ADDRESS
+    assert _script().main(["show", "--id", INV], driver=FakeDriver(node=node, orgs=[ORG]), resource_driver=Places(PLACES)) == 0
+    out = capsys.readouterr().out
+    assert line in out and out.index("機関：") < out.index(line)
+    monkeypatch.setattr(ap, "approve", lambda *a, **kw: {"ok": True, "shown": [QUOTE], "selfApproval": False, "relations": []})
+    assert _script().main(["approve", "--staff", STAFF, "--id", INV], driver=FakeDriver(node=node, orgs=[ORG]),
+                          resource_driver=Places(PLACES)) == 0
+    assert line in capsys.readouterr().out
+
+
+def test_review_items_carry_the_location_and_detail_of_an_involvement_org():
+    from nest.gate import approve as ap
+    got = ap.involvement_content({"kind": "ServiceProvision"}, [ORG], {ORG: "架空の役所（架空）"},
+                                 {ORG: {"name": "架空の役所（架空）", "location": ADDRESS, "detail": "種類 WelfareOffice"}})
+    assert got["organizations"] == [{"orgId": ORG, "name": "架空の役所（架空）", "location": ADDRESS, "detail": "種類 WelfareOffice"}]

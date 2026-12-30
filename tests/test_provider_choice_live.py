@@ -29,10 +29,10 @@ def test_b3_goes_in_only_after_the_provider_is_chosen(driver, setup, candidates)
     out = mcp_gate._submit(driver, setup["code"], _b3(), _proposal(), resource_driver=object())
     assert not out["ok"] and out["stage"] == "choice" and _pending(driver) == before, "選ぶまでは何も書かない"
     token = out["providerChoice"]["choiceToken"]
-    wrong = mcp_gate._choose(driver, setup["code"], NAME, C2["name"], LOC1, C1["orgId"], token)
+    wrong = mcp_gate._choose(driver, setup["code"], NAME, C2["name"], LOC1, "種類 Government", C1["orgId"], token)
     assert not wrong["ok"] and _pending(driver) == before, "名前が機関 ID と合わなければ書かない"
     token = mcp_gate._submit(driver, setup["code"], _b3(), _proposal(), resource_driver=object())["providerChoice"]["choiceToken"]
-    done = mcp_gate._choose(driver, setup["code"], NAME, C1["name"], LOC1, C1["orgId"], token)
+    done = mcp_gate._choose(driver, setup["code"], NAME, C1["name"], LOC1, "種類 Government", C1["orgId"], token)
     assert done["ok"], done
     assert done["counts"] == {"Record": 1, "PublicAssistance": 1}
     rows = _q(driver, """MATCH (c:Client {clientId: $c})<-[:ABOUT]-(r:Record {quote: $q})-[:PROVIDED_BY]->(o:Organization)
@@ -41,7 +41,7 @@ def test_b3_goes_in_only_after_the_provider_is_chosen(driver, setup, candidates)
     assert rows == [{"st": "Pending", "c": "Hearsay", "p": "Confirmed", "org": C1["orgId"]}]
     pa = _q(driver, "MATCH (:Client {clientId: $c})-[:RECEIVES]->(p:PublicAssistance) RETURN p.status AS st", c=setup["client"])
     assert pa == [{"st": "Pending"}]
-    again = mcp_gate._choose(driver, setup["code"], NAME, C1["name"], LOC1, C1["orgId"], token)
+    again = mcp_gate._choose(driver, setup["code"], NAME, C1["name"], LOC1, "種類 Government", C1["orgId"], token)
     assert not again["ok"], "印は一度だけ"
     items = [i for i in ap.review_items(driver, setup["client"]) if i["label"] == "Record" and i.get("provider")]
     assert [o["orgId"] for o in items[0]["provider"]["organizations"]] == [C1["orgId"]]

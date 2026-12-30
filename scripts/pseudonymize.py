@@ -290,7 +290,8 @@ def org(a, driver, resource_driver):
                                               "（多いので途中まで。この一覧に無いものは、この道具では結べない）" if got["truncated"] else ""))
             for c in got["candidates"]:
                 n += 1
-                print("%d. %s\t%s\t%s\t%s\t%s" % (n, c["orgId"], c["name"], c["kind"], org_candidates.location(c["areas"], c.get("address")),
+                print("%d. %s\t%s\t%s\t%s\t%s" % (n, c["orgId"], c["name"], c["kind"],
+                                                  "%s／%s" % (org_candidates.location(c["areas"], c.get("address")), org_candidates.detail(c)),
                                                     "・".join(c["serviceTypes"]) or "サービス無し"))
         if len(labels) > 1 and a.label is None:
             print("引用に置き換えた名前が二つ以上ある。この関わりがどれのものかを引用で確かめ、結ぶときに --label %s のように指す" % sorted(labels)[0])

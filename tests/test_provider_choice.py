@@ -87,7 +87,8 @@ def env(monkeypatch):
 
         def confirm(self, token, staff=STAFF, code=CODE, provider_name=NAME, org=C1, **over):
             args = {"org_id": org["orgId"], "org_name": org["name"],
-                    "org_location": org_candidates.location(org["areas"], org.get("address"))}
+                    "org_location": org_candidates.location(org["areas"], org.get("address")),
+                    "org_detail": org_candidates.detail(org)}
             args.update(over)
             return pc.confirm(FakeDriver(), staff, code, token, provider_name, now=self.clock, store=self.store, **args)
 
@@ -123,7 +124,7 @@ def test_offering_b3_writes_nothing_and_returns_every_candidate_with_a_token(env
 def test_no_candidate_is_marked_as_recommended(env):
     ch = env.offer()["providerChoice"]
     for c in ch["candidates"]:
-        assert set(c) == {"number", "orgId", "name", "kind", "location", "serviceTypes", "selectable"}, "おすすめ・一致の強さを返さない"
+        assert set(c) == {"number", "orgId", "name", "kind", "location", "detail", "serviceTypes", "selectable"}, "おすすめ・一致の強さを返さない"
     assert not {"chosen", "recommended", "best"} & set(ch)
 
 
@@ -193,7 +194,7 @@ def test_b3_goes_in_as_pending_with_two_step_certainty(env):
     assert org["properties"] == {"orgId": ORG1}
     assert {"type": "PROVIDED_BY", "from": "fact-1", "to": org["ref"]} in req["relationships"]
     assert out["pending"] == 2 and out["counts"] == {"Record": 1, "PublicAssistance": 1}
-    assert out["provider"] == {"providerName": NAME, "orgId": ORG1, "name": C1["name"], "location": LOC1}
+    assert out["provider"] == {"providerName": NAME, "orgId": ORG1, "name": C1["name"], "location": LOC1, "detail": "種類 Government"}
 
 
 def test_the_second_candidate_can_be_chosen(env):
@@ -399,3 +400,50 @@ def test_a_one_letter_provider_name_stops_with_a_reason(env, monkeypatch):
     out = env.offer(p, original)
     assert not out["ok"] and "providerChoice" not in out and env.sent == []
     assert any("短すぎる" in e for e in out["errors"]), out["errors"]
+
+
+# ---- 2026-12-30 の直し 2（河原さん。台帳 G-134）：見分ける情報（種類・サービスの種類・事業所番号） ----
+
+def test_the_detail_puts_kind_services_and_office_numbers_in_one_line():
+    d = org_candidates.detail
+    assert d({"kind": "Government", "serviceTypes": []}) == "種類 Government"
+    assert d({"kind": "DisabilityServiceOffice", "serviceTypes": ["生活介護", "就労継続支援B型"], "wamnetOfficeNo": "4010000001"}) == \
+        "種類 DisabilityServiceOffice／サービス 就労継続支援B型・生活介護／事業所番号 4010000001（障害福祉）"
+    assert d({"kind": "CareServiceOffice", "serviceTypes": [], "wamnetOfficeNo": "4010000001", "kaigoOfficeNo": "4070000002"}) == \
+        "種類 CareServiceOffice／事業所番号 4010000001（障害福祉）・4070000002（介護）"
+    assert d({"kind": None, "serviceTypes": []}) == "見分ける情報の登録なし"
+
+
+SAME = dict(C1, address=None)  # 名前も所在地の表示も同じ二つ
+
+
+@pytest.mark.parametrize("a,b,ok", [
+    ({"serviceTypes": ["生活介護"]}, {"serviceTypes": ["就労継続支援B型"]}, True),       # サービスの種類で分かれる
+    ({"wamnetOfficeNo": "4010000001"}, {"wamnetOfficeNo": "4010000002"}, True),          # 事業所番号で分かれる
+    ({"kind": "Government"}, {"kind": "WelfareOffice"}, True),                           # 種類で分かれる
+    ({"serviceTypes": ["生活介護"]}, {"serviceTypes": ["生活介護"]}, False),             # 全部同じ
+])
+def test_only_candidates_same_in_name_location_and_detail_cannot_be_told_apart(env, a, b, ok):
+    env.candidates = [dict(SAME, **a), dict(SAME, orgId=ORG9, **b)]
+    out = env.offer()
+    assert [c["selectable"] for c in out["providerChoice"]["candidates"]] == [ok, ok]
+    assert bool(out["providerChoice"]["choiceToken"]) is ok
+
+
+def test_a_twin_beyond_the_cut_makes_the_shown_one_unselectable(env):
+    env.candidates = [dict(C1, twins=1), C2]  # for_involvement が、切る前の全件で数えた「同じ機関の数」
+    ch = env.offer()["providerChoice"]
+    assert [c["selectable"] for c in ch["candidates"]] == [False, True]
+    assert "見分けられない" in ch["candidates"][0]["note"]
+    assert not env.confirm(ch["choiceToken"])["ok"] and env.sent == []
+
+
+def test_a_detail_that_does_not_match_the_org_id_stops(env):
+    env.candidates = [dict(SAME, wamnetOfficeNo="4010000001"), dict(SAME, orgId=ORG9, wamnetOfficeNo="4010000002")]
+    token = env.offer()["providerChoice"]["choiceToken"]
+    out = env.confirm(token, org=env.candidates[0], org_detail=org_candidates.detail(env.candidates[1]))
+    assert not out["ok"] and env.sent == []
+    assert any("見分ける情報" in e and "合わない" in e for e in out["errors"]), out["errors"]
+    token = env.offer()["providerChoice"]["choiceToken"]
+    assert env.confirm(token, org=env.candidates[0])["ok"]
+    assert env.confirm(env.offer()["providerChoice"]["choiceToken"], org=env.candidates[0], org_detail="")["ok"] is False

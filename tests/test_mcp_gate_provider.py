@@ -29,7 +29,8 @@ def test_the_gate_has_the_choose_provider_tool():
 
 def test_choose_provider_takes_readable_names_and_no_staff_id():
     params = list(inspect.signature(_mcp().choose_provider).parameters)
-    assert params == ["code", "provider_name_in_document", "chosen_org_name", "chosen_org_location", "chosen_org_id", "choice_token"], \
+    assert params == ["code", "provider_name_in_document", "chosen_org_name", "chosen_org_location", "chosen_org_detail",
+                      "chosen_org_id", "choice_token"], \
         "可否の窓で読めるよう、名前と所在地を ID より先に置く。原文と案は渡さない（窓が長くなる）"
 
 
@@ -68,9 +69,9 @@ def test_choosing_writes_pending_and_reads_back_the_names(sent, monkeypatch):
     _candidates(monkeypatch)
     m = _mcp()
     token = m._submit(base.FakeDriver(), CODE, _b3(), _proposal(), resource_driver=object())["providerChoice"]["choiceToken"]
-    out = m._choose(base.FakeDriver(), CODE, NAME, C1["name"], LOC1, C1["orgId"], token)
+    out = m._choose(base.FakeDriver(), CODE, NAME, C1["name"], LOC1, "種類 Government", C1["orgId"], token)
     assert out["ok"] and out["pending"] == 2 and len(sent) == 1
-    for word in (CODE, NAME, C1["name"], LOC1, "未確定"):
+    for word in (CODE, NAME, C1["name"], LOC1, "種類 Government", "未確定"):
         assert word in out["summary"], word
 
 
@@ -78,7 +79,7 @@ def test_a_wrong_name_writes_nothing_and_says_to_start_over(sent, monkeypatch):
     _candidates(monkeypatch)
     m = _mcp()
     token = m._submit(base.FakeDriver(), CODE, _b3(), _proposal(), resource_driver=object())["providerChoice"]["choiceToken"]
-    out = m._choose(base.FakeDriver(), CODE, NAME, C2["name"], LOC1, C1["orgId"], token)
+    out = m._choose(base.FakeDriver(), CODE, NAME, C2["name"], LOC1, "種類 Government", C1["orgId"], token)
     assert not out["ok"] and sent == [] and out["pending"] == 0
     assert "何も入れていない" in out["summary"] and "submit_proposal" in out["next"]
 

@@ -22,6 +22,7 @@ C2 = {"orgId": ORG2, "name": "つばさ第二（架空）", "kind": "DisabilityS
       "areas": ["架空市"], "address": None, "serviceTypes": []}
 LOC1, LOC2 = "架空市架空町 1-1（架空）", "架空市（住所の登録なし）"
 OTHER = "ORG-01CCCCCCCCCCCCCCCCCCCCCCCC"
+DETAIL1 = "種類 DisabilityServiceOffice／サービス 生活介護"
 
 
 @pytest.fixture
@@ -35,7 +36,8 @@ def env(monkeypatch):
 
         def confirm(self, token, org=C1, name=NAME, inv=INV, code=CODE, staff=STAFF, **over):
             args = {"org_id": org["orgId"], "shown_name": org["name"],
-                    "shown_location": org_candidates.location(org["areas"], org["address"])}
+                    "shown_location": org_candidates.location(org["areas"], org["address"]),
+                    "shown_detail": org_candidates.detail(org)}
             args.update(over)
             return org_link.confirm(None, None, staff, code, inv, name, token=token, now=self.clock, store=self.store, **args)
 
@@ -181,7 +183,8 @@ def _mcp():
 
 def test_the_link_tool_takes_readable_names_and_a_token():
     assert list(inspect.signature(_mcp().link_organization).parameters) == [
-        "code", "involvement_id", "org_name_in_document", "chosen_org_name", "chosen_org_location", "chosen_org_id", "choice_token"]
+        "code", "involvement_id", "org_name_in_document", "chosen_org_name", "chosen_org_location", "chosen_org_detail",
+        "chosen_org_id", "choice_token"]
     doc = _mcp().link_organization.__doc__
     for word in ("職員が", "全部", "一件でも", "おすすめ", "毎回", "常に許可", "合わなければ", "organization_candidates"):
         assert word in doc, word
@@ -206,9 +209,26 @@ def test_the_link_tool_checks_the_guard_and_reads_back_the_names(env, monkeypatc
     monkeypatch.setattr(m.time, "time", env.clock)
     got = m._candidates(None, None, CODE, INV, NAME)
     assert got["ok"] and "番号" in got["next"] and "おすすめ" in got["next"] and CODE in got["summary"]
-    out = m._link(None, None, CODE, INV, NAME, C1["name"], LOC1, ORG, got["choiceToken"])
+    out = m._link(None, None, CODE, INV, NAME, C1["name"], LOC1, DETAIL1, ORG, got["choiceToken"])
     assert out["ok"], out
-    for word in (CODE, INV, NAME, C1["name"], LOC1, "未確定"):
+    for word in (CODE, INV, NAME, C1["name"], LOC1, DETAIL1, "未確定"):
         assert word in out["summary"], word
-    bad = m._link(None, None, CODE, INV, NAME, C1["name"], LOC1, ORG, got["choiceToken"])
+    bad = m._link(None, None, CODE, INV, NAME, C1["name"], LOC1, DETAIL1, ORG, got["choiceToken"])
     assert not bad["ok"] and "結んでいない" in bad["summary"] and "organization_candidates" in bad["next"]
+
+
+def test_a_detail_that_does_not_match_the_org_id_stops(env):
+    token = env.offer()["choiceToken"]
+    out = env.confirm(token, shown_detail="種類 DisabilityServiceOffice")
+    assert not out["ok"] and env.sent == []
+    assert any("見分ける情報" in e and "合わない" in e for e in out["errors"]), out["errors"]
+
+
+def test_same_name_and_location_with_different_office_numbers_can_be_linked(env):
+    a = dict(C1, address=None, wamnetOfficeNo="4010000001")
+    b = dict(a, orgId=OTHER, wamnetOfficeNo="4010000002")
+    env.candidates = [a, b]
+    out = env.offer()
+    assert [c["selectable"] for c in out["candidates"]] == [True, True]
+    assert "事業所番号 4010000001" in out["candidates"][0]["detail"]
+    assert env.confirm(out["choiceToken"], org=b)["ok"]

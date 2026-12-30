@@ -131,15 +131,22 @@ def _place(places, org_id):
     return "%s・所在地 %s" % (p["name"], p["location"]) if p else "名前を引けない"
 
 
+def _detail_line(places, org_id, head):
+    p = places.get(org_id)
+    return ["  %s：%s" % (head, p["detail"])] if p else []
+
+
 def _provider_lines(s, target_id, resource_driver, open_resource=None):
     """他の機関の書面の記録に、原文の提供元の名前と、職員が選んだ機関を並べて出す（L-ウ。2026-12-30 河原さんの条件 4）。"""
     orgs = s.execute_read(lambda tx: [r["orgId"] for r in tx.run(ap.RECORD_PROVIDERS, id=target_id)])
     if not orgs:
         return []
     places = _places(resource_driver, orgs, open_resource)
-    return ["  原文の提供元の名前：%s" % ap.NAME_NOT_HELD] + \
-           ["  提供元（職員が選んだ機関）：%s（%s）" % (_place(places, o), o) for o in orgs] + \
-           ["  原文の提供元と、選んだ機関が違っていれば差し戻す（reject）"]
+    lines = ["  原文の提供元の名前：%s" % ap.NAME_NOT_HELD]
+    for o in orgs:
+        lines.append("  提供元（職員が選んだ機関）：%s（%s）" % (_place(places, o), o))
+        lines += _detail_line(places, o, "見分ける情報")
+    return lines + ["  原文の提供元と、選んだ機関が違っていれば差し戻す（reject）"]
 
 
 def _list(d, code=None, resource_driver=None, open_resource=None):
@@ -156,7 +163,7 @@ def _list(d, code=None, resource_driver=None, open_resource=None):
         if r["label"] == "Person":
             line += "  続柄 %s" % ("、".join("%s・%s" % (_relation_name(x["kind"]), x["status"]) for x in r.get("relations") or []) or "無い")
         for o in r.get("providerOrgs") or []:  # 他の機関の書面の記録：職員が選んだ提供元
-            line += "  提供元 %s" % (_place(places, o) if o in places else "名前を引けない（%s）" % o)
+            line += "  提供元 %s" % ("%s・%s" % (_place(places, o), places[o]["detail"]) if o in places else "名前を引けない（%s）" % o)
         print(line + "  " + _snippet(r))
     if not code and any(not r["codes"] for r in rows):
         print(DASH)
@@ -224,7 +231,13 @@ def _org_lines(s, resource_driver, target_id):
     if not orgs:
         return ["  機関：機関未確定"]
     names = ap._org_names(resource_driver, orgs)
-    return ["  機関：%s（%s）" % (names.get(o) or "名前を引けない", o) for o in orgs]
+    places = ap._org_places(resource_driver, orgs)  # 所在地と見分ける情報（2026-12-30 河原さん。台帳 G-134）
+    lines = []
+    for o in orgs:
+        lines.append("  機関：%s（%s）" % (names.get(o) or "名前を引けない", o))
+        if o in places:
+            lines.append("  機関の所在地：%s／見分ける情報：%s" % (places[o]["location"], places[o]["detail"]))
+    return lines
 
 
 def _show(d, label, target_id, resource_driver=None, open_resource=None):

@@ -24,7 +24,7 @@ from nest.gate.choice import VALID_SECONDS, Store, chosen_errors, same
 
 STORE = Store()
 NO_CANDIDATE = "候補が無い。関わりは機関未確定のまま"
-TWINS_ONLY = "候補は、名前も所在地も同じで見分けられない。選べない。関わりは機関未確定のまま（管理者が資源の側を確かめる）"
+TWINS_ONLY = "候補は、名前も所在地も見分ける情報も同じで見分けられない。選べない。関わりは機関未確定のまま（管理者が資源の側を確かめる）"
 
 FACTS = """MATCH (i:Involvement {involvementId: $id})
 OPTIONAL MATCH (i)-[:CONCERNS]->(c:Client {displayCode: $code})
@@ -159,8 +159,8 @@ def offer(driver, resource_driver, staff_id, code, involvement_id, org_name, now
     return dict(issue(staff_id, code, involvement_id, org_name, found, now, store), ok=True)
 
 
-def confirm(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id, shown_name, shown_location, token,
-            now=time.time, store=STORE):
+def confirm(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id, shown_name, shown_location, shown_detail,
+            token, now=time.time, store=STORE):
     """職員が選んだ機関を結ぶ。印・名前・所在地・機関 ID の一致を確かめてから link を呼ぶ。印はここで捨てる（一度だけ）。"""
     entry, reason = store.take(token, now())
     if entry is None:
@@ -170,9 +170,9 @@ def confirm(driver, resource_driver, staff_id, code, involvement_id, org_name, o
         errors.append("候補の印は、別の関わり・別の本人・別の職員のもの")
     if not same(org_name, entry["orgName"]):
         errors.append("原文の機関の名前が、候補を出したときのもの（%s）と合わない" % entry["orgName"])
-    more, chosen = chosen_errors(entry["candidates"], org_id, shown_name, shown_location)
+    more, chosen = chosen_errors(entry["candidates"], org_id, shown_name, shown_location, shown_detail)
     errors += more
     if errors:
         return {"ok": False, "errors": errors}
     out = link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id)
-    return dict(out, location=chosen["location"]) if out["ok"] else out
+    return dict(out, location=chosen["location"], detail=chosen["detail"]) if out["ok"] else out

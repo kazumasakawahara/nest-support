@@ -263,7 +263,7 @@ def test_the_mcp_tool_cannot_look_up_by_a_name_that_is_not_in_the_quote(monkeypa
     assert not out["ok"] and any("引用に無い" in e for e in out["errors"]) and not sent
     out = mcp_gate._candidates(None, None, CODE, INV, "施設A")  # 置き換えは引用にあるが、その名前の候補は無い。印が出ない
     assert out["ok"] and out["candidates"] == [] and out["choiceToken"] is None and not sent
-    out = mcp_gate._link(None, None, CODE, INV, "施設A", "つばさ工房わかば（架空）", "架空市（住所の登録なし）", ORG, "印では無い文字")
+    out = mcp_gate._link(None, None, CODE, INV, "施設A", "つばさ工房わかば（架空）", "架空市（住所の登録なし）", "種類 X", ORG, "印では無い文字")
     assert not out["ok"] and not sent, "印が無ければ結べない"
 
 

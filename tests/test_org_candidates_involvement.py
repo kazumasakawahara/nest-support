@@ -42,7 +42,8 @@ def test_each_candidate_carries_its_city_and_service_types():
     out = oc.for_involvement(_Driver(ROWS), "つばさ")
     first, second = out["candidates"]
     assert first == {"orgId": "ORG-B", "name": "つばさ（い）", "kind": "DisabilityServiceOffice", "matchedBy": "name",
-                     "areas": ["北九州市小倉北区"], "address": "架空の住所 1-1", "serviceTypes": ["就労継続支援B型", "生活介護"]}  # 2026-12-30：住所を足した
+                     "areas": ["北九州市小倉北区"], "address": "架空の住所 1-1", "serviceTypes": ["就労継続支援B型", "生活介護"],
+                     "wamnetOfficeNo": None, "kaigoOfficeNo": None, "twins": 0}  # 2026-12-30：住所・事業所番号・同じ機関の数を足した
     assert second["areas"] == [] and second["serviceTypes"] == [] and second["address"] is None
     assert out["query"] == "つばさ" and out["truncated"] is False
 
@@ -82,3 +83,36 @@ def test_by_name_keeps_its_shape():
     out = oc.by_name(_Driver(rows), "つばさ")
     assert set(out) == {"query", "candidates", "truncated", "chosen"}
     assert all(set(c) == {"orgId", "name", "kind", "matchedBy"} for c in out["candidates"])
+
+
+# ---- 2026-12-30（台帳 G-134）：見分けられないかは、切る前の全件で決める ----
+
+def _row(n, **kw):
+    r = {"orgId": "ORG-%03d" % n, "name": "つばさ（架空）", "kind": "DisabilityServiceOffice", "matchedBy": "name",
+         "areas": ["架空市"], "address": None, "services": ["生活介護"], "wamnet": None, "kaigo": None}
+    r.update(kw)
+    return r
+
+
+def test_a_twin_beyond_the_cut_is_counted():
+    rows = [_row(1), _row(2, name="つばさ第二（架空）"), _row(3)]  # 1 と 3 は全部同じ。上限 2 で 3 は切れる
+    out = oc.for_involvement(_Driver(rows), "つばさ", limit=2)
+    assert [c["orgId"] for c in out["candidates"]] == ["ORG-001", "ORG-002"] and out["truncated"] is True
+    assert [c["twins"] for c in out["candidates"]] == [1, 0]
+    assert [c["selectable"] for c in oc.shown(out["candidates"])] == [False, True], "切れた先に同じ機関があれば選べない"
+
+
+def test_twins_on_both_sides_of_the_cut():
+    rows = [_row(1), _row(2), _row(3), _row(4)]
+    out = oc.for_involvement(_Driver(rows), "つばさ", limit=2)
+    assert [c["twins"] for c in out["candidates"]] == [3, 3]
+    assert not any(c["selectable"] for c in oc.shown(out["candidates"]))
+
+
+def test_office_numbers_tell_twins_apart_even_beyond_the_cut():
+    rows = [_row(1, wamnet="4010000001"), _row(2, wamnet="4010000002"), _row(3, wamnet="4010000003")]
+    out = oc.for_involvement(_Driver(rows), "つばさ", limit=2)
+    assert [c["twins"] for c in out["candidates"]] == [0, 0]
+    shown = oc.shown(out["candidates"])
+    assert all(c["selectable"] for c in shown)
+    assert shown[0]["detail"] == "種類 DisabilityServiceOffice／サービス 生活介護／事業所番号 4010000001（障害福祉）"

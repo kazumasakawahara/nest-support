@@ -228,17 +228,23 @@ RECORD_PROVIDERS = """MATCH (:Record {recordId: $id})-[:PROVIDED_BY]->(o:Organiz
 RETURN o.orgId AS orgId ORDER BY orgId"""
 ORG_PLACES = """MATCH (o:Organization) WHERE o.orgId IN $ids
 OPTIONAL MATCH (o)-[:LOCATED_IN]->(a:Area)
-RETURN o.orgId AS orgId, o.name AS name, o.address AS address, collect(DISTINCT a.name) AS areas"""
+WITH o, collect(DISTINCT a.name) AS areas
+OPTIONAL MATCH (o)-[:PROVIDES]->(s:Service {status: 'Active'})
+RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, o.address AS address, areas,
+       collect(DISTINCT s.serviceTypeName) AS services, o.wamnetOfficeNo AS wamnet, o.kaigoOfficeNo AS kaigo"""
 NAME_NOT_HELD = "DB に持っていない。原文で確かめる"
 
 
 def _org_places(resource_driver, org_ids):
-    """機関の名前と所在地（資源の側。読むだけ）。{orgId: {"name", "location"}}。引けなければ空。"""
+    """機関の名前・所在地・見分ける情報（資源の側。読むだけ）。{orgId: {"name", "location", "detail"}}。引けなければ空。"""
     if resource_driver is None or not org_ids:
         return {}
     from nest import org_candidates
     rows = resource_driver.execute_query(ORG_PLACES, {"ids": sorted(org_ids)}).records
-    return {r["orgId"]: {"name": r["name"], "location": org_candidates.location(r["areas"], r["address"])} for r in rows}
+    return {r["orgId"]: {"name": r["name"], "location": org_candidates.location(r.get("areas"), r.get("address")),
+                         "detail": org_candidates.detail({"kind": r.get("kind"), "serviceTypes": r.get("services"),
+                                                          "wamnetOfficeNo": r.get("wamnet"), "kaigoOfficeNo": r.get("kaigo")})}
+            for r in rows}
 
 
 def provider_content(org_ids, places):
@@ -246,13 +252,19 @@ def provider_content(org_ids, places):
     原文の提供元の名前は、正典に置き場所が無いので持っていない（計画 L-正典 (i)）。"""
     places = places or {}
     return {"organizations": [{"orgId": o, "name": (places.get(o) or {}).get("name"),
-                               "location": (places.get(o) or {}).get("location")} for o in org_ids],
+                               "location": (places.get(o) or {}).get("location"),
+                               "detail": (places.get(o) or {}).get("detail")} for o in org_ids],
             "nameInDocument": None, "nameInDocumentNote": NAME_NOT_HELD}
 
 
-def involvement_content(props, org_ids, names):
-    """承認の前に見せる関わりの中身（止まる点 4。台帳 G-59）。機関の名前は資源の側から引いたもの（無ければ None）。"""
+def involvement_content(props, org_ids, names, places=None):
+    """承認の前に見せる関わりの中身（止まる点 4。台帳 G-59）。機関の名前は資源の側から引いたもの（無ければ None）。
+    places（_org_places の返り値）を渡せば、機関ごとに所在地と見分ける情報を添える（2026-12-30 河原さん。台帳 G-134）。"""
     names = names or {}
+    if places is not None:
+        return dict(involvement_content(props, org_ids, names),
+                    organizations=[{"orgId": o, "name": names.get(o), "location": (places.get(o) or {}).get("location"),
+                                    "detail": (places.get(o) or {}).get("detail")} for o in org_ids])
     return {"kind": props.get("kind"), "certainty": props.get("certainty"), "howEnded": props.get("howEnded"),
             "inferenceBasis": props.get("inferenceBasis"), "note": props.get("note"),
             "organizations": [{"orgId": o, "name": names.get(o)} for o in org_ids], "organizationUndecided": not org_ids}
@@ -280,7 +292,8 @@ def review_items(driver, client_id, database="neo4j", resource_driver=None):
             item = {"label": label, "id": node[key], "origin": node.get("origin"), "quotes": quotes}
             if label == "Involvement":
                 orgs = [r["orgId"] for r in s.execute_read(lambda tx: list(tx.run(INVOLVEMENT_ORGS, id=node[key])))]
-                item["content"] = involvement_content(dict(node), orgs, _org_names(resource_driver, orgs))
+                item["content"] = involvement_content(dict(node), orgs, _org_names(resource_driver, orgs),
+                                                      _org_places(resource_driver, orgs) if resource_driver is not None else None)
             if label == "Record":  # 他の機関の書面の記録には、提供元を添える
                 orgs = [r["orgId"] for r in s.execute_read(lambda tx: list(tx.run(RECORD_PROVIDERS, id=node[key])))]
                 if orgs:

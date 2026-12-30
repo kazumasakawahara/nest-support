@@ -9,7 +9,9 @@
   受付を起動し直すと消える（一段目からやり直す）
 - 所在地は住所（資源の側の Organization.address）。無ければ区域の名前と「住所の登録なし」。名前も所在地も同じ候補は、
   見分けられないことを示し、選べない（org_candidates.shown。2026-12-30 河原さん。台帳 G-133）
-- 二段目の引数に、原文の提供元の名前・選んだ機関の名前・所在地を読める文字で受ける（Claude Desktop の可否の窓に出すため）。
+- 見分ける情報（種類・サービスの種類・事業所番号。org_candidates.detail）を、名前・所在地と並べて出す。見分けられないのは
+  三つが全部同じときだけ（台帳 G-134）
+- 二段目の引数に、原文の提供元の名前・選んだ機関の名前・所在地・見分ける情報を読める文字で受ける（Claude Desktop の可否の窓に出すため）。
   名前・所在地が機関 ID と合わなければ止める。候補の一覧に無い機関は通さない
 - 限界：機関を選んで渡すのは Claude のまま。職員が可否の窓を読まずに許可すると通る。この道具を「常に許可」にしない
   （docs/OPERATIONS.md。機械では点検できない）。試運転で読まずに許可してしまうと分かったら、Mac の小さな窓で選ぶ形に切り替える（台帳 G-132）
@@ -63,7 +65,7 @@ def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.
     current = now()
     shown = org_candidates.shown(found["candidates"])
     if not any(c["selectable"] for c in shown):  # 候補はあるが、どれも見分けられない。印を出さない
-        out = _stop("choice", ["提供元「%s」の候補は、名前も所在地も同じで見分けられない。何も書いていない" % name], checked["warnings"])
+        out = _stop("choice", ["提供元「%s」の候補は、名前も所在地も見分ける情報も同じで見分けられない。何も書いていない" % name], checked["warnings"])
         out["providerChoice"] = {"providerName": name, "candidates": shown, "choiceToken": None, "validSeconds": 0}
         return out
     token = store.issue({"staff": staff_id, "code": code, "original": original, "proposal": proposal, "providerName": name,
@@ -73,7 +75,7 @@ def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.
     return out
 
 
-def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_location, now=time.time, store=STORE):
+def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_location, org_detail, now=time.time, store=STORE):
     """二段目。返り値：通れば {"ok": True, "pending", "counts", "ids", "warnings", "provider"}、止まれば {"ok": False, "stage", "errors"}。
     印は、通っても止まっても、ここで捨てる（一度だけ）。"""
     entry, reason = store.take(token, now())
@@ -84,7 +86,7 @@ def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_
         errors.append("候補の印は、別の本人か別の職員の書面のもの")
     if not same(provider_name, entry["providerName"]):
         errors.append("原文の提供元の名前が、候補を出した書面のもの（%s）と合わない" % entry["providerName"])
-    more, chosen = chosen_errors(entry["candidates"], org_id, org_name, org_location)
+    more, chosen = chosen_errors(entry["candidates"], org_id, org_name, org_location, org_detail)
     errors += more
     if errors:
         return _stop("choice", errors)
@@ -97,4 +99,5 @@ def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_
     made = [n for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted"]
     return {"ok": True, "pending": len(made), "counts": dict(Counter(n["label"] for n in made)), "ids": out.get("ids", {}),
             "warnings": checked["warnings"],
-            "provider": {"providerName": entry["providerName"], "orgId": org_id, "name": chosen["name"], "location": chosen["location"]}}
+            "provider": {"providerName": entry["providerName"], "orgId": org_id, "name": chosen["name"], "location": chosen["location"],
+                         "detail": chosen["detail"]}}
