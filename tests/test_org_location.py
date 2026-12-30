@@ -24,7 +24,43 @@ def test_an_address_without_a_municipality_gets_the_area_in_front():
     assert oc.location(["架空市しらさぎ区"], "しらさぎ区みどり台1-2-3") == "架空市しらさぎ区みどり台1-2-3", "重なる所は二度書かない"
     assert oc.location(["架空市あ区", "架空市い区"], "みどり台1-2-3") == "架空市あ区・架空市い区 みどり台1-2-3"
     assert oc.location([], "みどり台1-2-3") == "みどり台1-2-3", "区域の登録も無ければ、そのまま"
-    assert oc.location(["架空市しらさぎ区"], "架空町みどり台1-2-3") == "架空町みどり台1-2-3", "町の字があれば付けない"
+
+
+# ---- 2026-12-31（台帳 G-136）：実際の資源の側で表示がおかしかった 10 件の直し ----
+def test_a_town_name_in_the_address_is_not_taken_for_the_municipality():
+    """「大手町」「浜町」のような町名の字で、市町村名があると判定しない。区域の市町村名が住所に入っているかで決める"""
+    assert oc.location(["架空市しらさぎ区"], "大手町1-2-3") == "架空市しらさぎ区大手町1-2-3"
+    assert oc.location(["架空市"], None, ["浜町2-1"]) == "拠点の住所 架空市浜町2-1"
+    assert oc.location(["架空郡みなと町"], "相生町3-3") == "架空郡みなと町相生町3-3"
+    assert oc.location(["架空郡みなと町"], "みなと町相生町3-3") == "みなと町相生町3-3", "区域の町の名前が入っていれば付けない"
+    assert oc.location(["架空市しらさぎ区"], "架空市しらさぎ区大手町1-2-3") == "架空市しらさぎ区大手町1-2-3"
+
+
+def test_a_postal_code_or_prefecture_at_the_head_does_not_double_the_ward():
+    """頭の郵便番号と県名を除いてから、区域の名前との重なりを見る"""
+    assert oc.location(["架空市しらさぎ区"], "〒800-0000 しらさぎ区みどり台1-2-3") == "〒800-0000 架空市しらさぎ区みどり台1-2-3"
+    assert oc.location(["架空市しらさぎ区"], "架空県しらさぎ区みどり台1-2-3") == "架空県架空市しらさぎ区みどり台1-2-3"
+    assert oc.location(["架空市しらさぎ区"], None, ["〒800-0000　架空県しらさぎ区みどり台１－２"]) == \
+        "拠点の住所 〒800-0000架空県架空市しらさぎ区みどり台1-2"
+    assert oc.location(["架空市しらさぎ区"], "800-0000 架空県架空市しらさぎ区みどり台1-2") == "800-0000 架空県架空市しらさぎ区みどり台1-2"
+    for shown in (oc.location(["架空市しらさぎ区"], "〒800-0000 しらさぎ区みどり台1-2-3"),
+                  oc.location(["架空市しらさぎ区"], "架空県しらさぎ区みどり台1-2-3")):
+        assert shown.count("しらさぎ区") == 1
+
+
+def test_an_address_in_another_ward_is_shown_as_it_is():
+    """住所の区と、機関の区域の区が違うときは、区域の名前を前に付けない"""
+    assert oc.location(["架空市しらさぎ区"], "あおば区みどり台1-2-3") == "あおば区みどり台1-2-3"
+    assert oc.location(["架空市しらさぎ区"], None, ["〒800-0000あおば区みどり台1-2"]) == "拠点の住所 〒800-0000あおば区みどり台1-2"
+    assert oc.location(["架空市しらさぎ区", "架空市あおば区"], "あおば区みどり台1-2-3") == "架空市あおば区みどり台1-2-3", "区域のどれかの区なら、その市を付ける"
+
+
+def test_doubled_wards_counts_the_addresses_that_repeat_a_ward():
+    """実際の資源の側の試験が使う数え方（件数だけを返す）"""
+    assert oc.doubled_wards("架空市しらさぎ区しらさぎ区みどり台1-2") == 1
+    assert oc.doubled_wards("拠点の住所 架空市しらさぎ区みどり台1-2、架空市しらさぎ区みどり台3-4") == 0, "別の住所に同じ区があるのは数えない"
+    assert oc.doubled_wards("拠点の住所 架空市しらさぎ区1-1、架空市あおば区あおば区2-2") == 1
+    assert oc.doubled_wards("架空市しらさぎ区（住所の登録なし）") == 0
 
 
 def test_site_addresses_stand_in_when_the_org_has_no_address():

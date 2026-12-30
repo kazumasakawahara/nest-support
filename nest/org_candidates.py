@@ -129,18 +129,50 @@ def _clean(address):
     return re.sub(r"(?<=\d)ー(?=\d)", "-", text)
 
 
+PREFECTURE = r"(?:東京都|北海道|(?:京都|大阪)府|[^\d\s]{2,3}県)"
+ADDRESS_HEAD = re.compile(r"^((?:〒?\s*\d{3}[-‐－ー−]?\d{4}\s*)?(?:%s\s*)?)(.*)$" % PREFECTURE, re.S)
+LEADING_WARD = re.compile(r"^[^\d\s]{1,4}区")
+
+
+def _area_parts(name):
+    """区域の名前を（市町村の名前, 区の名前, 郡を除いた町村の名前）に分ける。政令市の区は「○○市△△区」の形。"""
+    name = re.sub("^" + PREFECTURE, "", _clean(name))
+    m = re.match(r"^(.+?市)(.+区)$", name)
+    if m:
+        return m.group(1), m.group(2), None
+    if name.endswith("区"):
+        return None, name, None
+    return name, None, name.split("郡", 1)[1] if "郡" in name else None
+
+
 def _with_area(address, areas):
-    """住所に市・町・村の字が無いときは、区域の名前を前に付ける（2026-12-31 河原さん。G-133 (a) を改めた）。
-    区域の名前の終わりと住所の始まりが重なるとき（2 字以上）は、二度書かない。区域が二つ以上なら「・」でつなぎ、間を空ける。"""
+    """住所に区域の市町村名が入っていないときは、区域の名前を前に付ける（2026-12-31 河原さん。台帳 G-135・G-136）。
+    - 判定は、市・町・村の字の有無ではなく、区域の市町村名が住所に入っているかで行う（「大手町」などの町名に引かれない）
+    - 頭の郵便番号と県名は、除いてから比べる（表示には残す）
+    - 住所が区域の区の名前で始まるときは、市の名前だけを足す（区の名前を二度書かない）
+    - 住所の区と、区域の区が違うときは、何も付けず、住所をそのまま出す
+    - 区域が二つ以上で、どの区とも重ならないときは、区域の名前を「・」でつないで前に置く"""
     names = [_clean(x) for x in sorted(x for x in areas or [] if x)]
-    if re.search("[市町村]", address) or not names:
+    if not names:
+        return address
+    head, core = ADDRESS_HEAD.match(address).groups()
+    parts = [_area_parts(x) for x in names]
+    if any((city and city in core) or (bare and bare in core) for city, ward, bare in parts):
+        return address
+    for city, ward, bare in parts:
+        if ward and core.startswith(ward):
+            return head + (city or "") + core
+    if LEADING_WARD.match(core) and any(ward for city, ward, bare in parts):
         return address
     if len(names) > 1:
         return "%s %s" % ("・".join(names), address)
-    for k in range(min(len(names[0]), len(address)), 1, -1):
-        if names[0].endswith(address[:k]):
-            return names[0] + address[k:]
-    return names[0] + address
+    return head + names[0] + core
+
+
+def doubled_wards(shown):
+    """所在地の表示のうち、一つの住所の中で区の名前が二度出るものの数（実際の資源の側の試験が、件数だけを見るのに使う）。"""
+    pieces = shown[len(SITE_HEAD):].split("、") if shown.startswith(SITE_HEAD) else [shown]
+    return sum(1 for x in pieces if re.search(r"(.{2}区).*\1", x))
 
 
 def location(areas, address=None, site_addresses=None):
@@ -149,7 +181,7 @@ def location(areas, address=None, site_addresses=None):
     2. 無ければ、有効なサービスの拠点の住所（Service.siteAddress）。「拠点の住所」と頭に書き、表記の揺れをそろえて重複を除き、
        決まった順（文字の順）で全部を「、」でつなぐ（2026-12-31 河原さん。台帳 G-135）
     3. どちらも無ければ、区域の名前（「・」でつなぐ）に「住所の登録なし」を添える
-    1・2 の住所に市・町・村の字が無いときは、区域の名前を前に付ける。"""
+    1・2 の住所に区域の市町村名が入っていないときは、区域の名前を前に付ける（_with_area）。"""
     if isinstance(address, str) and address.strip():
         return _with_area(address.strip(), areas)
     sites = sorted({_with_area(_clean(x), areas) for x in site_addresses or [] if isinstance(x, str) and x.strip()})

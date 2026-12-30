@@ -136,3 +136,13 @@ def test_for_involvement_agrees_with_the_whole_count(resource, everything):
             wrong += (c["twins"] > 0) != (c["orgId"] in twins)
     assert checked > 0, "一件も確かめられなかった"
     assert wrong == 0, "同じ機関の数が全体の数え方と合わない候補が %d 件（%d 件中）" % (wrong, checked)
+
+
+def test_no_location_repeats_a_ward(everything, capsys):
+    """全機関の所在地を組み立て、区の名前が二重になるものが 0 件であること（2026-12-31 河原さん。台帳 G-136。件数だけ）"""
+    from nest import org_candidates as oc
+    doubled = sum(1 for c in everything if oc.doubled_wards(oc.place(c)) > 0)
+    with capsys.disabled():
+        print("\n[所在地] 有効な機関 %d 件。区の名前が二重になる所在地 %d 件" % (len(everything), doubled))
+    assert len(everything) > 0, "機関を一件も読めなかった"
+    assert doubled == 0, "区の名前が二重になる所在地が %d 件" % doubled
