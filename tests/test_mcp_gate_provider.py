@@ -24,7 +24,7 @@ def _candidates(monkeypatch, found=(C1, C2)):
 def test_the_gate_has_the_choose_provider_tool():
     m = _mcp()
     tools = [n for n, f in inspect.getmembers(m, inspect.isfunction) if f.__module__ == m.__name__ and not n.startswith("_")]
-    assert sorted(tools) == ["choose_provider", "link_organization", "staff_id", "submit_proposal"]
+    assert sorted(tools) == ["choose_provider", "link_organization", "organization_candidates", "staff_id", "submit_proposal"]
 
 
 def test_choose_provider_takes_readable_names_and_no_staff_id():

@@ -246,10 +246,11 @@ def test_link_checks_the_quote_with_one_name_and_looks_up_with_the_other(monkeyp
 
 
 def test_the_mcp_tool_cannot_look_up_by_a_name_that_is_not_in_the_quote(monkeypatch):
-    """MCP link_organization は今までどおり。引用に無い名前で候補を引いて結べない"""
+    """MCP の道具は、引用に無い名前で候補を引けない（lookup_name を渡す道が無い）。
+    2026-12-30：link_organization は候補の印を受ける形になった（台帳 G-133 の B）。候補を引くところ（organization_candidates）で止まる"""
     from nest import mcp_gate
-    assert set(inspect.signature(mcp_gate.link_organization).parameters) == {"code", "involvement_id", "org_name", "org_id"}
-    assert list(inspect.signature(mcp_gate._link).parameters) == ["driver", "resource_driver", "code", "involvement_id", "org_name", "org_id"]
+    assert "lookup_name" not in inspect.signature(mcp_gate.link_organization).parameters
+    assert list(inspect.signature(mcp_gate._candidates).parameters) == ["driver", "resource_driver", "code", "involvement_id", "org_name"]
     for p in (REPO / "nest").glob("mcp_*.py"):
         assert "lookup_name" not in p.read_text(encoding="utf-8"), p
     sent = []
@@ -258,10 +259,12 @@ def test_the_mcp_tool_cannot_look_up_by_a_name_that_is_not_in_the_quote(monkeypa
     monkeypatch.setattr(org_link, "_facts", lambda driver, code, inv: FACTS)
     monkeypatch.setattr(org_candidates, "for_involvement", lambda driver, name, **kw: _cands(name))
     monkeypatch.setattr(gw, "submit", lambda req, driver, **kw: sent.append(req) or {"ok": True, "errors": [], "ids": {}})
-    out = mcp_gate._link(None, None, CODE, INV, REAL, ORG)  # 元の名前を当てても、引用に無いので止まる
+    out = mcp_gate._candidates(None, None, CODE, INV, REAL)  # 元の名前を当てても、引用に無いので候補を引けない
     assert not out["ok"] and any("引用に無い" in e for e in out["errors"]) and not sent
-    out = mcp_gate._link(None, None, CODE, INV, "施設A", ORG)  # 置き換えは引用にあるが、その名前の候補に無い
-    assert not out["ok"] and any("候補に無い" in e for e in out["errors"]) and not sent
+    out = mcp_gate._candidates(None, None, CODE, INV, "施設A")  # 置き換えは引用にあるが、その名前の候補は無い。印が出ない
+    assert out["ok"] and out["candidates"] == [] and out["choiceToken"] is None and not sent
+    out = mcp_gate._link(None, None, CODE, INV, "施設A", "つばさ工房わかば（架空）", "架空市（住所の登録なし）", ORG, "印では無い文字")
+    assert not out["ok"] and not sent, "印が無ければ結べない"
 
 
 def test_only_the_local_tool_reads_the_table():

@@ -71,7 +71,7 @@ def test_the_local_tool_links_what_the_gate_tool_could_not(drivers, setup, capsy
     assert found, "候補が出ない（資源の側の一式を確かめる）"
     chosen = found[0]["orgId"]  # 人が番号で選んだことに当たる。名前も ID も出さない
     assert chosen not in {c["orgId"] for c in setup["gate_candidates"]}  # 書き込み受付は、置き換えた名前ではこの機関を出せない
-    blocked = mcp_gate._link(personal, resource, setup["code"], setup["inv"], NAME, chosen)  # MCP は元の名前を当てても結べない
+    blocked = mcp_gate._candidates(personal, resource, setup["code"], setup["inv"], NAME)  # MCP は元の名前では候補も引けない（2026-12-30）
     assert not blocked["ok"] and any("引用に無い" in e for e in blocked["errors"])
 
     assert setup["run"]() == 0

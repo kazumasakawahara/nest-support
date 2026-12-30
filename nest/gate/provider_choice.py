@@ -14,41 +14,23 @@
 - 限界：機関を選んで渡すのは Claude のまま。職員が可否の窓を読まずに許可すると通る。この道具を「常に許可」にしない
   （docs/OPERATIONS.md。機械では点検できない）。試運転で読まずに許可してしまうと分かったら、Mac の小さな窓で選ぶ形に切り替える（台帳 G-132）
 """
-import re
-import secrets
 import time
-import unicodedata
 import uuid
 from collections import Counter
 
 from nest import ids, org_candidates
 from nest.gate import intake
 from nest.gate import write as gw
+from nest.gate.choice import VALID_SECONDS, Store, chosen_errors, same
 from nest.gate.proposal import CLIENT_OF
 
-VALID_SECONDS = 300
 CHOICE_ERROR = "提供元の機関が未確定"  # 入口の点検が、選ぶ前に必ず出す理由の頭
-
-
-class Store(dict):
-    """候補の印 → 書面と候補の控え。メモリの中だけ。"""
-
-    def sweep(self, now):
-        for token in [t for t, e in self.items() if e["expires"] < now]:
-            del self[token]
-
-
 STORE = Store()
+_same = same
 
 
 def _stop(stage, errors, warnings=()):
     return {"ok": False, "stage": stage, "errors": list(errors), "warnings": list(warnings)}
-
-
-def _same(a, b):
-    def norm(x):
-        return re.sub(r"\s+", "", unicodedata.normalize("NFKC", x)) if isinstance(x, str) else None
-    return norm(a) is not None and norm(a) == norm(b)
 
 
 def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.time, store=STORE):
@@ -79,15 +61,13 @@ def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.
         return _stop("choice", ["提供元「%s」の候補が多く、全部を示せない。何も書いていない（原文の名前をそのまま、長く書く）" % name],
                      checked["warnings"])
     current = now()
-    store.sweep(current)
     shown = org_candidates.shown(found["candidates"])
     if not any(c["selectable"] for c in shown):  # 候補はあるが、どれも見分けられない。印を出さない
         out = _stop("choice", ["提供元「%s」の候補は、名前も所在地も同じで見分けられない。何も書いていない" % name], checked["warnings"])
         out["providerChoice"] = {"providerName": name, "candidates": shown, "choiceToken": None, "validSeconds": 0}
         return out
-    token = secrets.token_urlsafe(24)
-    store[token] = {"staff": staff_id, "code": code, "original": original, "proposal": proposal, "providerName": name,
-                    "candidates": shown, "expires": current + VALID_SECONDS}
+    token = store.issue({"staff": staff_id, "code": code, "original": original, "proposal": proposal, "providerName": name,
+                         "candidates": shown}, current)
     out = _stop("choice", ["提供元の機関を職員が選ぶまで、何も書いていない"], checked["warnings"])
     out["providerChoice"] = {"providerName": name, "candidates": shown, "choiceToken": token, "validSeconds": VALID_SECONDS}
     return out
@@ -96,28 +76,16 @@ def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.
 def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_location, now=time.time, store=STORE):
     """二段目。返り値：通れば {"ok": True, "pending", "counts", "ids", "warnings", "provider"}、止まれば {"ok": False, "stage", "errors"}。
     印は、通っても止まっても、ここで捨てる（一度だけ）。"""
-    current = now()
-    entry = store.pop(token, None) if isinstance(token, str) else None
-    store.sweep(current)
+    entry, reason = store.take(token, now())
     if entry is None:
-        return _stop("choice", ["候補の印が無いか、使用済み（印は一度だけ使える）。submit_proposal からやり直す"])
-    if entry["expires"] < current:
-        return _stop("choice", ["候補の印の有効な時間（%d 秒）を過ぎた。submit_proposal からやり直す" % VALID_SECONDS])
+        return _stop("choice", [reason + "。submit_proposal からやり直す"])
     errors = []
     if entry["staff"] != staff_id or entry["code"] != code:
         errors.append("候補の印は、別の本人か別の職員の書面のもの")
-    if not _same(provider_name, entry["providerName"]):
+    if not same(provider_name, entry["providerName"]):
         errors.append("原文の提供元の名前が、候補を出した書面のもの（%s）と合わない" % entry["providerName"])
-    chosen = next((c for c in entry["candidates"] if c["orgId"] == org_id), None)
-    if chosen is None:
-        errors.append("機関 ID %r は候補の一覧に無い（候補の中から職員が選んだ機関だけを通す）" % (org_id,))
-    elif not chosen["selectable"]:
-        errors.append("機関 ID %s は、名前も所在地も同じ機関がほかにあり、見分けられない。選べない" % org_id)
-    else:
-        if not _same(org_name, chosen["name"]):
-            errors.append("選んだ機関の名前が、機関 ID %s の名前（%s）と合わない" % (org_id, chosen["name"]))
-        if not _same(org_location, chosen["location"]):
-            errors.append("選んだ機関の所在地が、機関 ID %s の所在地（%s）と合わない" % (org_id, chosen["location"]))
+    more, chosen = chosen_errors(entry["candidates"], org_id, org_name, org_location)
+    errors += more
     if errors:
         return _stop("choice", errors)
     checked = intake.check(entry["proposal"], entry["original"], staff_id, "req-provider-" + uuid.uuid4().hex, provider_org_id=org_id)
