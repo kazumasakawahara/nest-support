@@ -1,4 +1,8 @@
-# HANDOVER — 2026-12-23 feat/purge-pseudonym-originals（feat/local-pseudonymize から分けた。main は PR #29 まで取り込み済み：1d200cc）
+# HANDOVER — 2026-12-30 段階 L を再開（main は PR #32 まで：b025bab。作業ブランチ `claude/project-thread-5qoxhx`）
+
+> **2026-12-30（クラウドのスレッド）**：ADR-002 の受け入れ試験の表（16 行）を main と照合した（`docs/proposals/2026-12-30-adr-002-acceptance-check.md`。今できる 1・一部できる 10・まだ作っていない 5。架空の 3 事例はどれも最後まで通らない）。河原さんが 7 件を決め（台帳 G-124）、確認点 J-1 を承認して**段階 L を再開した**。段階 K・L・M を `docs/implementation-plan.md` に移した。コードと正典は変えていない。次は計画の行 L-ア。
+> 同じ日に main に入ったもの：PR #30（`feat/purge-pseudonym-originals`。台帳 G-121・G-122）、PR #31（`doctor.sh` を Mac と Linux の両方で動くようにした。Mac での実行は未確認。`docs/journal/2026-12-30-doctor-sh-mac-linux.md`）、PR #32（push の決まり。台帳 G-123）。
+> 下の 12-22〜23 の段落と、「再開コマンド」「前提」の Mac に関する記述は、12-23 の時点のまま残した（クラウドからは Mac の状態を確かめられない）。
 
 > 2026-12-22〜23 の作業は「読み取りのスキルの照会が、該当する人や項目を黙って落とす不備」の修正（PR #21）、同じ観点での `resilience-checker` の修正（PR #23。マージ済み）、残る 7 本の修正と「今日」を日本の日付にそろえる修正（PR #24。マージ済み）、会話での確かめと、そこで見つかった 4 つの直し（PR #25。マージ済み）、claude.ai の側の版での確かめと、禁忌の書き方の決まり（台帳 G-115。PR #26。マージ済み）。**「黙って落とす不備」の修正は、これで一区切り。**その後、はじめての方向けの一冊 `docs/MANUAL.md` を作り、入口の文書を今の作りに合わせた（台帳 G-116。PR #27。マージ済み）。続けて、練習用と実データの DB を取り違えない歯止めと、緊急時の案内の直しを入れた（台帳 G-117。PR #28。マージ済み）。さらに、契約の形を比べ、語りを手元で仮名にする段の試作を始めた（台帳 G-118。ブランチ `feat/local-pseudonymize`。commit まで）。同じブランチで、仮名の文から入った関わりに、職員が手元のターミナルで機関を結ぶ道具を足した（台帳 G-119。DB を使う試験は 12-23 09:20 に全部流し、落ち 0）。続けて、原文・下書き・仮名の文を消す道具と、`doctor.sh` の点検を作った（台帳 G-121。ブランチ `feat/purge-pseudonym-originals`。commit まで。河原さんが (c)(j) を直し、ほかを承認した。DB を使う試験は 12-23 09:50 に全部流し、落ち 0）。`feat/local-pseudonymize` は PR #29 で main にマージ済み（河原さんの報告。`origin/main` は 1d200cc）。段階 L の作業は 2026-11-12 から進めておらず、下の段階 L に関する記述は 11-12 時点のまま残した。
 > 前の HANDOVER（2026-11-10 stage-l、2026-11-12）は git 履歴にある。2026-08-03 の HANDOVER（ce627d9）に書かれた
@@ -7,8 +11,8 @@
 ## 再開コマンド（pytest・check_drift・doctor は 2026-12-23 07:19 のあと、G-117 の変更を入れた中身でもう一度確かめた）
 
 ```bash
-cd ~/Dev-Work/project/nest-support && git switch feat/purge-pseudonym-originals   # まだ push していない。main（1d200cc。PR #29 のマージ）より 4 commit 先、マージの commit 1 つ分だけ後ろ（中身は同じ。rebase はしていない）
-uv run pytest -q                       # 1606 passed, 177 skipped（DB を使う試験は skip。2026-12-23 09:54。check_drift ずれ 0 件・doctor 0 failed も同じ時刻）。G-118・G-119・G-121 の試験を含む。main（fe6e6a4）は 1466 passed, 172 skipped
+cd ~/Dev-Work/project/nest-support && git fetch origin && git switch main && git pull   # main は b025bab（PR #32）。12-23 の作業ブランチ feat/purge-pseudonym-originals は PR #30 で main に入った。12-30 の文書の変更はブランチ claude/project-thread-5qoxhx（push 済み。PR は河原さんが作る）
+uv run pytest -q                       # 1606 passed, 177 skipped（DB を使う試験は skip。2026-12-23 09:54。check_drift ずれ 0 件・doctor 0 failed も同じ時刻）。G-118・G-119・G-121 の試験を含む。main（fe6e6a4）は 1466 passed, 172 skipped。2026-12-30 にクラウド（Linux）の main と作業ブランチでも 1606 passed・177 skipped、check_drift ずれ 0 件（DB を使う試験と doctor は流していない）
 uv run python scripts/check_drift.py   # ずれ 0 件
 ./scripts/doctor.sh                    # 35 passed, 2 warned, 0 failed（DB が止まっているとき。[11] は二つとも「まだ無い」。この Mac に ~/nest-private/・~/nest-intake/ は無いので、[11] の権限・除外・30 日過ぎの判定は試験の中の仮の置き場所でだけ確かめた）
 ```
@@ -35,8 +39,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 | 想定 | 確かめ方 | 最終確認日 |
 |---|---|---|
-| main は origin/main と同じか（12-23 09:45 に fetch した `origin/main` は 1d200cc＝PR #29 のマージ。手元の main は fe6e6a4 のままで、pull していない）。以下は 12-23 朝の記述：main は origin/main と同じ（bb80706。PR #26 のマージ）。段階 L（e353f7e）と PR #21〜#26 を含む。その後の変更（`docs/MANUAL.md` と入口の文書の直し・台帳 G-116・この HANDOVER）が main に入っているかは、`git log origin/main -1` と `gh pr list` で確かめる。**マージは河原さん** | `git status -sb`、`git log origin/main -1`、`gh pr list` | 2026-12-23 |
-| **作業ブランチの push は Claude、PR とマージは河原さん。**（2026-12-30。台帳 G-123）main に commit しない（hook が止める）。12-22 は、河原さんの指示を受けて Claude が手元の main への取り込み・push・PR の作成を行い、GitHub でのマージは河原さんが行った。12-23 も、河原さんの指示を受けて Claude が作業ブランチの push と PR #24 の作成を行い、マージは河原さんが行った。同じ日の PR #25 と、禁忌の書き方の決まり（台帳 G-115）の PR も同じ。その場の指示によるもので、決まりを変えたわけではない | — | 2026-12-23 |
+| **2026-12-30：`origin/main` は b025bab（PR #32 のマージ）。Mac の手元の main が同じかは未確認（pull が要る）。** 以下は 12-23 の記述：main は origin/main と同じか（12-23 09:45 に fetch した `origin/main` は 1d200cc＝PR #29 のマージ。手元の main は fe6e6a4 のままで、pull していない）。以下は 12-23 朝の記述：main は origin/main と同じ（bb80706。PR #26 のマージ）。段階 L（e353f7e）と PR #21〜#26 を含む。その後の変更（`docs/MANUAL.md` と入口の文書の直し・台帳 G-116・この HANDOVER）が main に入っているかは、`git log origin/main -1` と `gh pr list` で確かめる。**マージは河原さん** | `git status -sb`、`git log origin/main -1`、`gh pr list` | 2026-12-23 |
+| **作業ブランチの push は Claude、PR とマージは河原さん。**（2026-12-30 に決まりを変えた。台帳 G-123。それより前の決まりは「push・PR・マージは河原さん。Claude は commit まで」）main に commit しない（hook が止める）。**以下は 12-22〜23 の時点の説明（前の決まりのもとでの例外の記録）**：12-22 は、河原さんの指示を受けて Claude が手元の main への取り込み・push・PR の作成を行い、GitHub でのマージは河原さんが行った。12-23 も、河原さんの指示を受けて Claude が作業ブランチの push と PR #24 の作成を行い、マージは河原さんが行った。同じ日の PR #25 と、禁忌の書き方の決まり（台帳 G-115）の PR も同じ。12-22〜23 の時点では、これらはその場の指示によるもので、決まりを変えたわけではなかった。決まりそのものは 12-30 に変わった | — | 2026-12-30 |
 | `~/.claude/skills` の読み取りのスキルはこのリポジトリへのリンク。**開いているブランチの内容がそのまま使われる**（main なら、PR #25 までの直しが入った版） | `ls -l ~/.claude/skills` | 2026-12-22 |
 | claude.ai の側は 9 本：`provider-search` v4、`emergency-protocol` v7、`resilience-checker` v2、`insight-agent` v4、ほかの 5 本（`neo4j-support-db`・`data-quality-agent`・`visit-prep`・`onboarding-wizard`・`ecomap-generator`）は v3。PR #28 までの直しが入っている（main の SKILL.md と同じ内容）。リポジトリを直しても自動では変わらない。claude.ai に無いのは `narrative-extractor` だけ | claude.ai のプラグインの画面で「ファイル」を見る | 2026-12-23（claude.ai の側の Claude が反映し、画面で本文を照合。河原さんの報告） |
 | 職員：管理者「事務局」STF-01M6XBX18S58S4CD90W71YTH6C、職員「相談支援専門員A」STF-01M6XC4Y216FH8S736MS5S2CNV。**書き込み受付の職員（`gate_staff`）は相談支援専門員A のまま**（河原さんの指示） | `uv run python scripts/gate_staff.py check`、`uv run python scripts/staff_token.py list` | 2026-11-12（河原さんの報告） |
@@ -51,7 +55,7 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 ## 現在地
 
-- 目標：ADR-001・ADR-002 の作り直し。段階 L（入口・書き込み受付・narrative-extractor）を試走しながら直している。計画は `docs/implementation-plan.md`、段階 L・M の案は `docs/proposals/2026-11-08-stage-L-M.md`
+- 目標：ADR-001・ADR-002 の作り直し。**段階 L を再開した（2026-12-30。確認点 J-1 の承認）。** 計画は `docs/implementation-plan.md`（段階 K・L・M を 12-30 に移した。もとの案 `docs/proposals/2026-11-08-stage-L-M.md` は記録として残す）。段階 L の順：L-ア（事例を `docs/fixtures/` に置き、印と期待値を直す）→ L-イ（新規の欄を足す）→ 任意後見の効力前 → L-ウ（書面）→ L-エ（＝L-2。承認を受付に）→ L-正典（正典の変更案を ADR の形で）→ 確認点 L-正典 → 失効・交代・修正 → 食い違いと根拠を足す道具 → L-3 → L-4 → 確認点 L-1
 - 進捗：
   - [x] 段階 A〜J、確認点 L-0（前の HANDOVER のとおり）
   - [x] 段階 L の最初（正典 v0.13、入口と受付の規則、書き込み受付の MCP `nest-gate`、narrative-extractor の書き直し）
@@ -111,7 +115,10 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
   - [x] **`emergency-protocol`：禁忌は DB の文（`action`）のまま書く（2026-12-23。台帳 G-115）**。「安全の決まり」に 1 行足した。見出しが「絶対にしないこと」なので、「〜しない」と言い換えない。照会は変えていない。毎回流れる試験を 1 本足した（足す前に落ちるのを見た）
   - [ ] **会話で確かめていないもの**：終了予定（`ContinuingUntil`）・終了（`Ended`）・開始前（`NotStarted`）の区分の表示。その登録がある架空の本人が、試走の DB に要る。照会の結果は、試験用の DB の架空のデータで確かめてある
   - [ ] `scripts/submit_proposal.py` と手順書の予備の小段を外すか（G-94。河原さんの指示待ち）
-  - [ ] 段階 L・M の案（K-5）を計画に移していない
+  - [x] 段階 L・M の案（K-5）を計画に移した（2026-12-30。台帳 G-124・G-125）
+  - [x] **ADR-002 の受け入れ試験と main の照合（2026-12-30。`docs/proposals/2026-12-30-adr-002-acceptance-check.md`）**。16 行のうち、今できる 1（点検で止まる案）、一部できる 10、まだ作っていない 5（失効・交代・修正・任意後見の効力前・支援の輪の出力）。DB は起動していない。3 事例を Claude Desktop で通してはいない
+  - [x] **照合の 3 への河原さんの決定 7 件（2026-12-30。台帳 G-124）**：(1) `KeyPerson` は、原文に連絡先の指定や交代がはっきり書かれているときだけ案に出す。希望や推測では書かない (2) 書面の確度の決まりは変えず、事例の期待値を直す (3) 年月までの日付に日を補わない (4) `ChangeProposal` は一つのラベル、`Expire` は足さない。失効した禁忌は「失効（日付）」として分けて出す。失効日が先ならその日まで有効。正典の版上げは ADR の形の変更案と承認の後 (5) 電話番号を含む引用は入口で止める。登録した名前・住所・生年月日は引用の中でも伏せる。登録していない名前は伏せられない（限界） (6) 方針の見立ては出力にだけ書く (7) 確認点 J-1 を承認、段階 L を再開
+  - [ ] 段階 L の次の行：L-ア（計画）。まだ始めていない
 
 ## グレーな判断
 
@@ -142,7 +149,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 - 原文・下書き・仮名の文を消す道具（台帳 G-121）で Claude が決めた 11 点のうち、(a)(b)(d)(e)(f)(g)(h)(i)(k) は 2026-12-23 に河原さんが承認した。(c)（未確定の見方）と (j)（`doctor.sh` の 30 日過ぎの点検）は河原さんが直し、そのとおり作った。(c) の実装で Claude が足したこと：続柄そのもの（`RELATED_TO.status`）が未確定のときも残す。話し手・関わりの相手は、人でも本人でも未確定なら残す。続柄は、根拠の記録の ID を持つ関係を全部見る（本人で絞らない）。(j) の実装で Claude が決めたこと：原文・下書きの件数と仮名の文の件数を分けて出す。どちらも試験を先に書き、直す前に落ちるのを見た（DB を使わない試験 6 本、DB を使う試験 2 本：記録は承認済みで禁忌だけが未確定・人だけが未確定）。DB を使う試験で確かめていないもの：関わりの相手（`CONCERNS` の先の人）だけが未確定の場合（その関わり自体が未確定で入るので、`EVIDENCED_BY` の側で残る）
 - **音声を消す道具（`scripts/purge_voice.py`）は変えない**（2026-12-23 河原さん。台帳 G-122）。文字起こしを止めていて録音が残らず、ADR-002 で外すと決まっているため。今は記録（`Record`）が承認済みかだけで見る。**再び使うことになったら、G-121 (c) と同じ見方（記録に結ばれたもの・話し手・関わりの相手・続柄の人にも未確定が無いこと）にそろえる**
 - `scripts/purge_pseudonym.py` を流す日は、週に一度・金曜日のバックアップの日（音声と同じ。DB を止める前。`docs/OPERATIONS.md` の 7 の枠。台帳 G-122）。枠の行をそのまま流す試験は `tests/test_pseudonym_purge_day.py`（足す前に 3 本とも落ちるのを見た）
-- 台帳の次の番号は G-123
+- 台帳の次の番号は G-126（G-123：push の決まり、G-124：照合の 3 への決定、G-125：G-124 を計画に写すときに Claude が決めたこと）
+- **G-125 は河原さんの承認の言葉がまだ無い**（2026-12-30 に報告した）。主なもの：(a) 確認点 J-1 の承認の後も、実データは契約の形が決まるまで入れない (d) 住所・生年月日は「登録した値を引用の中でも伏せる」と読み、形で見つけて入口で止めることは決めていない (f) 書面の確度の直しは B-3 だけ。A-2・B-2 は職員の記録なので原文の印どおり
 - 試験用のコンテナ `nest-redesign-test` は、無くなった Docker のネットワークを参照していて起動できず、同じ設定で作り直した（`up -d --no-deps --force-recreate neo4j-test`）。データの置き場所は同じ
 - G-102 の実装で Claude が決めたこと（報告済み・承認の言葉はまだ無い）：情報提供の書面（`ProvisionDocument`）の案に続柄があっても入口で止めない（書き込み受付が書面を受けないので今は害が無い）。人の承認は、続柄の根拠の記録がすべて差し戻し済みでも止まる（ほかの根拠と同じ扱い）
 - G-103 の実装で Claude が決めたこと（報告済み）：試験用の DB のパスワードを個人の側と共有。`NEST_DB_TARGET` を端末に設定したままだと端末の道具も試験用に向く（決まった二つから選ぶ作りなので防いでいない）
@@ -152,9 +160,11 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 0. **機関を結んだ後の、事業所の名の扱いは決まった**（台帳 G-120。2026-12-23 河原さん）：架空の事例の DB では今のまま。実データの DB では、照会口が `orgId` を実名・住所と同じ扱いで一律に返さない（関わりごとに隠し分けない）。今は照会口を変えず、実データの DB を分けて作るときに一緒に作る。**そのとき、事業所の名が出なくなるスキルは 6 本**（`emergency-protocol`（医療・後見の機関）、`visit-prep`、`neo4j-support-db`、`ecomap-generator`、`resilience-checker`（代わりの関わりの機関）、`provider-search`（本人の今の関わり、今の事業所を候補から除くこと、以前の関わりの印））。**職員が手元で機関の名前を見る方法が要る**（今は無い）。詳しくは `docs/proposals/2026-12-23-switch-to-real-db.md` §5-3
 0. **病院の名を残すかどうか**（台帳 G-118 (3)）：実データを始める前に見直す（2026-12-23 河原さん）
-1. **L-2 で決める論点**（`docs/proposals/2026-11-08-stage-L-M.md`）：1 差し戻した禁忌の出し直し、2 危険度が分からないときの値、3（作った）、4 終わった関わり、5 照会 13 は上限 500 で新しいものが返らない（本人で絞るのを基本にするか）、6 自己承認は止めずに記録だけでよいか
+1. **L-2 で決める論点**（`docs/implementation-plan.md` の段階 L）：1 差し戻した禁忌の出し直し、2 危険度が分からないときの値、3（作った）、4 終わった関わり、5 照会 13 は上限 500 で新しいものが返らない（本人で絞るのを基本にするか）、6 自己承認は止めずに記録だけでよいか
 2. 続柄の残り（提案 2026-11-12 §7）：既にいる人に後から続柄を足す道（職員が作る形を推す）、C-N5AE5P の結ばれていない 3 人、機関の職員は続柄で見分けられず二重に作られる
-3. 支援の方針の水準の見立てを置く場所（L-3 の前に決める）、情報提供の書面の見立て
+3. 支援の方針の水準の見立てを置く場所は決まった（出力にだけ「記録者の見立て」として書く。2026-12-30 河原さん。台帳 G-124 (6)）。情報提供の書面の見立ては未決
+3. **他の機関の人から口頭で聞いたことに【確認済み】を付けてよいか**（事例 B-2。主治医への電話の回答）。今の決まりでは、書面で受ければ「伝聞」、電話で聞いて職員が【確認済み】と書けば「確認済み」になる。河原さんの決定を待つ（照合の文書「決定の後に確かめたこと」。Claude のおすすめは【伝聞】にそろえる）。決まるまで B-2 の期待値は変えない
+3. 正典の変更案（`ChangeProposal`、案に書ける `KeyPerson` の範囲、失効の読み方）は、ADR の形で書いて承認を待つ（計画の行 L-正典。まだ書いていない）
 4. 前の DB（7687）に書く前提のスキル 2 本の扱い（「書くのはゲートだけ」という今の決まりと合わない）：
    - `wamnet-provider-sync`：Mac からは外してある（G-69）が、**claude.ai に残っている**。`~/.agents/skills` に切れたリンクも残っている
    - `support-db-write-gate`：`~/.claude/skills` と claude.ai の両方にある（このリポジトリの外）。退避するなら、参照している `neo4j-cypher-5x`・`session-closing-check`・`skill-sync` を先に直す
@@ -163,6 +173,9 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 ## 既知の罠・注意
 
 - **照会の `WHERE` は黙って落とす。** 空欄（null）との比較・期間の条件・言葉の一致で絞ると、落ちた人や項目があることが結果に出ない。安全に関わる照会では絞らず、区分や印を付けて全部返す。新しい照会を書くときも同じ
+- **読み取りのスキルは、有効の終わり（`validTo`）をどれも見ていない**（2026-12-30 の照合）。失効の日付を入れるだけでは、禁忌は今までどおり有効として出る。失効を作るときは読む側も同時に直し、失効したものを落とさず「失効（日付）」として分けて出す（台帳 G-124 (4)）
+- **照会口の `read_quote` と端末の `show` は、引用の文に混じった名前・電話番号を伏せない**（伏せるのは、値が登録した値と丸ごと同じときだけ。2026-12-30 の照合）。直すのは L-2（台帳 G-124 (5)）。直した後も、登録していない名前は伏せられない
+- **Library の `fixtures_kakuu_3cases.md` v1.1 は、確度の印が文の前にあり、【推定】を使う。** 入口の点検は文の直後の印を読み、【推定】は知らない印として止まる。そのまま通すと確度が合わない。L-ア で直すまで、中身だけを参考にする（印の決まりは `fixture_kakuu_haruto.md`）
 - **DB の時刻は UTC。** 照会の「今日」は `date({timezone: 'Asia/Tokyo'})` で取る。引数の無い `date()`・`datetime()`・`localdatetime()` を読み取りのスキルの照会に書くと試験で落ちる。試験の側の「今日」は端末の日付（日本時間）なので、0 時から 9 時の間は DB の `date()` と 1 日ずれる
 - **サービスを出す事業所の所在地は、資源の側の拠点（`Service.siteAddress`）にある。** 機関の欄（`address`・`phone`・`checkedOn`）は窓口の機関にしか入っていない。電話は事業所には入っていない。資源の側の照会を書くときは、機関の欄だけを見ない
 - 資源の DB を読む試験（`tests/test_provider_search_resource_live.py`）は、資源の写しの中身に左右される（区域と事業所は照会で選ぶ）。写しを入れ替えて落ちたら、まず数え直す
@@ -183,17 +196,20 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down                
 
 ## 次タスク（優先度順）
 
-- **A（次の最初）：G-121・G-122 の残り**：push・PR は河原さんの指示を待つ（ブランチ `feat/purge-pseudonym-originals`。commit まで済み）
+- **A（次の最初）：段階 L の L-ア**（計画 `docs/implementation-plan.md`）：架空の事例 3 件を `docs/fixtures/` に 1 事例 1 ファイルで置き、印を文の直後に直し、期待値を台帳 G-124 に合わせて直す。試験を先に書く。続きは L-イ（新規の欄）
+- A：河原さんに決めてもらうこと：事例 B-2 の【確認済み】（未決論点）、台帳 G-125 の可否。12-30 のブランチ `claude/project-thread-5qoxhx` の PR とマージ
+- A：`doctor.sh`（PR #31）を Mac で流して確かめる（BSD の stat・find。クラウドでは確かめられない）
+- （済み）G-121・G-122 の残り：`feat/purge-pseudonym-originals` は PR #30 で main に入った
 - B：実データの DB を分けて作るとき（`docs/proposals/2026-12-23-switch-to-real-db.md` §3）に、照会口が `orgId` を返さない作りと、§5-3 の二つ（スキル 6 本の直し、職員が手元で機関の名前を見る方法）を一緒に作る（台帳 G-120）
-- A：河原さんの指示を待つ。「黙って落とす不備」の修正は一区切り。次は、段階 L の再開か、下の「終了予定・終了・開始前の表示の確かめ」か
+- （済み）「黙って落とす不備」の修正は一区切り。段階 L は 12-30 に再開した
 - B：`docs/MANUAL.md` を、新しい Mac（または新しい利用者）で上から通して確かめる。初めて使う人に読んでもらう
 - A：契約の前に確かめること（`docs/proposals/2026-12-23-contract-comparison.md` §6）：Anthropic に障害・病歴を送ってよいか、復元しない約束、Bedrock の契約の相手と付属文書。架空の事例で Claude Desktop を Bedrock につないで試す
 - A：手元での仮名化の続き（`docs/PSEUDONYM_INTAKE.md`「まだ無いもの」）。どれを先に進めるかは河原さんに聞く（同じ名の別の人の見分け、Word・PDF・手書きの読み取り、長い記録での測り直し）
 - B：実データの DB への切り替え：進め方は決まった（甲＝事業者向けの契約の形を先に決め、Claude を入口にして始める。2026-12-23 河原さん。`docs/proposals/2026-12-23-switch-to-real-db.md`）。DB を分ける作り（同 §3）は、契約の見通しが立ってから。それまで実データは入れない
 - B：終了予定・終了・開始前の区分の表示を、会話で確かめる（試走の DB にその登録のある本人が要る。架空の本人を職員がゲートで入れるか、別の方法にするかは河原さんが決める）
 - B：資源の写しを入れ替えたら、下に区を持つ市に直接置かれた事業所の数を数え直す（台帳 G-111。今は 0 件）
-- B：段階 L の再開。河原さんの指示を待つ。試走の DB の残りの片づけを決めるなら、手順（手で入れた本人の仮名の一覧の確かめ → `backup.py dump` → 試しの実行の件数 → 河原さんが消す）を道具にする
-- B：L-2 の論点 1〜6 を決める材料をそろえる。`submit_proposal.py` を外すか（G-94）
+- B：試走の DB の残りの片づけを決めるなら、手順（手で入れた本人の仮名の一覧の確かめ → `backup.py dump` → 試しの実行の件数 → 河原さんが消す）を道具にする
+- B：L-2 の論点（1・2・4・5・6） を決める材料をそろえる。`submit_proposal.py` を外すか（G-94）
 - B：片づけ。ブランチ（GitHub の `fix/skills-silent-omissions`、Mac の `fix/renewal-date-not-recorded`・`fix/emergency-show-all-ngactions`・`fix/insight-show-clients-without-logs`・`docs/handover-2026-11-12`・`docs/handover-2026-12-22`・`docs/handover-2026-12-23`（commit なし。使わないことにした）・`fix/resilience-checker-silent-omissions`・`fix/remaining-skills-silent-omissions`（PR #24 でマージ済み）・`fix/provider-search-site-address`（PR #25 でマージ済み）・`fix/emergency-ngaction-wording`（禁忌の書き方の決まり）。GitHub の側に残っているかは未確認。`docs/handover-2026-12-22` と `fix/resilience-checker-silent-omissions` は `git branch --merged main` に出る（12-22 に確かめた）。ほかは出ない。中身が main に入っているかは未確認なので、消す前に確かめる）
-- C：段階 L・M の案（K-5）を計画に移す。L-1 の残り（失効・交代・修正・食い違い。`ChangeProposal` は正典 v0.15）
+- C：正典の変更案を ADR の形で書く（計画の行 L-正典。`ChangeProposal` は v0.15）。L-ウ・L-エ の後
 - D：河原さんの側の未決（G-80、療育手帳の通知の照合）。tsunagu-net への提案（G-40）の渡し方
