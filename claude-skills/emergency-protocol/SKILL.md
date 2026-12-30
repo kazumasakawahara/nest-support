@@ -46,14 +46,14 @@ OPTIONAL MATCH (x:Record)-[k:CONTRADICTS]->(n) WHERE k.resolvedAt IS NULL
 WITH c, n, collect(DISTINCT nr.certainty) AS ngEvidence, count(DISTINCT k) AS ngOpen,
      $situation <> '' AND (coalesce(n.action, '') CONTAINS $situation OR coalesce(n.reason, '') CONTAINS $situation
                           OR ($situation CONTAINS 'パニック' AND n.riskLevel = 'Panic')) AS ngMatch
-ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, ngMatch DESC
+ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, ngMatch DESC, n.ngActionId
 WITH c, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, reason: n.reason,
        status: n.status, evidence: ngEvidence, openContradictions: ngOpen, matchesSituation: ngMatch} END) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference)
   WHERE p.status IN ['Active', 'Pending']
 WITH c, ngActions, p,
      $situation <> '' AND (coalesce(p.category, '') CONTAINS $situation OR coalesce(p.instruction, '') CONTAINS $situation) AS cpMatch
-ORDER BY cpMatch DESC, CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END
+ORDER BY cpMatch DESC, CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, p.carePreferenceId
 RETURN c.bloodType AS bloodType, ngActions,
        collect(CASE WHEN p IS NULL THEN NULL ELSE {category: p.category, instruction: p.instruction, priority: p.priority,
        status: p.status, matchesSituation: cpMatch} END) AS carePreferences

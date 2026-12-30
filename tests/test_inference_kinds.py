@@ -40,7 +40,7 @@ def test_refused_kinds_cover_contracts_and_appointments():
 
 @pytest.mark.parametrize("kind", [k for k in KINDS if k not in ALLOWED])
 def test_without_inference_basis_other_kinds_still_pass(kind):
-    req = _inv(kind)
+    req = _inv(kind, **({"guardianshipType": "Guardianship"} if kind == "Guardianship" else {}))  # 後見の関わりには類型が要る（台帳 G-130）
     del req["nodes"][0]["properties"]["inferenceBasis"]
     rep = gv.validate(req)
     assert rep["ok"], rep["errors"]

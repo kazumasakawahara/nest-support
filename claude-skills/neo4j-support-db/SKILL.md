@@ -58,7 +58,7 @@ OPTIONAL MATCH (n)-[:IN_CONTEXT]->(cd:Condition)
 RETURN n.ngActionId AS id, n.action AS action, n.riskLevel AS riskLevel, n.reason AS reason, n.status AS status,
        collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, heardOn: r.heardOn}) AS evidence,
        count(DISTINCT k) AS openContradictions, collect(DISTINCT cd.name) AS conditions
-ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END
+ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, n.ngActionId
 ```
 
 ### 3. 推奨ケア
@@ -71,7 +71,7 @@ OPTIONAL MATCH (p)-[:RESPONDS_TO]->(cd:Condition)
 RETURN p.carePreferenceId AS id, p.category AS category, p.instruction AS instruction, p.priority AS priority,
        p.status AS status, collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, heardOn: r.heardOn}) AS evidence,
        collect(DISTINCT cd.name) AS conditions
-ORDER BY CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END
+ORDER BY CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, p.carePreferenceId
 ```
 
 ### 4. 特性・本人の願い・生活の歴史

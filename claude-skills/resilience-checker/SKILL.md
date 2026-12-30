@@ -256,7 +256,7 @@ RETURN r.careRoleId AS id, r.name AS role, r.frequency AS frequency, r.priority 
        endedPeople + endedInvolvements AS endedSubstitutes,
        invalidPeople + invalidInvolvements AS invalidSubstitutes,
        samePeople AS sameAsPerformer
-ORDER BY CASE r.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, role
+ORDER BY CASE r.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, role, r.careRoleId
 ```
 
 機関の名前（`involvements[].orgIds` をまとめて渡す）：

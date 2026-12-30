@@ -13,7 +13,7 @@
   （Organization の orgId は資源の側の ID なので依頼で渡す。linkedAt はゲートが付ける）
 - 埋め込みの項目（名前が embedding で始まる・終わる）は止める（D10）
 - 日付は正典の types のとおり。形の違うもの・時差の無い日時は補わずに止める
-- 後見の類型は kind が Guardianship の関わりにだけ書ける
+- 後見の類型は kind が Guardianship の関わりにだけ書ける。kind が Guardianship の関わりには類型が要る（2026-12-30 河原さん。台帳 G-130）
 - 新しい禁忌（NgAction）には根拠の記録（EVIDENCED_BY → Record）が一つは要る（台帳 G-52 (7)）。推奨ケア（CarePreference）も由来によらず同じ（台帳 G-63）
 - 終わり方 Transitioned は、任意後見受任者（guardianshipType VoluntaryGuardianshipContracted）と任意代理（kind AgencyContract）の関わりにだけ書ける（正典 v0.8。台帳 G-62）
 - 住所からの推定（inferenceBasis を持つ関わり）で作れる種類は Consultation と Administrative だけ。契約や選任で決まる関わりは住所から推し量れない（台帳 G-62・G-57）
@@ -273,6 +273,8 @@ def _check_retention(ck, nodes, rels):
 def _check_guardianship(ck, nodes):
     for n in nodes:
         p = n["properties"]
+        if n["label"] == "Involvement" and p.get("kind") == "Guardianship" and not p.get("guardianshipType"):
+            ck.errors.append("ノード %s: 後見（kind Guardianship）の関わりには、後見の類型（guardianshipType）が要る（正典の条件つきの必須。推し量って補わない）" % n["ref"])
         if n["label"] == "Involvement" and "guardianshipType" in p and p.get("kind") != "Guardianship":
             ck.errors.append("ノード %s: guardianshipType は kind が Guardianship の関わりにだけ書ける（kind %r）" % (n["ref"], p.get("kind")))
         if n["label"] == "Involvement" and "inferenceBasis" in p and p.get("certainty") != "Inference":
