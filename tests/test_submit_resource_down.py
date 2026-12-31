@@ -120,7 +120,7 @@ def test_an_own_record_with_an_org_name_goes_in_as_pending_when_the_resource_sid
     out = mcp_gate.submit_proposal(CODE, ORIGINAL, NAMED)
     assert out["ok"] and out["pending"] >= 1 and len(world["sent"]) == 1, "main と同じく、記録は未確定で入る"
     (choice,) = out["orgChoices"]
-    assert choice["candidates"] == [] and choice["choiceToken"] is None
+    assert choice["candidateCount"] == 0 and choice["choiceToken"] is None
     assert "候補を引けなかった" in choice["note"] and "機関未確定" in choice["note"] and "Down" in choice["note"]
     assert world["resource"].queries == 1, "つながらないと分かった後に、もう一度待たない"
 

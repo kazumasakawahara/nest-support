@@ -21,7 +21,8 @@ from mcp import Client
 from nest import connections, egress, mcp_gate, org_candidates
 from nest.gate import intake, proposal, provider_choice
 from nest.gate import write as gw
-from tests.test_provider_choice import C1, C2, CLIENT, CODE, NAME, ORG1, QUOTE, STAFF, _b3, _proposal
+from tests.test_provider_choice import C1, C2, CLIENT, CODE, QUOTE, STAFF, _b3, _proposal
+from tests.test_window import staff_chooses
 
 OWN_QUOTE = "本人は、音楽を聴くと落ち着くと話した"
 OWN_ORIGINAL = "架空の面談記録\n本人は、音楽を聴くと落ち着くと話した【本人の話】\n"
@@ -176,24 +177,24 @@ def test_a_proposal_that_stops_for_another_reason_tells_that_reason_first(env):
     assert _offer(Personal([_held()]), proposal_=_proposal(facts=[]))["stage"] == "intake"
 
 
-def _confirm(d, store, out):
-    chosen = next(c for c in out["providerChoice"]["candidates"] if c["orgId"] == ORG1)
-    return provider_choice.confirm(d, STAFF, CODE, out["providerChoice"]["choiceToken"], NAME, ORG1, chosen["name"],
-                                   chosen["location"], chosen["detail"], store=store)
+def _confirm(d, store, out, monkeypatch):
+    """2026-12-31：職員が、受付の出す窓で一つ目（ORG1）を選ぶ（案 B。偽の窓）"""
+    staff_chooses(monkeypatch, row=1)
+    return provider_choice.confirm(d, STAFF, CODE, out["providerChoice"]["choiceToken"], store=store)
 
 
-def test_the_second_step_looks_again_before_writing(env):
+def test_the_second_step_looks_again_before_writing(env, monkeypatch):
     store, d = provider_choice.Store(), Personal()
     out = provider_choice.offer(d, object(), STAFF, CODE, _b3(), _proposal(), store=store)
     d.rows = [_held()]  # 候補を出している間に、同じ書面の同じ引用が入った
-    done = _confirm(d, store, out)
+    done = _confirm(d, store, out, monkeypatch)
     assert not done["ok"] and done["stage"] == "duplicate" and env["sent"] == []
 
 
-def test_the_second_step_writes_new_quotes_and_keeps_the_warning(env):
+def test_the_second_step_writes_new_quotes_and_keeps_the_warning(env, monkeypatch):
     store, d = provider_choice.Store(), Personal([_held(status="Active")])
     out = provider_choice.offer(d, object(), STAFF, CODE, TWO, _proposal(facts=[_fact(Q2)], publicAssistances=[]), store=store)
-    done = _confirm(d, store, out)
+    done = _confirm(d, store, out, monkeypatch)
     assert done["ok"] and len(env["sent"]) == 1, done
     assert any("同じ書面から、すでに 1 件" in w for w in done["warnings"])
 

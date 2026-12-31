@@ -13,7 +13,8 @@ import uuid
 import pytest
 
 from tests.test_mcp_gate_live import _pending, _q, driver, setup  # noqa: F401
-from tests.test_provider_choice import C1, C2, LOC1, NAME, QUOTE
+from tests.test_provider_choice import C1, C2, NAME, QUOTE
+from tests.test_window import chosen_in_the_window
 
 pytestmark = pytest.mark.skipif(os.environ.get("NEST_LIVE_DB") != "1", reason="NEST_LIVE_DB=1 のときだけ")
 
@@ -47,8 +48,8 @@ def _put_in(driver, setup, proposal):  # noqa: F811
     from nest import mcp_gate
     out = mcp_gate._submit(driver, setup["code"], ORIGINAL, proposal, resource_driver=object())
     assert out["stage"] == "choice" and out["providerChoice"]["choiceToken"], out["errors"]
-    return mcp_gate._choose(driver, setup["code"], NAME, C1["name"], LOC1, "種類 Government", C1["orgId"],
-                            out["providerChoice"]["choiceToken"])
+    with chosen_in_the_window(row=1):  # 2026-12-31：職員が、偽の窓で一つ目（C1）を選ぶ（案 B。本物の窓は出さない）
+        return mcp_gate._choose(driver, setup["code"], out["providerChoice"]["choiceToken"])
 
 
 def _records(driver, setup, status):  # noqa: F811

@@ -151,10 +151,21 @@ def test_the_skill_writes_the_org_name_only_as_in_the_quote_and_no_org_id():
 
 
 def test_the_skill_asks_the_staff_to_choose_and_never_chooses_itself():
+    """2026-12-31：案 B。職員は、受付が Mac に出す窓で選ぶ。候補の中身は Claude に返らない（台帳 G-148）"""
     steps = _skill_section("手順")
-    for words in ("orgChoices", "番号", "自分で選ばない", "一件でも", "「無い」", "link_organization", "所在地", "サービスの種類"):
+    for words in ("orgChoices", "providerChoice", "窓", "自分で選ばない", "一件でも", "「選ばない」", "link_organization", "choose_provider",
+                  "candidateCount", "110 秒"):
         assert words in steps, words
     assert steps.index("submit_proposal を呼ぶ") < steps.index("link_organization")
+    for words in ("chosen_org_id", "番号で答えて", "可否を聞く", "読んでから許可"):
+        assert words not in SKILL, "案 A の手順を残さない：" + words
+
+
+def test_the_skill_checks_the_pending_list_before_submitting_again_after_a_cut_off():
+    """道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。確かめずに出し直さない（2026-12-31 河原さん）"""
+    steps = _skill_section("手順")
+    for words in ("Request timed out", "書かれたかどうかは分からない", "未確定の一覧で確かめ", "確かめずに出し直さない", "`unknown`"):
+        assert words in steps, words
 
 
 

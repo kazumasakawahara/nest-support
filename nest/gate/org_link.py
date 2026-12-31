@@ -20,7 +20,8 @@ import uuid
 
 from nest import ids, org_candidates
 from nest.gate import write as gw
-from nest.gate.choice import VALID_SECONDS, Store, chosen_errors, same
+from nest.gate import choice, window
+from nest.gate.choice import VALID_SECONDS, Store
 
 STORE = Store()
 NO_CANDIDATE = "候補が無い。関わりは機関未確定のまま"
@@ -106,8 +107,9 @@ def link_request(staff_id, involvement_id, org_id, request_id):
                                "properties": {}}]}
 
 
-def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id, lookup_name=None):
+def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id, lookup_name=None, time_limit=None, late=None):
     """org_name は引用にある名前。lookup_name（手元の道具だけが渡す）があれば、候補はその名前で引く。
+    time_limit（書き込みの時間の上限）と late（書く直前に呼び、真なら書かない）は、窓で選ぶ受付だけが渡す。渡さなければ今までと同じ。
     返り値：結べば {"ok": True, "involvementId", "orgId", "name", "kind", "areas", "serviceTypes"}、止まれば {"ok": False, "errors"}。"""
     errors = input_errors(code, involvement_id, org_name, org_id)
     if errors:
@@ -117,9 +119,13 @@ def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_
     errors = link_errors(facts, code, involvement_id, org_name, org_id, candidates)
     if errors:
         return {"ok": False, "errors": errors}
-    out = gw.submit(link_request(staff_id, involvement_id, org_id, "req-link-org-" + uuid.uuid4().hex), driver)
+    if late is not None and late():  # 書く直前。職員が選んでいても書かない
+        return {"ok": False, "errors": choice.stop("timeout")["errors"], "window": "timeout"}
+    limit = {} if time_limit is None else {"time_limit": time_limit}
+    out = gw.submit(link_request(staff_id, involvement_id, org_id, "req-link-org-" + uuid.uuid4().hex), driver, **limit)
     if not out["ok"]:
-        return {"ok": False, "errors": out["errors"]}
+        stopped = {"ok": False, "errors": out["errors"]}
+        return dict(stopped, unknown=True) if out.get("unknown") else stopped
     chosen = next(c for c in candidates["candidates"] if c["orgId"] == org_id)
     return {"ok": True, "involvementId": involvement_id, "orgId": org_id, "name": chosen["name"], "kind": chosen["kind"],
             "areas": chosen["areas"], "address": chosen.get("address"), "siteAddresses": chosen.get("siteAddresses"),
@@ -129,22 +135,22 @@ def link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_
 def issue(staff_id, code, involvement_id, org_name, found, now=time.time, store=STORE):
     """候補（for_involvement の返り値）を、職員に見せる形にし、選べる候補があれば候補の印を出す。"""
     shown = org_candidates.shown(found["candidates"])
-    item = {"involvementId": involvement_id, "orgName": org_name, "candidates": shown, "truncated": found["truncated"],
-            "choiceToken": None, "validSeconds": 0}
+    item = {"involvementId": involvement_id, "orgName": org_name, "candidateCount": len(shown), "truncated": found["truncated"],
+            "choiceToken": None, "validSeconds": 0}  # 候補の中身は返さない（職員が窓で見る）
     if not shown:
         item["note"] = NO_CANDIDATE
     elif not any(c["selectable"] for c in shown):
         item["note"] = TWINS_ONLY
     elif involvement_id:
         item["choiceToken"] = store.issue({"staff": staff_id, "code": code, "involvementId": involvement_id, "orgName": org_name,
-                                           "candidates": shown}, now())
+                                           "candidates": shown, "truncated": found["truncated"]}, now())
         item["validSeconds"] = VALID_SECONDS
     return item
 
 
 def offer(driver, resource_driver, staff_id, code, involvement_id, org_name, now=time.time, store=STORE):
-    """未確定で機関の無い関わりの候補を引き直す（読むだけ）。返り値：{"ok": True, involvementId, orgName, candidates,
-    choiceToken, validSeconds} か {"ok": False, "errors"}。"""
+    """未確定で機関の無い関わりの候補を引き直す（読むだけ）。返り値：{"ok": True, involvementId, orgName, candidateCount,
+    choiceToken, validSeconds} か {"ok": False, "errors"}。候補の中身は返さない。"""
     errors = input_errors(code, involvement_id, org_name, "ORG-" + "0" * 26)
     if not errors:
         facts = _facts(driver, code, involvement_id)
@@ -160,20 +166,43 @@ def offer(driver, resource_driver, staff_id, code, involvement_id, org_name, now
     return dict(issue(staff_id, code, involvement_id, org_name, found, now, store), ok=True)
 
 
-def confirm(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id, shown_name, shown_location, shown_detail,
-            token, now=time.time, store=STORE):
-    """職員が選んだ機関を結ぶ。印・名前・所在地・機関 ID の一致を確かめてから link を呼ぶ。印はここで捨てる（一度だけ）。"""
+WRITE_BUTTON = "この機関に結ぶ"
+
+
+def _prompt(code, involvement_id, name, truncated):
+    return ("本人 %s の関わり（%s）の機関「%s」は、どの機関ですか。%s\n一つ選んで「%s」を押してください。"
+            "分からないとき・候補に無いときは「%s」を押してください。"
+            % (code, involvement_id, name, choice.TRUNCATED if truncated else "", window.NEXT, window.NONE))
+
+
+def _confirm_text(code, involvement_id, name, candidate):
+    return ("本人：%s\n関わり：%s\n機関（原文の名前）：%s\n\n選んだ機関：%s\n所在地：%s\n見分ける情報：%s\n\n"
+            "この機関を、関わりの機関として結びます（関わりは未確定のまま）。違っていれば「%s」を押してください。"
+            % (code, involvement_id, name, candidate["name"], candidate["location"], candidate["detail"], window.CANCEL))
+
+
+def confirm(driver, resource_driver, staff_id, code, involvement_id, token, now=time.time, store=STORE):
+    """受付が Mac に窓を出し、職員がそこで選んだ機関を結ぶ（案 B。2026-12-31 河原さん。台帳 G-148）。選んだ機関 ID は Claude を通らない。
+    印はここで捨てる（一度だけ）。別の窓が開いていて止まったとき（busy）だけは、必ず印が残る。止まれば {"ok": False, "errors"}。窓で止まったときは window に止まり方。
+    書かれたかどうかが分からないときは unknown が真。"""
+    deadline = window.now() + window.WINDOW_SECONDS
+    if window.is_open():
+        return {"ok": False, "errors": choice.stop("busy")["errors"], "window": "busy"}
     entry, reason = store.take(token, now())
     if entry is None:
         return {"ok": False, "errors": [reason + "。organization_candidates で候補を引き直す"]}
-    errors = []
     if entry["staff"] != staff_id or entry["code"] != code or entry["involvementId"] != involvement_id:
-        errors.append("候補の印は、別の関わり・別の本人・別の職員のもの")
-    if not same(org_name, entry["orgName"]):
-        errors.append("原文の機関の名前が、候補を出したときのもの（%s）と合わない" % entry["orgName"])
-    more, chosen = chosen_errors(entry["candidates"], org_id, shown_name, shown_location, shown_detail)
-    errors += more
-    if errors:
-        return {"ok": False, "errors": errors}
-    out = link(driver, resource_driver, staff_id, code, involvement_id, org_name, org_id)
-    return dict(out, location=chosen["location"], detail=chosen["detail"]) if out["ok"] else out
+        return {"ok": False, "errors": ["候補の印は、別の関わり・別の本人・別の職員のもの"]}
+    name = entry["orgName"]
+    chosen, stopped = choice.pick(_prompt(code, involvement_id, name, entry.get("truncated")), entry["candidates"],
+                                  lambda c: _confirm_text(code, involvement_id, name, c), WRITE_BUTTON, deadline)
+    if stopped:
+        if stopped["kind"] == "busy":  # ほぼ同時に始まった別の道具が、先に窓を出した。印を戻す（期限は延ばさない）
+            store[token] = entry
+        return {"ok": False, "errors": stopped["errors"], "window": stopped["kind"]}
+    out = link(driver, resource_driver, staff_id, code, involvement_id, name, chosen["orgId"],
+               time_limit=window.WRITE_SECONDS, late=lambda: window.now() >= deadline)
+    if not out["ok"]:
+        return out
+    return {"ok": True, "involvementId": involvement_id, "orgName": name, "name": out["name"], "location": chosen["location"],
+            "detail": chosen["detail"]}

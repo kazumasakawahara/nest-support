@@ -1,10 +1,11 @@
 """計画 L-ウ：他の機関の書面を書き込み受付で受ける（2026-12-30 河原さん。台帳 G-132）。DB を使わない。正典は変えない。
 
-提供元の機関は、候補から職員が選ぶ。選ぶまでは何も書かない。確かめ方は「可否の窓と候補の印」（河原さんの条件 1〜3）：
-1. 選んだ機関を渡す道具（choose_provider）は、原文の提供元の名前・選んだ機関の名前・所在地を、読める文字で引数に受ける。
-   名前・所在地が機関 ID と合わなければ止める
-2. 候補は全部返す。おすすめを付けない。候補が一つでも選ぶ手順を通る。候補が無ければ書かずに止まる
-3. 候補の印は、その書面と候補の一覧に結び付け、一度だけ、短い時間だけ有効。候補の一覧に無い機関は通さない
+提供元の機関は、候補から職員が選ぶ。選ぶまでは何も書かない。
+2026-12-31 に、確かめ方を「可否の画面と候補の印」（案 A）から「受付が Mac に出す窓」（案 B。台帳 G-148）に切り替えた：
+1. 候補の中身は Claude に返さない（数と印だけ）。職員は、受付が出す窓（一覧の窓と確かめの窓）で選ぶ。選んだ機関 ID は Claude を通らない
+2. おすすめを付けない。候補が一つでも窓を通る。候補が無ければ書かずに止まる
+3. 候補の印は、その書面と候補の一覧に結び付け、一度だけ、短い時間だけ有効
+窓の動きの試験は tests/test_window.py、受付の道具を MCPServer を通して呼ぶ試験は tests/test_window_choice.py。ここは、偽の窓で選ぶ。
 事例 B-3：受けた側の確度は伝聞、提供元の確度は確認済みで、未確定に入る。書面の中の推測や意見は、確認済みにしない
 """
 import hashlib
@@ -15,7 +16,9 @@ import pytest
 
 from nest import org_candidates
 from nest.gate import validate as gv
+from nest.gate import window
 from nest.gate import write as gw
+from tests.test_window import CANCEL_LIST, WRITE, Screen
 
 REPO = Path(__file__).resolve().parents[1]
 STAFF = "STF-01AAAAAAAAAAAAAAAAAAAAAAAA"
@@ -85,12 +88,20 @@ def env(monkeypatch):
             return pc.offer(driver or FakeDriver(), object(), staff, code, original or _b3(), proposal or _proposal(),
                             now=self.clock, store=self.store)
 
-        def confirm(self, token, staff=STAFF, code=CODE, provider_name=NAME, org=C1, **over):
-            args = {"org_id": org["orgId"], "org_name": org["name"],
-                    "org_location": org_candidates.location(org["areas"], org.get("address")),
-                    "org_detail": org_candidates.detail(org)}
-            args.update(over)
-            return pc.confirm(FakeDriver(), staff, code, token, provider_name, now=self.clock, store=self.store, **args)
+        def shown(self, ch):
+            """窓に出る候補（控え）。印が無いとき（どれも見分けられない）は、同じ作りで作ったもの"""
+            token = ch.get("choiceToken")
+            return self.store[token]["candidates"] if token else org_candidates.shown(self.candidates)
+
+        def confirm(self, token, staff=STAFF, code=CODE, org=C1, replies=None):
+            """職員が窓で org を選び、確かめの窓で書き込むを押す（replies を渡せば、その返事の窓）"""
+            rows = (self.store.get(token) or {}).get("candidates", [])
+            index = next((n for n, c in enumerate(rows) if c["orgId"] == org["orgId"]), None)
+            if replies is None:
+                replies = (CANCEL_LIST,) if index is None else ((0, "PICK:%d. 行\n" % (index + 1), ""), WRITE)
+            self.screen = Screen(*replies)
+            monkeypatch.setattr(window, "_real", self.screen)
+            return pc.confirm(FakeDriver(), staff, code, token, now=self.clock, store=self.store)
 
     e = Env()
 
@@ -104,6 +115,7 @@ def env(monkeypatch):
 
     monkeypatch.setattr(org_candidates, "for_involvement", fake_candidates)
     monkeypatch.setattr(gw, "submit", fake_submit)
+    monkeypatch.setattr(window, "now", lambda: 0.0)
     return e
 
 
@@ -115,24 +127,25 @@ def test_offering_b3_writes_nothing_and_returns_every_candidate_with_a_token(env
     assert env.sent == [], "選ぶまでは何も書かない"
     ch = out["providerChoice"]
     assert ch["providerName"] == NAME and env.asked == [NAME]
-    assert [(c["number"], c["orgId"], c["name"], c["location"]) for c in ch["candidates"]] == [
+    assert [(c["number"], c["orgId"], c["name"], c["location"]) for c in env.shown(ch)] == [
         (1, ORG1, C1["name"], LOC1), (2, ORG2, C2["name"], NO_AREA)]
+    assert "candidates" not in ch and ch["candidateCount"] == 2, "候補の中身は返さない（職員が窓で見る）。数だけ"
     assert isinstance(ch["choiceToken"], str) and len(ch["choiceToken"]) >= 20
     assert 0 < ch["validSeconds"] <= 600, "短い時間だけ有効"
 
 
 def test_no_candidate_is_marked_as_recommended(env):
     ch = env.offer()["providerChoice"]
-    for c in ch["candidates"]:
+    for c in env.shown(ch):
         assert set(c) == {"number", "orgId", "name", "kind", "location", "detail", "serviceTypes", "selectable"}, "おすすめ・一致の強さを返さない"
-    assert not {"chosen", "recommended", "best"} & set(ch)
+    assert set(ch) == {"providerName", "candidateCount", "choiceToken", "validSeconds"}
 
 
 def test_a_single_candidate_still_needs_the_choice(env):
     env.candidates = [C1]
     out = env.offer()
     assert not out["ok"] and out["stage"] == "choice" and env.sent == []
-    assert len(out["providerChoice"]["candidates"]) == 1 and out["providerChoice"]["choiceToken"]
+    assert len(env.shown(out["providerChoice"])) == 1 and out["providerChoice"]["choiceToken"]
 
 
 def test_no_candidates_stops_without_a_token(env):
@@ -194,7 +207,8 @@ def test_b3_goes_in_as_pending_with_two_step_certainty(env):
     assert org["properties"] == {"orgId": ORG1}
     assert {"type": "PROVIDED_BY", "from": "fact-1", "to": org["ref"]} in req["relationships"]
     assert out["pending"] == 2 and out["counts"] == {"Record": 1, "PublicAssistance": 1}
-    assert out["provider"] == {"providerName": NAME, "orgId": ORG1, "name": C1["name"], "location": LOC1, "detail": "種類 Government"}
+    assert out["provider"] == {"providerName": NAME, "name": C1["name"], "location": LOC1, "detail": "種類 Government"}, \
+        "選んだ機関 ID は返さない"
 
 
 def test_the_second_candidate_can_be_chosen(env):
@@ -213,8 +227,8 @@ def test_a_token_works_only_once(env):
 
 def test_a_failed_use_also_spends_the_token(env):
     token = env.offer()["providerChoice"]["choiceToken"]
-    assert not env.confirm(token, org_name="別の名前")["ok"]
-    assert not env.confirm(token)["ok"], "合わない名前で使った印は、正しい値でも二度目は使えない"
+    assert not env.confirm(token, replies=(CANCEL_LIST,))["ok"]
+    assert not env.confirm(token)["ok"], "職員が窓で選ばなかった印は、二度目は使えない"
     assert env.sent == []
 
 
@@ -231,32 +245,24 @@ def test_an_unknown_token_stops(env):
     assert not env.confirm("not-a-token")["ok"] and env.sent == []
 
 
-def test_an_org_outside_the_candidates_stops(env):
+
+
+
+def test_a_reply_outside_the_list_writes_nothing(env):
+    """窓の返事が一覧に無い行なら、書かない（案 A の「候補の一覧に無い機関は通さない」に当たる）"""
     token = env.offer()["providerChoice"]["choiceToken"]
-    other = dict(C1, orgId=ORG9)
-    out = env.confirm(token, org=other)
-    assert not out["ok"] and env.sent == []
-    assert any("候補の一覧に無い" in e for e in out["errors"]), out["errors"]
+    out = env.confirm(token, replies=((0, "PICK:9. 一覧に無い行\n", ""),))
+    assert not out["ok"] and out["stage"] == "window" and out["window"] == "unavailable" and env.sent == []
 
 
-@pytest.mark.parametrize("over,word", [
-    ({"org_name": C2["name"]}, "名前"),              # 別の候補の名前を見せて、ID は一つ目
-    ({"org_name": "架空市しらさぎ区役所"}, "名前"),    # 名前の一部
-    ({"org_location": "架空市みなと区"}, "所在地"),
-    ({"org_location": ""}, "所在地"),
-])
-def test_a_name_or_location_that_does_not_match_the_org_id_stops(env, over, word):
+def test_the_rows_of_the_window_carry_name_location_and_detail(env):
+    env.candidates = [dict(C1, address=None, wamnetOfficeNo="4010000001"), dict(C1, address=None, orgId=ORG9, wamnetOfficeNo="4010000002")]
     token = env.offer()["providerChoice"]["choiceToken"]
-    out = env.confirm(token, **over)
-    assert not out["ok"] and env.sent == []
-    assert any(word in e and "合わない" in e for e in out["errors"]), out["errors"]
-
-
-def test_the_provider_name_must_be_the_one_in_the_document(env):
-    token = env.offer()["providerChoice"]["choiceToken"]
-    out = env.confirm(token, provider_name="架空市みなと区役所")
-    assert not out["ok"] and env.sent == []
-    assert any("原文の提供元の名前" in e for e in out["errors"]), out["errors"]
+    assert env.confirm(token, org=env.candidates[1])["ok"]
+    first, second = env.screen.calls[0][7:]
+    assert "4010000001" in first and "4010000002" in second and C1["name"] in first, "見分ける情報が、窓の行に出る"
+    assert "4010000002" in env.screen.calls[1][4] and "4010000001" not in env.screen.calls[1][4], "確かめの窓には、選んだ機関だけ"
+    assert [n["properties"]["orgId"] for n in env.sent[0]["nodes"] if n["label"] == "Organization"] == [ORG9]
 
 
 def test_a_token_is_tied_to_its_client_and_staff(env):
@@ -307,7 +313,7 @@ def _views(certainty, provider, quote="一人暮らしは難しいのではな�
 
 def test_a_guess_in_the_document_stays_a_guess_on_both_sides(env):
     token = env.offer(_views("Inference", "Inference"), VIEWS)["providerChoice"]["choiceToken"]
-    assert env.confirm(token, provider_name="架空の事業所ひだまり")["ok"]
+    assert env.confirm(token)["ok"]
     (rec,) = [n for n in env.sent[0]["nodes"] if n["label"] == "Record"]
     assert (rec["properties"]["certainty"], rec["properties"]["providerCertainty"]) == ("Inference", "Inference")
 
@@ -350,10 +356,10 @@ TWIN_B = dict(C1, orgId=ORG9)  # 名前も住所も同じ、別の機関
 def test_candidates_with_the_same_name_and_location_are_shown_but_cannot_be_chosen(env):
     env.candidates = [TWIN_A, TWIN_B, C2]
     ch = env.offer()["providerChoice"]
-    assert [(c["orgId"], c["selectable"]) for c in ch["candidates"]] == [(ORG1, False), (ORG9, False), (ORG2, True)]
-    for c in ch["candidates"][:2]:
+    assert [(c["orgId"], c["selectable"]) for c in env.shown(ch)] == [(ORG1, False), (ORG9, False), (ORG2, True)]
+    for c in env.shown(ch)[:2]:
         assert "見分けられない" in c["note"]
-    assert "note" not in ch["candidates"][2]
+    assert "note" not in env.shown(ch)[2]
     out = env.confirm(ch["choiceToken"], org=TWIN_A)
     assert not out["ok"] and env.sent == []
     assert any("見分けられない" in e for e in out["errors"]), out["errors"]
@@ -370,22 +376,22 @@ def test_when_no_candidate_can_be_told_apart_there_is_no_token(env):
     out = env.offer()
     assert not out["ok"] and out["stage"] == "choice" and env.sent == []
     assert out["providerChoice"]["choiceToken"] is None
-    assert len(out["providerChoice"]["candidates"]) == 2, "見分けられないことを職員に示す"
+    assert len(env.shown(out["providerChoice"])) == 2, "見分けられないことを職員に示す"
     assert any("見分けられない" in e for e in out["errors"]), out["errors"]
 
 
 def test_same_name_with_different_addresses_can_be_told_apart(env):
     env.candidates = [C1, dict(C1, orgId=ORG9, address="架空市しらさぎ区架空町 2-2（架空）")]
     ch = env.offer()["providerChoice"]
-    assert [c["selectable"] for c in ch["candidates"]] == [True, True]
+    assert [c["selectable"] for c in env.shown(ch)] == [True, True]
 
 
 def test_same_name_and_area_without_addresses_cannot_be_told_apart(env):
     a = dict(C1, address=None)
     env.candidates = [a, dict(a, orgId=ORG9)]
     ch = env.offer()["providerChoice"]
-    assert [c["selectable"] for c in ch["candidates"]] == [False, False]
-    assert ch["candidates"][0]["location"] == "架空市しらさぎ区（住所の登録なし）"
+    assert [c["selectable"] for c in env.shown(ch)] == [False, False]
+    assert env.shown(ch)[0]["location"] == "架空市しらさぎ区（住所の登録なし）"
 
 
 def test_a_one_letter_provider_name_stops_with_a_reason(env, monkeypatch):
@@ -426,24 +432,32 @@ SAME = dict(C1, address=None)  # 名前も所在地の表示も同じ二つ
 def test_only_candidates_same_in_name_location_and_detail_cannot_be_told_apart(env, a, b, ok):
     env.candidates = [dict(SAME, **a), dict(SAME, orgId=ORG9, **b)]
     out = env.offer()
-    assert [c["selectable"] for c in out["providerChoice"]["candidates"]] == [ok, ok]
+    assert [c["selectable"] for c in env.shown(out["providerChoice"])] == [ok, ok]
     assert bool(out["providerChoice"]["choiceToken"]) is ok
 
 
 def test_a_twin_beyond_the_cut_makes_the_shown_one_unselectable(env):
     env.candidates = [dict(C1, twins=1), C2]  # for_involvement が、切る前の全件で数えた「同じ機関の数」
     ch = env.offer()["providerChoice"]
-    assert [c["selectable"] for c in ch["candidates"]] == [False, True]
-    assert "見分けられない" in ch["candidates"][0]["note"]
+    assert [c["selectable"] for c in env.shown(ch)] == [False, True]
+    assert "見分けられない" in env.shown(ch)[0]["note"]
     assert not env.confirm(ch["choiceToken"])["ok"] and env.sent == []
 
 
-def test_a_detail_that_does_not_match_the_org_id_stops(env):
-    env.candidates = [dict(SAME, wamnetOfficeNo="4010000001"), dict(SAME, orgId=ORG9, wamnetOfficeNo="4010000002")]
+def test_a_second_tool_that_starts_at_the_same_moment_keeps_its_token(env, monkeypatch):
+    """二つの道具がほぼ同時に始まると、後の方は「窓が開いていない」と見た後で、窓の鍵を取れずに止まる。
+    そのときも印は残り、期限は延びず、何も書かれず、同じ印でもう一度呼べる（2026-12-31 河原さん）"""
     token = env.offer()["providerChoice"]["choiceToken"]
-    out = env.confirm(token, org=env.candidates[0], org_detail=org_candidates.detail(env.candidates[1]))
-    assert not out["ok"] and env.sent == []
-    assert any("見分ける情報" in e and "合わない" in e for e in out["errors"]), out["errors"]
-    token = env.offer()["providerChoice"]["choiceToken"]
-    assert env.confirm(token, org=env.candidates[0])["ok"]
-    assert env.confirm(env.offer()["providerChoice"]["choiceToken"], org=env.candidates[0], org_detail="")["ok"] is False
+    expires = env.store[token]["expires"]
+    monkeypatch.setattr(window, "is_open", lambda: False)  # 見たときは、まだ開いていなかった
+    assert window._OPEN.acquire(blocking=False)  # その直後に、先の道具が窓を出した
+    try:
+        out = env.confirm(token)
+    finally:
+        window._OPEN.release()
+    assert not out["ok"] and out["stage"] == "window" and out["window"] == "busy" and env.sent == []
+    assert env.screen.calls == [], "窓は出していない"
+    assert token in env.store and env.store[token]["expires"] == expires, "印は残る。期限は延ばさない"
+    again = env.confirm(token)
+    assert again["ok"] and len(env.sent) == 1, "同じ印で、もう一度呼べる"
+    assert token not in env.store

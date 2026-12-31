@@ -18,6 +18,7 @@
 import hashlib
 import json
 import secrets
+import threading
 import unicodedata
 from datetime import datetime, timezone
 
@@ -238,8 +239,55 @@ def _create_rel(tx, rtype, frm, to, props):
         raise Rejected(["リレーション %s（%s → %s）を作れなかった" % (rtype, ia, ib)])
 
 
-def submit(req, driver, now=None, new_id=ids.new_id, new_code=new_display_code, database="neo4j"):
-    """依頼を検証し、通れば一つのトランザクションで書く。返り値の ok が偽なら何も書いていない。"""
+UNKNOWN = "書かれたかどうかは分からない（%s）。出し直す前に、未確定の一覧で確かめる"
+NOT_IN_TIME = "書き込みの時間の上限（%s 秒）までに、DB につながらなかった。何も書いていない"
+
+
+class _TooLate(Exception):
+    """時間の上限を過ぎた後に、書く処理に入ろうとした。書かずにやめる（自動のやり直しもしない）。"""
+
+
+def _write_within(driver, database, plan, limit):
+    """書き込みを、時間の上限（秒）の中で行う。上限は、接続を待つ時間と、neo4j の部品の自動のやり直しも含めた合計。
+    返り値 (種類, 値)。種類は done（値はゲートの返り値）・unwritten（書く処理に入る前に上限。後からも書かない）・
+    unknown（書く処理に入った後に、上限か接続の切れ。値は理由の短い語）。Rejected と、書く処理に入る前の例外は、そのまま出す。"""
+    lock, state, box = threading.Lock(), {"entered": False, "late": False}, {}
+
+    def work(tx):
+        with lock:
+            if state["late"]:
+                raise _TooLate()
+            state["entered"] = True
+        return _apply(tx, plan)
+
+    def run():
+        try:
+            with driver.session(database=database, connection_acquisition_timeout=limit, max_transaction_retry_time=limit) as s:
+                box["done"] = s.execute_write(work)
+        except BaseException as e:  # 呼んだ側に渡す
+            box["error"] = e
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(limit)
+    with lock:
+        state["late"] = True  # この後は、書く処理に入らせない
+        entered = state["entered"]
+    if worker.is_alive():
+        return ("unknown", "時間の上限 %s 秒を超えた" % limit) if entered else ("unwritten", None)
+    error = box.get("error")
+    if error is None:
+        return "done", box.get("done")
+    if isinstance(error, Rejected) or not entered:
+        raise error
+    return "unknown", "途中で接続が切れた：%s" % type(error).__name__
+
+
+def submit(req, driver, now=None, new_id=ids.new_id, new_code=new_display_code, database="neo4j", time_limit=None):
+    """依頼を検証し、通れば一つのトランザクションで書く。返り値の ok が偽なら何も書いていない。
+    time_limit（秒。任意）を渡すと、接続を待つ時間と自動のやり直しも含めて、その時間で打ち切る（2026-12-31 河原さん。台帳 G-148）。
+    打ち切ったときに書かれたかどうかが分からなければ、ok は偽で unknown が真。errors は「分からない。未確定の一覧で確かめる」。
+    渡さなければ、今までと同じ動き（打ち切らない）。"""
     rep = gv.validate(req)
     out = {"ok": False, "errors": list(rep["errors"]), "warnings": [], "corrections": rep["corrections"],
            "requestId": req.get("requestId"), "ids": {}}
@@ -250,8 +298,17 @@ def submit(req, driver, now=None, new_id=ids.new_id, new_code=new_display_code, 
         out["errors"] = plan["errors"]
         return out
     try:
-        with driver.session(database=database) as s:
-            done = s.execute_write(_apply, plan)
+        if time_limit is None:
+            with driver.session(database=database) as s:
+                done = s.execute_write(_apply, plan)
+        else:
+            kind, done = _write_within(driver, database, plan, time_limit)
+            if kind == "unwritten":
+                out["errors"] = [NOT_IN_TIME % time_limit]
+                return out
+            if kind == "unknown":
+                out.update(unknown=True, errors=[UNKNOWN % done])
+                return out
     except Rejected as e:
         out["errors"] = e.errors
         return out
