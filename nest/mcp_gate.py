@@ -39,6 +39,7 @@ CHOOSE_PROVIDER = ("書面は何も書いていない。providerChoice の候補
 NO_PROVIDER = "何も書いていない。候補を作らない・似た名前で代えない。職員に伝え、資源の側にその機関があるかを管理者に確かめてもらう"
 TWINS = ("何も書いていない。候補は、名前も所在地も見分ける情報も同じで見分けられない。候補を職員に見せて、見分けられないことを伝える。"
          "どれかに決めない。管理者に資源の側を確かめてもらう")
+DUPLICATE = "何も書いていない。同じ書面の同じ引用がすでに入っていることと、どの引用かを職員に伝える。この後どうするかは理由（errors）のとおりで、職員が決める"
 CHOOSE_AGAIN = "何も書いていない。印は使い切った。submit_proposal からやり直し、候補を職員に見せ直す（理由を読み替えて通さない）"
 
 server = mcp_entry.Server("nest-gate")
@@ -67,7 +68,7 @@ def _submit(driver, code, original, proposal_, resource_driver=None):
         out = provider_choice.offer(driver, resource_driver, staff_id(), code, original, proposal_)
         choice = out.get("providerChoice")
         nxt = (CHOOSE_PROVIDER if choice and choice["choiceToken"] else TWINS if choice
-               else NO_PROVIDER if out["stage"] == "choice" else AGAIN)
+               else NO_PROVIDER if out["stage"] == "choice" else DUPLICATE if out["stage"] == "duplicate" else AGAIN)
         return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=nxt)
     out = proposal.submit(driver, staff_id(), code, original, proposal_, resource_driver=resource_driver)
     if out["ok"]:
@@ -129,7 +130,8 @@ def _choose(driver, code, provider_name, org_name, org_location, org_detail, org
         summary = "%s に未確定（Pending）で %d 件入れた（%s）。原文の提供元「%s」を、機関「%s」（所在地 %s。%s）として結んだ" % (
             code, out["pending"], parts, p["providerName"], p["name"], p["location"], p["detail"])
         return dict(out, code=code, summary=summary, next=DONE + "。提供元が違っていれば、その記録を差し戻す")
-    return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=CHOOSE_AGAIN)
+    return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code,
+                next=DUPLICATE if out.get("stage") == "duplicate" else CHOOSE_AGAIN)
 
 
 @server.tool()
@@ -140,7 +142,10 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     code は本人の仮名、original は職員が渡した原文（引用の照合と指紋にだけ使い、DB に入れない）、proposal は案。
     返り値の summary（入れた先の仮名と件数）は、通っても止まっても、そのまま職員に伝える。復唱した仮名と同じかを職員が確かめる。
     返り値の ok が偽なら何も書いていない。errors の理由を職員に示し、理由のとおりに案を作り直して出し直す。
-    stage は止まった場所（input：案の形・本人の指定、intake：入口の点検、gate：ゲート、choice：書面の提供元を選ぶ前）。
+    stage は止まった場所（input：案の形・本人の指定、intake：入口の点検、gate：ゲート、choice：書面の提供元を選ぶ前、
+    duplicate：同じ書面の、同じ引用の記録がすでに入っている）。duplicate のときは、どの引用がすでに入っているかを職員に伝える。
+    自分で言い換えて出し直さない。新しい引用だけで作り直すか、差し戻すかは、errors の案内のとおりに職員が決める。
+    warnings に「同じ原文から、すでに … 件」「同じ書面から、すでに … 件」「別の書面から、同じ引用」と出たら、そのまま職員に伝える。
     他の機関の書面（documentKind が ProvisionDocument）は、ここでは書かない。providerChoice（原文の提供元の名前・候補の全部・
     候補の印）が返るので、next のとおりに候補を全部職員に見せて尋ね、職員が選んだ後に choose_provider を呼ぶ。
     候補が無いときは、書かずに止まる。"""

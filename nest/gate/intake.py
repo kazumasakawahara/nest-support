@@ -703,8 +703,13 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
             "request": _request(p, original, actor_staff_id, request_id, provider_org_id, estimate)}
 
 
+def document_hash(original):
+    """原本の指紋（documentHash）。原文だけから作る。"""
+    return hashlib.sha256(original.encode("utf-8")).hexdigest()
+
+
 def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=None):
-    doc_hash = hashlib.sha256(original.encode("utf-8")).hexdigest()
+    doc_hash = document_hash(original)
     client = {"label": "Client", "id": p["clientId"]}
     staff = {"label": "Staff", "id": actor_staff_id}
     nodes, rels = [], []

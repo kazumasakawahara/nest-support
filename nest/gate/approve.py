@@ -122,6 +122,19 @@ def _change(tx, action, actor, label, key, target_id, request_id, now, new_id, r
     return self_approval, changed
 
 
+DEPENDENTS = """MATCH (t)-[:EVIDENCED_BY]->(:Record {recordId: $id}) WHERE t.status = 'Pending'
+RETURN labels(t)[0] AS label, coalesce(%s) AS id ORDER BY label, id"""
+
+
+def pending_dependents(tx, label, target_id):
+    """記録を根拠にしている、未確定の事実（ラベルと ID）。読むだけで、何も変えない（2026-12-31 河原さん。台帳 G-145）。
+    記録を差し戻した人に、残りも差し戻すかを確かめてもらうために出す。"""
+    if label != "Record":
+        return []
+    keys = ", ".join("t.%s" % k for k in sorted({gw.key_of(l) for l in DECIDABLE if l != "Record"}))
+    return [{"label": r["label"], "id": r["id"]} for r in tx.run(DEPENDENTS % keys, id=target_id)]
+
+
 def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None):
     """全件を先に確かめ、一件でもだめなら何も変えない。"""
     errors = []
@@ -144,7 +157,8 @@ def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None
         self_approval, changed = _change(tx, action, actor, label, key, target_id, request_id, now, new_id, reason)
         selfs.append(self_approval)
         related.extend(changed)
-    return shown, selfs, related
+    dependents = [d for label, _, target_id in targets for d in pending_dependents(tx, label, target_id)] if action == "Reject" else []
+    return shown, selfs, related, dependents
 
 
 def _targets(raw, out):
@@ -178,12 +192,14 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
         return out
     try:
         with driver.session(database=database) as s:
-            shown, selfs, related = s.execute_write(_decide_all, action, actor, targets, request_id,
+            shown, selfs, related, dependents = s.execute_write(_decide_all, action, actor, targets, request_id,
                                                     now or datetime.now(timezone.utc), new_id, reason)
     except gw.Rejected as e:
         out["errors"] = e.errors
         return out
     out.update(ok=True, shown=shown, count=len(targets), relations=related)
+    if action == "Reject":
+        out["dependents"] = dependents
     if action == "Approve":
         out["selfApproval"] = selfs[0] if len(selfs) == 1 else selfs
     return out
@@ -256,6 +272,18 @@ def provider_content(org_ids, places):
             "nameInDocument": None, "nameInDocumentNote": NAME_NOT_HELD}
 
 
+def evidence_providers(providers, places):
+    """事実の根拠の記録ごとの提供元（2026-12-31 河原さん。台帳 G-143）。providers は {recordId: [orgId]}。
+    提供元の無い記録（自分の記録）は出さない。"""
+    return [{"recordId": rid, "organizations": provider_content(orgs, places)["organizations"]}
+            for rid, orgs in sorted(providers.items()) if orgs]
+
+
+def record_providers(tx, record_ids):
+    """記録ごとの提供元の機関 ID。{recordId: [orgId]}"""
+    return {rid: [r["orgId"] for r in tx.run(RECORD_PROVIDERS, id=rid)] for rid in record_ids}
+
+
 def involvement_content(props, org_ids, names, places=None):
     """承認の前に見せる関わりの中身（止まる点 4。台帳 G-59）。機関の名前は資源の側から引いたもの（無ければ None）。
     places（_org_places の返り値）を渡せば、機関ごとに所在地と見分ける情報を添える（2026-12-30 河原さん。台帳 G-134）。"""
@@ -297,5 +325,10 @@ def review_items(driver, client_id, database="neo4j", resource_driver=None):
                 orgs = [r["orgId"] for r in s.execute_read(lambda tx: list(tx.run(RECORD_PROVIDERS, id=node[key])))]
                 if orgs:
                     item["provider"] = provider_content(orgs, _org_places(resource_driver, orgs))
+            else:  # 事実には、根拠の記録ごとの提供元を添える（書面から入った事実が、どの機関の書面かを見るため）
+                by_record = s.execute_read(record_providers, [q["recordId"] for q in quotes])
+                found = evidence_providers(by_record, _org_places(resource_driver, sorted({o for v in by_record.values() for o in v})))
+                if found:
+                    item["evidenceProviders"] = found
             items.append(item)
     return items

@@ -26,6 +26,52 @@ def _stop(stage, errors, warnings=()):
     return {"ok": False, "stage": stage, "errors": list(errors), "warnings": list(warnings)}
 
 
+# 同じ本人に、同じ原本の指紋で入っている記録の数。差し戻した記録（Inactive）は数えない（2026-12-31 河原さん。台帳 G-143）
+SAME_DOCUMENT = """MATCH (:Client {clientId: $clientId})<-[:ABOUT]-(r:Record {documentHash: $hash})
+WHERE r.status IN ['Pending', 'Active'] RETURN count(r) AS n"""
+
+
+def same_document_count(driver, client_id, original):
+    """同じ原文から、未確定か有効で入っている記録の数（読むだけ）。"""
+    records, _, _ = driver.execute_query(SAME_DOCUMENT, {"clientId": client_id, "hash": intake.document_hash(original)},
+                                         database_="neo4j")
+    return int(records[0]["n"]) if records else 0
+
+
+
+# 同じ本人に入っている、書面から作った記録の引用（未確定・有効）。差し戻した記録は比べない。読むだけ
+HELD_QUOTES = """MATCH (:Client {clientId: $clientId})<-[:ABOUT]-(r:Record)
+WHERE r.documentHash IS NOT NULL AND r.status IN ['Pending', 'Active']
+RETURN r.documentHash = $hash AS same, r.quote AS quote, r.status AS status"""
+
+
+def _plain(quote):
+    """引用を比べる形にする：空白と改行（全角の空白も）を除く。保存する引用は変えない。"""
+    return "".join(quote.split()) if isinstance(quote, str) else ""
+
+
+def _same_quote(a, b):
+    return bool(a and b) and (a in b or b in a)
+
+
+def held_quotes(driver, client_id, original, quotes):
+    """案の引用を、同じ本人にすでに入っている記録の引用と比べる（2026-12-31 河原さん。台帳 G-144）。
+    返り値：held（同じ書面から入っている記録の数）、taken（同じ書面に、同じ引用の記録がある案の引用と、その状態の組）、
+    elsewhere（指紋の違う書面に、同じ引用の記録がある案の引用）。引用は空白と改行を除いて比べ、一方がもう一方を含めば同じとみる。"""
+    records, _, _ = driver.execute_query(HELD_QUOTES, {"clientId": client_id, "hash": intake.document_hash(original)},
+                                         database_="neo4j")
+    rows = [(bool(r["same"]), _plain(r["quote"]), r["status"]) for r in records]
+    out = {"held": sum(1 for same, _, _ in rows if same), "taken": [], "elsewhere": []}
+    for quote in dict.fromkeys(q for q in quotes if isinstance(q, str)):
+        plain = _plain(quote)
+        statuses = sorted({status for same, held, status in rows if same and _same_quote(plain, held)})
+        if statuses:
+            out["taken"].append((quote, statuses))
+        elif any(not same and _same_quote(plain, held) for same, held, _ in rows):
+            out["elsewhere"].append(quote)
+    return out
+
+
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
     """orgName のある関わりごとに、職員に見せる候補（所在地は住所。見分けられない候補は選べない）と候補の印を返す。"""
     out = []
@@ -65,11 +111,16 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
+    warnings = list(checked["warnings"])
+    held = same_document_count(driver, client_id, original)
+    if held:  # 自分の記録は止めない（同じ原文から後で事実を足すことがある）。注意だけ出す
+        warnings.append("同じ原文から、すでに %d 件の記録が入っている（未確定・有効）。同じ事実を二度入れていないかを、職員が一覧で確かめる" % held)
     out = gw.submit(checked["request"], driver)
     if not out["ok"]:
-        return _stop("gate", out["errors"], checked["warnings"])
+        return _stop("gate", out["errors"], warnings)
+    warnings += out.get("warnings") or []  # ゲートの注意（差し戻した記録と同じ内容など。台帳 G-145）
     made = [n for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted"]
     return {"ok": True, "pending": len(made), "counts": dict(Counter(n["label"] for n in made)),
-            "ids": out.get("ids", {}), "warnings": checked["warnings"],
+            "ids": out.get("ids", {}), "warnings": warnings,
             "orgChoices": _choices(resource_driver, proposal, out.get("ids", {}), staff_id, code, now,
                                    org_link.STORE if store is None else store)}
