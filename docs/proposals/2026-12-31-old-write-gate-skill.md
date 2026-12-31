@@ -77,3 +77,60 @@ Claude Desktop で起動したのは、claude.ai のアカウントの側のも�
 1. 直し方は ア・イ・ウ のどれにするか（推すのは ア）
 2. ア なら、書き直した文を確認のカードで出してよいか
 3. 5 の食い違い（claude.ai の側のスキルが古いかもしれない）を、いつ確かめるか
+
+## 7. 決定と、カードで直した結果（2026-12-31 河原さん。台帳 G-153）
+
+直し方は ア。確認のカード（河原さんが中身を見て保存する画面）を一つずつ出し、河原さんが保存した。
+
+| スキル | したこと | 状態 |
+|---|---|---|
+| `narrative-extractor` | claude.ai に無かったので、main の本文のまま新しいスキルとして出した | 保存済み |
+| `support-db-write-gate` | 今の受付に合わせて短く書き直した（version 2.0）。説明の文から「7687」と「登録して」などの広い合図を外した。照会の文で書く例、「確認の記録を必ず残す」、前の見せる順を消した | 保存済み。Mac の `~/.claude/skills/support-db-write-gate`（ただのフォルダ）は、河原さんが同じ文にそろえる |
+| `neo4j-support-db` | main との違い 3 か所（差し戻しの理由の段落、並びの最後の ID 二つ）を直した | 保存済み |
+| `emergency-protocol` | main との違い 2 か所（並びの最後の ID）を直した | 保存済み |
+| `resilience-checker` | main との違い 1 か所（並びの最後の ID）を直した | 保存済み |
+| `ecomap-generator` | 違いは 1 行（並びの最後の ID）。届いている写しでもリポジトリでも、ファイルは SKILL.md だけだった | カードで出してよいかを尋ねている |
+| `inheritance-calculator` | SKILL.md（11 行）と計算のプログラム（23 行）の両方が main と違う。カードで直せるのは SKILL.md だけなので、出していない | 河原さんが、main のフォルダを（`__pycache__` を除いて）入れ直す案 |
+
+確かめていないこと：保存した後の claude.ai の本文が main と一字ずつ同じか。このスレッドに届く写しが新しくなっていないため、比べられていない。`narrative-extractor` は全文を書き写して出したので、Mac で claude.ai の側の本文と `claude-skills/narrative-extractor/SKILL.md` を比べるのが確か。
+
+## 8. wamnet-provider-sync の扱い（案だけ。何も変えていない）
+
+**今の状態**
+
+- claude.ai のアカウントに残っている（SKILL.md、取り込みのプログラム 4 本、設定 2 つなど）。Mac からは外してある（台帳 G-69）。`~/.agents/skills` に切れたリンクが残っていると `HANDOVER.md` にある
+- 中身：WAM NET（障害福祉サービス等情報公表システム）の公開データを取り、前の DB の `ServiceProvider` に、Claude が照会の文（MERGE）で書く。口コミ・評価の登録、本人と事業所の利用の結び付けの例もある
+- ほかのスキルからの参照は、届いている写しでは見つからなかった
+
+**今の決まりとの食い違い**
+
+- 事業所の公開情報は、今は資源の側（tsunagu-net の写し。読むだけ）で持つ。取り込みは tsunagu-net の側の仕事で、nest-support の Claude は書かない
+- `ServiceProvider`・口コミ（`ProviderFeedback`）は、今の正典に無い。口コミと空き状況の書き込みは、provider-search から外した（台帳 G-65）
+- 本人と事業所の結び付けは、今は関わり（受付と、機関を選ぶ窓）で行う
+
+**案**
+
+| 案 | 中身 | 良い点 | 悪い点 |
+|---|---|---|---|
+| **ア（推す）：claude.ai から外す** | スキルを消す。消す前に、河原さんが手元に写し（zip）を残す | 「事業所を更新して」などで前の手順が起動しなくなる。参照が無いので、ほかを直さなくてよい | 取り込みのプログラムを見返したいときは、手元の写しを開く必要がある |
+| イ：説明の文だけ書き直して残す | 「前の構成の記録。使わない。事業所を探すときは provider-search」と書き、起動しないようにする | 中身を claude.ai に残せる | 使わないスキルが一覧に残る。付属のプログラムはそのまま残り、前の DB に書く作りのまま |
+| ウ：そのまま | 何もしない | 手間が無い | 「WAM NET」「事業所を同期」などで起動しうる。今の受付には直接書く道具が無いので書かれはしないが、Claude が前の手順を言う |
+
+あわせて：`~/.agents/skills` の切れたリンクは、河原さんが Mac で消す（Claude は触らない）。
+
+決めていただく点：ア・イ・ウ のどれにするか。消すのは河原さんの claude.ai の画面での操作になる（Claude から消す道具は、このスレッドには無い）。
+
+## 9. 終わり（2026-12-31 河原さん。台帳 G-153）
+
+スキルの入れ替えは、すべて済んだ。この件はこれで終わり。
+
+| スキル | 結果 |
+|---|---|
+| `narrative-extractor`・`neo4j-support-db`・`emergency-protocol`・`resilience-checker` | カードで保存。claude.ai の SKILL.md は main（ab0a8d4）と違い 0 行（`narrative-extractor` は、名前と説明の文が引用符で囲まれているだけ） |
+| `data-quality-agent`・`html-to-pdf`・`insight-agent`・`onboarding-wizard`・`provider-search`・`visit-prep` | 前から同じ。SKILL.md は main と違い 0 行 |
+| `ecomap-generator`・`inheritance-calculator` | 河原さんが、main のフォルダから作った zip で入れ替えた。画面で、直した行とプログラムのファイルがあることを確かめた（7 の「カードで出してよいか」「入れ直す案」は、これで済んだ） |
+| `support-db-write-gate` | カードで version 2.0 を保存。Mac の `~/.claude/skills/support-db-write-gate` も同じ文にそろえた（sha256 が一致） |
+| `wamnet-provider-sync` | 削除せず「無効」にした（8 の案 ア の目的＝起動しない、を満たし、戻せる）。Mac の `~/.agents/skills` の切れたリンクは、ゴミ箱に移した |
+
+これからの注意：リポジトリの `claude-skills/` の本文を変えたら、claude.ai の側にも入れ直す（自動では変わらない）。Mac の `~/.claude/skills` の 12 本は、リポジトリへのリンクなので、そのまま変わる。
+

@@ -50,3 +50,29 @@
 ## 6. 試験
 
 クラウド：`uv run pytest -q` は 2314 passed・落ち 0・省略 242（DB を使う試験。流していない）。`check_drift.py` はずれ 0 件。Mac の `ps` や本物の窓は、クラウドでは試せない。
+
+## 7. 合流と、(e) の理由の直し（2026-12-31 河原さん。台帳 G-153）
+
+- a92087e は PR #46 で main に合流した（main は ab0a8d4）。Mac で DB を使う試験を含め 2556 合格・失敗 0、ずれ 0 件
+- G-152 の (a)〜(d)・(f) は可。(e) は、直しを作らないことは可
+- **5 の一つ目の読みは誤りだった。** 受付（mcp 2.3.0）は、同期の道具を別々のスレッドで同時に処理する。河原さんが Mac で、共通の入口（`mcp_entry.Server`）に 2 秒かかる道具を二つ同時に呼び、どちらも 2.01 秒で返ることを確かめた。窓の道具が順に出たのは、受付より手前（Claude Desktop の側）で並べているためとみられる（推測）
+- つまり、受付の中の「窓は一度に一つ」の歯止め（別の窓が開いていれば止める）は、同時に届けば働く作りのままで、今回はそこまで届いていない
+- スキル `support-db-write-gate` はア（書き直す）。進め方は台帳 G-153 のとおりで、確認のカードを一つずつ出す。リポジトリのスキルの本文は変えない
+
+
+## 8. スキルを今の受付に合わせた（2026-12-31。台帳 G-153）
+
+- 確認のカードを一つずつ出し、河原さんが保存した：`narrative-extractor`（新しく足した）、`support-db-write-gate`（書き直し）、`neo4j-support-db`・`emergency-protocol`・`resilience-checker`（main に合わせた）
+- `ecomap-generator` はファイルが SKILL.md だけで、違いは 1 行。カードで出してよいかを尋ねている。`inheritance-calculator` は計算のプログラムも違うので、カードでは出さず、入れ直し方の案を示した
+- `wamnet-provider-sync` の扱いは案だけ（推すのは、claude.ai から外す）
+- 表と案は `docs/proposals/2026-12-31-old-write-gate-skill.md` の 7・8。リポジトリのスキルの本文は変えていない
+- 確かめていない：保存した後の claude.ai の本文が main と同じか（届く写しが新しくなっていない）
+
+## 9. スキルの件の終わりと、E-2 の計画の見直し（2026-12-31 河原さん）
+
+- スキルの入れ替えはすべて済んだ（河原さん）。claude.ai の 10 本は SKILL.md が main（ab0a8d4）と違い 0 行。`ecomap-generator`・`inheritance-calculator` は zip で入れ替え。`wamnet-provider-sync` は「無効」。Mac の `support-db-write-gate` は 2.0 にそろえた。切れたリンクはゴミ箱へ。表は `docs/proposals/2026-12-31-old-write-gate-skill.md` の 9、台帳 G-153 の承認の欄
+- E-2（別の呼び名で候補を引き直す）の計画を、今の受付（窓）に合わせて書き直した：`docs/proposals/2026-12-31-e2-alias-plan-window.md`。作っていない。可否待ち
+  - 前の計画（`2026-12-31-b3-walkthrough-and-e2-plan.md`）は、可否の画面に呼び名を出す形で、今の受付では成り立たない
+  - 案は二つ：メモと呼び名を Claude が引数で渡す（前の決定 G-134 のまま）／職員が受付の窓に呼び名を打つ（呼び名が Claude を通らない。推す。G-134 を改めることになる）
+- 試験（クラウド）は報告のとおり。コードは変えていない
+
