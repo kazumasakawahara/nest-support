@@ -18,6 +18,7 @@
 """
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -44,6 +45,22 @@ def _read(path):
     return data
 
 
+OWNER_ONLY = 0o600  # 持ち主だけが読み書きできる。Claude Desktop が作る設定と同じ（2026-12-31 河原さん。台帳 G-146）
+
+
+def _write(path, text):
+    """設定を書く。新しく作るときも、前からあるときも、持ち主だけが読める権限にする。"""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, OWNER_ONLY)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, OWNER_ONLY)
+
+
+def _keep(path):
+    """前の設定の控え（.bak）を、持ち主だけが読める権限で残す。前からある控えを上書きするときも同じ。"""
+    _write(path.with_name(path.name + ".bak"), path.read_text(encoding="utf-8"))
+
+
 def add(path):
     uv = which("uv")
     if not uv:
@@ -62,9 +79,9 @@ def add(path):
         if path.read_text(encoding="utf-8") == text:
             print("足してある（変えていない）：%s" % path)
             return 0
-        shutil.copyfile(path, path.with_name(path.name + ".bak"))
+        _keep(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    _write(path, text)
     print("足した：%s（フォルダ %s、uv %s）。Claude Desktop を ⌘Q で終了して起動し直す" % (NAMES, REPO, uv))
     return 0
 
@@ -128,8 +145,8 @@ def retarget(path, target):
             servers[name].pop("env", None)
     text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     if path.read_text(encoding="utf-8") != text:
-        shutil.copyfile(path, path.with_name(path.name + ".bak"))
-        path.write_text(text, encoding="utf-8")
+        _keep(path)
+        _write(path, text)
     if target == "fictional":
         print("資源の側の向き先を架空にした（%s）。Claude Desktop を ⌘Q で終了して起動し直す。"
               "通しが終わったら uv run python scripts/desktop_config.py public で戻す" % "・".join(TARGET_SERVERS))

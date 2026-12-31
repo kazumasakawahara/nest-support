@@ -1,7 +1,8 @@
 """差し戻した記録と同じ内容を入れ直す（2026-12-31 河原さん。台帳 G-145）。DB を使わない。
 
 - ゲートの二重登録（sourceHash）が比べる相手は、未確定と有効の記録だけ。差し戻した記録と同じ内容は、止めずに注意を出す
-- 注意には、差し戻した日と理由（AuditLog の reason）を出す。理由が無ければ「理由の記入なし」
+- 注意には、差し戻した記録の ID・日付と、「理由の記入あり／なし」だけを出す。理由の文は出さない（Claude Desktop に渡さない。
+  2026-12-31 河原さん。台帳 G-146。G-145 (d) は不承認）。理由の文は、承認する人が端末で見る（記録の show と承認の出力）
 - 「差し戻した」と書くのは、AuditLog の Reject がある記録だけ。ほかの無効の記録（失効など）は「差し戻した」と書かない
 - 比べる相手を絞るのは、ゲートの一か所だけ。ほかの経路（自分の記録・書面・field-ui・端末の道具）は、どれもゲートを通る
 - 記録を差し戻したときの出力に、その記録を根拠にしている未確定の事実の件数と ID を出す。自動では差し戻さない
@@ -29,7 +30,8 @@ NOW = dt.datetime(2026, 12, 31, 9, 0, tzinfo=dt.timezone.utc)
 CLIENT = "CLI-" + "1" * 26
 OLD = "REC-" + "9" * 26
 PAS = "PAS-" + "3" * 26
-WARN = "差し戻した記録 %s（差し戻した日 2026-12-30、理由：提供元が違う）と同じ内容" % OLD
+WARN = "差し戻した記録 %s（差し戻した日 2026-12-30、理由の記入あり）と同じ内容" % OLD
+REASON = "提供元が違う（架空の理由）"
 
 
 def _req():
@@ -61,7 +63,8 @@ class Tx:
     def run(self, query, **params):
         self.queries.append(query)
         if "sourceHash IN" in query:
-            return [dict(row, h=params["hashes"][0], id=row.get("id", OLD)) for row in self.same]
+            assert "a.reason IS NOT NULL AS hasReason" in query and "a.reason AS" not in query, "二重登録の照会は、理由の文を読まない"
+            return [dict(row, h=params["hashes"][0], id=row.get("id", OLD), hasReason=row.get("reason") is not None) for row in self.same]
         if query.startswith("MATCH (s:Staff"):
             return [{"status": "Active", "role": "Administrator"}]
         if query.startswith("CREATE (n:"):
@@ -80,19 +83,20 @@ def test_the_same_content_as_a_pending_or_active_record_still_stops(status):
     assert any("二重登録" in x and OLD in x for x in e.value.errors) and tx.created == 0
 
 
-def test_the_same_content_as_a_rejected_record_goes_in_with_the_day_and_the_reason():
-    tx = Tx([{"status": "Inactive", "at": AT, "reason": "提供元が違う"}])
+def test_the_same_content_as_a_rejected_record_goes_in_with_the_day_but_not_the_reason():
+    tx = Tx([{"status": "Inactive", "at": AT, "reason": REASON}])
     out = gw._apply(tx, _plan())
     assert tx.created == 1, "書く"
     (w,) = out["warnings"]
     assert w.startswith(WARN), w
-    assert "未確定で入れた" in w
+    assert "未確定で入れた" in w and "理由は承認する人が端末で見る" in w
+    assert REASON not in w and "架空の理由" not in w, "理由の文は返さない"
 
 
 def test_a_reject_without_a_reason_says_so():
     tx = Tx([{"status": "Inactive", "at": AT, "reason": None}])
     (w,) = gw._apply(tx, _plan())["warnings"]
-    assert "差し戻した日 2026-12-30" in w and "理由の記入なし" in w
+    assert "差し戻した日 2026-12-30" in w and "理由の記入なし" in w and "理由の記入あり" not in w
 
 
 def test_an_inactive_record_without_a_reject_is_not_called_rejected():
@@ -133,8 +137,8 @@ class Driver:
 
 
 def test_submit_returns_the_warnings():
-    out = gw.submit(_req(), Driver(Tx([{"status": "Inactive", "at": AT, "reason": "提供元が違う"}])), now=NOW)
-    assert out["ok"] and out["warnings"][0].startswith(WARN)
+    out = gw.submit(_req(), Driver(Tx([{"status": "Inactive", "at": AT, "reason": REASON}])), now=NOW)
+    assert out["ok"] and out["warnings"][0].startswith(WARN) and REASON not in str(out)
     assert gw.submit(_req(), Driver(Tx()), now=NOW)["warnings"] == []
 
 
@@ -160,11 +164,13 @@ def test_no_other_path_creates_a_record_by_itself():
 
 @pytest.fixture
 def gate(monkeypatch):
+    """ゲートの書き込みだけを偽の相手に替える。注意の文は、本物のゲート（gw._apply）が作る"""
     sent = []
+    real = gw.submit
 
     def submit(req, driver, **kw):
         sent.append(req)
-        return {"ok": True, "errors": [], "warnings": [WARN + "。未確定で入れた"], "ids": {n["ref"]: "X" for n in req["nodes"]}}
+        return real(req, Driver(Tx([{"status": "Inactive", "at": AT, "reason": REASON}])), **kw)
     monkeypatch.setattr(gw, "submit", submit)
     monkeypatch.setattr(org_candidates, "for_involvement",
                         lambda d, name, **kw: {"query": name, "candidates": [dict(C1), dict(C2)], "truncated": False})
@@ -173,9 +179,13 @@ def gate(monkeypatch):
     return sent
 
 
+def _told(warnings):
+    return any("差し戻した記録 %s（差し戻した日 2026-12-30、理由の記入あり）" % OLD in w for w in warnings)
+
+
 def test_an_own_record_carries_the_gate_warning(gate):
     out = proposal.submit(Personal(), STAFF, CODE, OWN_ORIGINAL, OWN)
-    assert out["ok"] and any(w.startswith(WARN) for w in out["warnings"])
+    assert out["ok"] and _told(out["warnings"]) and REASON not in str(out)
 
 
 def test_a_document_carries_the_gate_warning(gate):
@@ -184,7 +194,7 @@ def test_a_document_carries_the_gate_warning(gate):
     chosen = next(c for c in out["providerChoice"]["candidates"] if c["orgId"] == ORG1)
     done = provider_choice.confirm(d, STAFF, CODE, out["providerChoice"]["choiceToken"], NAME, ORG1, chosen["name"],
                                    chosen["location"], chosen["detail"], store=store)
-    assert done["ok"] and any(w.startswith(WARN) for w in done["warnings"])
+    assert done["ok"] and _told(done["warnings"]) and REASON not in str(done)
 
 
 def test_the_tool_tells_the_warning_through_the_server(gate, monkeypatch):
@@ -195,7 +205,9 @@ def test_the_tool_tells_the_warning_through_the_server(gate, monkeypatch):
             r = await client.call_tool("submit_proposal", {"code": CODE, "original": OWN_ORIGINAL, "proposal": OWN})
             return r.is_error, "\n".join(c.text for c in r.content if getattr(c, "text", None))
     error, text = asyncio.run(go())
-    assert not error and "差し戻した記録" in text and "提供元が違う" in text and "未確定（Pending）で 1 件" in text
+    assert not error and "差し戻した記録" in text and "理由の記入あり" in text and "理由は承認する人が端末で見る" in text
+    assert "未確定（Pending）で 1 件" in text
+    assert REASON not in text and "架空の理由" not in text, "理由の文は Claude Desktop に返さない"
 
 
 def test_the_terminal_tool_prints_the_warning(gate, capsys, tmp_path):
@@ -209,7 +221,8 @@ def test_the_terminal_tool_prints_the_warning(gate, capsys, tmp_path):
     class A:
         staff, code, original, proposal = STAFF, CODE, str(tmp_path / "o.txt"), str(tmp_path / "p.json")
     assert mod._run(Personal(), A) == 0
-    assert "注意：" + WARN in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "注意：" + WARN in out and REASON not in out, "書き込みの端末の道具も、同じ注意（理由の文は show で見る）"
 
 
 # ---- 記録を差し戻したときの出力 ----
@@ -244,3 +257,72 @@ def test_dependents_are_read_only_for_a_rejected_record():
     assert ap.pending_dependents(tx, "Record", OLD) == [{"label": "PublicAssistance", "id": PAS}]
     assert "EVIDENCED_BY" in tx.queries[0] and "'Pending'" in tx.queries[0] and "SET" not in tx.queries[0], "読むだけ。自動で差し戻さない"
     assert ap.pending_dependents(DepTx(), "PublicAssistance", PAS) == [], "記録のときだけ"
+
+
+# ---- 理由の文は、承認する人が端末で見る ----
+
+def _twin_driver(twins):
+    from tests import test_review_provider as t
+    d = t._driver(providers=())
+    inner = d.tx.run
+
+    def run(query, **params):
+        if "sourceHash" in query:
+            return [dict(row) for row in twins]
+        return inner(query, **params)
+    d.tx.run = run
+    return t, d
+
+
+TWIN = {"id": OLD, "at": AT, "reason": REASON}
+LINE = "  前に差し戻した同じ内容の記録：%s（差し戻した日 2026-12-30）理由：%s" % (OLD, REASON)
+
+
+def test_show_of_the_new_record_prints_the_reason_of_the_rejected_one(capsys):
+    t, d = _twin_driver([TWIN])
+    assert t._script().main(["show", "--id", t.REC], driver=d) == 0
+    assert LINE in capsys.readouterr().out.splitlines()
+
+
+def test_show_says_when_no_reason_was_written(capsys):
+    t, d = _twin_driver([dict(TWIN, reason=None)])
+    assert t._script().main(["show", "--id", t.REC], driver=d) == 0
+    assert "  前に差し戻した同じ内容の記録：%s（差し戻した日 2026-12-30）理由：―（書いていない）" % OLD in capsys.readouterr().out
+
+
+def test_show_of_a_record_without_a_rejected_twin_says_nothing(capsys):
+    t, d = _twin_driver([])
+    assert t._script().main(["show", "--id", t.REC], driver=d) == 0
+    assert "前に差し戻した" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cmd", ["approve", "reject"])
+def test_deciding_the_new_record_prints_the_reason_of_the_rejected_one(capsys, monkeypatch, cmd):
+    t, d = _twin_driver([TWIN])
+    monkeypatch.setattr(ap, cmd, lambda *a, **kw: {"ok": True, "shown": [], "relations": [], "selfApproval": False, "dependents": []})
+    assert t._script().main([cmd, "--staff", STAFF, "--id", t.REC], driver=d) == 0
+    assert LINE in capsys.readouterr().out.splitlines()
+
+
+def test_the_twins_are_read_from_the_audit_log_reject_only():
+    class TwinTx:
+        def __init__(self):
+            self.queries = []
+
+        def run(self, query, **params):
+            self.queries.append(query)
+            return [dict(TWIN)]
+    tx = TwinTx()
+    assert gw.rejected_twins(tx, OLD) == [{"id": OLD, "at": AT, "reason": REASON}]
+    (q,) = tx.queries
+    assert "AuditLog {action: 'Reject'}" in q and "sourceHash" in q and "SET" not in q and "CREATE" not in q
+
+
+def test_the_reason_is_not_in_what_the_gate_tools_return():
+    """受付（nest-gate）と照会口の道具の文に、理由を返す所が無い。理由の文を読むのは、ゲートの一か所と端末の道具だけ"""
+    src = _sources()
+    readers = sorted(name for name, text in src.items() if re.search(r"\b[a-z]\.reason AS reason\b", text) and "AuditLog" in text)
+    assert readers == ["nest/gate/write.py", "scripts/review_proposals.py"], readers
+    assert "row[\"reason\"]" not in src["nest/gate/write.py"], "ゲートの注意に、理由の文を入れない"
+    for name in ("nest/mcp_gate.py", "nest/mcp_personal.py", "nest/gate/proposal.py", "nest/gate/provider_choice.py"):
+        assert "rejected_twins" not in src[name], "理由の文を読む照会を、受付と照会口から呼ばない"

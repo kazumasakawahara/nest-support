@@ -1,8 +1,9 @@
 """差し戻した記録と同じ内容を入れ直す。起動した個人の側（試験用の DB）で確かめる。NEST_LIVE_DB=1 のときだけ。架空のデータだけ。
 
 どの場面も、書き込みが終わるところまで見る（2026-12-31 河原さん。台帳 G-145）。確かめは件数で行う。
-- ゲートそのもの（field-ui と同じ経路）：差し戻した記録とまったく同じ依頼が、未確定で入り、注意に差し戻した日と理由が出る。
-  理由が無ければ「理由の記入なし」。入れ直した後のもう一度は、未確定の記録と同じなので二重登録で止まる
+- ゲートそのもの（field-ui と同じ経路）：差し戻した記録とまったく同じ依頼が、未確定で入り、注意に差し戻した日と
+  「理由の記入あり／なし」が出る。理由の文は出ない（台帳 G-146）。入れ直した後のもう一度は、未確定の記録と同じなので二重登録で止まる
+- 理由の文は、新しい記録から読める（ゲートの rejected_twins。端末の show と承認の出力が使う）
 - 自分の記録（受付）：差し戻した後、まったく同じ案が入る
 - 他の機関の書面（受付）：差し戻した後、まったく同じ案と同じ機関で、書き込みの終わりまで通る
 - 記録を差し戻した出力に、その記録を根拠にしている未確定の事実の件数と ID が出る。自動では差し戻さない
@@ -27,7 +28,7 @@ def _status_count(driver, text, status):  # noqa: F811
     return _count(driver, "MATCH (r:Record {text: $t, status: $s}) RETURN count(r) AS n", t=text, s=status)
 
 
-@pytest.mark.parametrize("reason, shown", [("引用と中身が合わない（架空）", "引用と中身が合わない（架空）"), (None, "理由の記入なし")])
+@pytest.mark.parametrize("reason, shown", [("引用と中身が合わない（架空）", "理由の記入あり"), (None, "理由の記入なし")])
 def test_the_gate_takes_the_same_request_again_after_a_reject(driver, setup, reason, shown):  # noqa: F811
     admin, client = setup["admin"], setup["client"]
     from nest.gate import approve as ap
@@ -40,6 +41,10 @@ def test_the_gate_takes_the_same_request_again_after_a_reject(driver, setup, rea
     assert again["ok"], again["errors"]
     assert len(again["warnings"]) == 1
     assert sum(1 for w in again["warnings"] if "差し戻した記録" in w and "差し戻した日" in w and shown in w) == 1
+    assert sum(1 for w in again["warnings"] if reason and reason in w) == 0, "理由の文は返さない"
+    with driver.session(database="neo4j") as s:
+        twins = s.execute_read(gw.rejected_twins, again["ids"]["r0"])
+    assert [(t["id"] == first["ids"]["r0"], t["reason"] == reason) for t in twins] == [(True, True)], "理由の文は、新しい記録から読める"
     assert (_status_count(driver, text, "Inactive"), _status_count(driver, text, "Pending")) == (1, 1), "書き込みが終わっている"
     third = gw.submit(_records_req(admin, client, [text]), driver)
     assert not third["ok"] and sum(1 for e in third["errors"] if "二重登録" in e) == 1, "未確定の記録と同じ内容は、今までどおり止まる"
@@ -57,7 +62,8 @@ def test_an_own_record_goes_in_again_after_a_reject(driver, setup):  # noqa: F81
         assert ap.reject(driver, setup["admin"], {"label": "Record", "id": r["id"]}, _rid(), reason="出し直す")["ok"]
     again = mcp_gate._submit(driver, setup["code"], setup["original"], _proposal(setup))
     assert again["ok"], again["errors"]
-    assert sum(1 for w in again["warnings"] if "差し戻した記録" in w and "出し直す" in w) == 2
+    assert sum(1 for w in again["warnings"] if "差し戻した記録" in w and "理由の記入あり" in w) == 2
+    assert sum(1 for w in again["warnings"] if "出し直す" in w) == 0
     assert (len(_records(driver, setup, "Inactive")), len(_records(driver, setup, "Pending"))) == (2, 2), "書き込みが終わっている"
 
 
@@ -74,7 +80,8 @@ def test_the_very_same_document_goes_in_again_after_a_reject(driver, setup, cand
     done = _put_in(driver, setup, _first())
     assert done["ok"], done["errors"]
     assert done["counts"] == {"Record": 1, "PublicAssistance": 1}
-    assert sum(1 for w in done["warnings"] if "差し戻した記録" in w and "出し直す" in w) == 1
+    assert sum(1 for w in done["warnings"] if "差し戻した記録" in w and "理由の記入あり" in w) == 1
+    assert sum(1 for w in done["warnings"] if "出し直す" in w) == 0
     assert (len(_records(driver, setup, "Inactive")), len(_records(driver, setup, "Pending"))) == (1, 1), "書き込みが終わっている"
     assert _pending(driver) == before - 1 + 2
 
