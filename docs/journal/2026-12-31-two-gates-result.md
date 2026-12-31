@@ -59,3 +59,11 @@
 - つまり、受付の中の「窓は一度に一つ」の歯止め（別の窓が開いていれば止める）は、同時に届けば働く作りのままで、今回はそこまで届いていない
 - スキル `support-db-write-gate` はア（書き直す）。進め方は台帳 G-153 のとおりで、確認のカードを一つずつ出す。リポジトリのスキルの本文は変えない
 
+
+## 8. スキルを今の受付に合わせた（2026-12-31。台帳 G-153）
+
+- 確認のカードを一つずつ出し、河原さんが保存した：`narrative-extractor`（新しく足した）、`support-db-write-gate`（書き直し）、`neo4j-support-db`・`emergency-protocol`・`resilience-checker`（main に合わせた）
+- `ecomap-generator` はファイルが SKILL.md だけで、違いは 1 行。カードで出してよいかを尋ねている。`inheritance-calculator` は計算のプログラムも違うので、カードでは出さず、入れ直し方の案を示した
+- `wamnet-provider-sync` の扱いは案だけ（推すのは、claude.ai から外す）
+- 表と案は `docs/proposals/2026-12-31-old-write-gate-skill.md` の 7・8。リポジトリのスキルの本文は変えていない
+- 確かめていない：保存した後の claude.ai の本文が main と同じか（届く写しが新しくなっていない）
