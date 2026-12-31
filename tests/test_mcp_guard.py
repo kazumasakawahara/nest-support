@@ -449,8 +449,8 @@ def test_a_reason_read_off_a_map_gets_a_plain_refusal():
 class _ToolDb:
     """偽の個人の側。ran は、本体として流れた照会の文。rows は、返す行（列の名前は、DB が付ける名前＝流れた文の書き方）"""
 
-    def __init__(self, rows):
-        self.rows, self.ran, self.explained = rows, [], []
+    def __init__(self, rows, explain_fails=False):
+        self.rows, self.ran, self.explained, self.explain_fails = rows, [], [], explain_fails
 
     def __enter__(self):
         return self
@@ -460,6 +460,9 @@ class _ToolDb:
 
     def execute_query(self, query, parameters=None, **kw):
         self.explained.append(query)
+        if self.explain_fails:
+            from neo4j.exceptions import ClientError
+            raise ClientError("Type mismatch: expected Node but was Map 架空の DB の文")
         return [], FakeSummary("r", READ_PLAN), []
 
     def session(self, **kw):
@@ -482,14 +485,14 @@ class _ToolDb:
         return iter([Rec(r) for r in self.rows])
 
 
-def _tool(monkeypatch, query, rows=()):
+def _tool(monkeypatch, query, rows=(), explain_fails=False):
     import asyncio
     import json
 
     from mcp import Client
 
     from nest import connections, mcp_personal
-    db = _ToolDb(list(rows))
+    db = _ToolDb(list(rows), explain_fails)
     monkeypatch.setattr(connections, "probe", lambda side: None)
     monkeypatch.setattr(connections, "driver", lambda side: db)
     monkeypatch.setattr(mcp_guard, "require_personal_allowed", lambda d: None)
@@ -527,3 +530,92 @@ def test_the_tool_reads_the_ng_action_reason_and_keeps_the_column_name(monkeypat
     assert not is_error, text
     assert db.ran == ["MATCH (n:NgAction)<-[:AUDIT_FOR]-(a) RETURN %s, %s, a" % (_guarded("n"), _guarded("a"))]
     assert out["rows"] == [{"n.reason": same, "a.reason": None, "a": {"_labels": ["AuditLog"], "auditId": "AUD-1"}}]
+
+
+# --- 止まったときに届く文の形。DB を使う試験（tests/test_mcp_read_live.py）も、同じ一覧と同じ期待値を使う ---
+# 2026-12-31 河原さん：DB が無くても確かめられる期待値は、同じ期待値を DB なしの試験でも確かめてから push する
+
+TOOL_PREFIX = "Error executing tool read_personal_cypher: "  # 道具が決まった理由で止まったときも、届く文の頭はこの形
+NO_REASON = "差し戻しの理由は照会口では読めない（職員が自由に書く文のため）。端末の道具（review_proposals.py）で見る"
+NO_WHOLE = "個人の側では properties()・keys()・{.*} を使わない"
+NO_ESCAPE = "個人の側では \\u（字を番号で書く書き方）を使わない"
+NO_TEXT_KEY = "個人の側では text を条件に書く形（{text: …}）は使えない"
+NOT_ACCEPTED = "reason を読む照会を DB が受け付けなかった"
+# （照会, 頭の後に続く理由の文の始まり, DB が EXPLAIN で断る場合か）
+WAYS_AROUND = [
+    ("MATCH (a:AuditLog {targetId: $gone}) RETURN a.reason", NO_REASON, False),
+    ("MATCH (a {targetId: $gone}) RETURN a.reason", NO_REASON, False),
+    ("MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a.`reason`", NO_REASON, False),
+    ("MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN (a).reason", NO_REASON, False),
+    ("MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a{.reason}", NO_REASON, False),
+    ("MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a{x: 1, .*}", NO_WHOLE, False),
+    ("MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN `properties`(a)", NO_WHOLE, False),
+    ("MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a.\\u0072eason", NO_ESCAPE, False),
+    ("MATCH (n:NgAction {ngActionId: $gone})<--(a {reason: '架空'}) RETURN count(a) AS n", NO_REASON + "。reason を条件に書く形", False),
+    ("MATCH (r:Record {recordId: $gone}) RETURN r.\\u0074ext", NO_ESCAPE, False),
+    ("MATCH (r:Record {recordId: $gone}) RETURN r.\\u0071uote", NO_ESCAPE, False),
+    ("MATCH (r:Record {text: '架空'}) RETURN count(r) AS n", NO_TEXT_KEY, False),
+    ("MATCH (c:Client) RETURN c.family\\u004eame", NO_ESCAPE, False),
+    # 入れ物から読み直す形。書き換えた後に、DB が型の誤りで断る
+    ("MATCH (n:NgAction {ngActionId: $gone}) WITH {reason: n.reason} AS m RETURN m.reason", NOT_ACCEPTED, True),
+]
+
+
+def stopped_with(text, expected):
+    """届いた文が、頭の後に、決めた理由の文で続いているか。頭だけの文（知らない誤り）は偽"""
+    return text.startswith(TOOL_PREFIX + expected) and len(text) > len(TOOL_PREFIX)
+
+
+def test_the_reason_texts_are_the_ones_the_guard_says():
+    assert mcp_guard.REASON_REFUSED == NO_REASON
+    assert not stopped_with(TOOL_PREFIX.rstrip(": "), ""), "頭だけの文は、知らない誤り"
+    assert not stopped_with("Error executing tool read_personal_cypher", NO_REASON)
+
+
+@pytest.mark.parametrize("query, expected, explain_fails", WAYS_AROUND)
+def test_each_way_around_is_stopped_with_its_own_reason(monkeypatch, query, expected, explain_fails):
+    db, is_error, text, _ = _tool(monkeypatch, query, explain_fails=explain_fails)
+    assert is_error and stopped_with(text, expected), text
+    assert db.ran == [] and bool(db.explained) == explain_fails
+    assert "架空の DB の文" not in text
+
+
+def test_the_tool_reads_the_retention_reason_even_when_a_reject_reason_is_the_same_text(monkeypatch):
+    """保存の判断の理由も、禁忌の理由と同じく読める（DB を使う試験の同じ形）"""
+    same = "引用と中身が合わない（架空）"
+    kept = FakeNode(["RetentionDecision"], {"retentionId": "RET-1", "decision": "Keep", "reason": same})
+    query = "MATCH (d:RetentionDecision)-[:DECIDES_ON]->(c:Client {clientId: $c}) RETURN d.reason AS reason, d.reason, d"
+    db, is_error, text, out = _tool(monkeypatch, query, rows=[{"reason": same, _guarded("d"): same, "d": kept}])
+    assert not is_error, text
+    assert db.ran == [query.replace("d.reason", _guarded("d"))]
+    assert [list(r) for r in out["rows"]] == [["reason", "d.reason", "d"]]
+    assert out["rows"][0]["reason"] == same and out["rows"][0]["d.reason"] == same and out["rows"][0]["d"]["reason"] == same
+
+
+# --- 見えない文字（版が変わったときの備え。neo4j 5.26.32 では漏れなかった。2026-12-31 河原さん） ---
+
+@pytest.mark.parametrize("ch", ["\u180e", "\u200b", "\ufeff", "\u00ad", "\u200d", "\u2060", "\u0000", "\u0008", "\u001f", "\u007f", "\u0085"])
+@pytest.mark.parametrize("template", [
+    "MATCH (n:NgAction)<--(a) RETURN a.%sreason",
+    "MATCH (r:Record) RETURN r.%stext",
+    "MATCH (r:Record) RETURN r.qu%sote",
+    "MATCH (c:Client) RETURN c.pho%sne",
+    "MATCH (a:AuditLog) RETURN a{.%s*}",
+    "MATCH (a:AuditLog) RETURN properties%s(a)",
+    "MATCH (c:Client) RETURN c.clientId, 'x%sy' AS s",
+])
+def test_invisible_characters_are_refused_on_the_personal_side(ch, template):
+    assert "見えない文字" in _stopped(template % ch)
+
+
+@pytest.mark.parametrize("query", [
+    "MATCH (c:Client)\n\tWHERE c.status = 'Active'\r\nRETURN c.displayCode AS code",
+    "MATCH (c:Client) WHERE c.status = 'Active'　RETURN c.displayCode AS 仮名",  # 全角の空白と日本語は止めない
+])
+def test_tabs_line_breaks_and_japanese_are_not_invisible_characters(query):
+    assert _passes(query) == query
+
+
+def test_invisible_characters_are_left_alone_on_the_resource_side():
+    mcp_guard.check_read_only(FakeDriver("r"), "MATCH (o:Organization) RETURN '\u200b' AS x", {}, personal=False)
+

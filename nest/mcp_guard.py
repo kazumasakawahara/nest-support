@@ -28,9 +28,11 @@ Community 版には DB の側の権限が無いので、ここで止める。手
   条件に書く形（{reason: '…'}・{text: '…'}・{quote: '…'}）は、推測した文と同じかを確かめられるので止める。
   入れ物を作る形（{reason: 変数.reason}）だけを通す
 - 文字の並びを見る歯止めをすり抜ける書き方を止める（2026-12-31 河原さんが Mac の試験用の DB で確かめた穴）：
+  見えない文字（書式の文字・制御の文字。タブ・改行・復帰は除く。備え）、
   項目の名前を、字の番号（バックスラッシュと u）で書く形（文字列の中でも）、.* を後ろに置く形（a{x: 1, .*}）、関数の名前を ` で囲む形（`properties`(a)）
 """
 import re
+import unicodedata
 
 from mcp.server.mcpserver.exceptions import ToolError
 from neo4j.exceptions import ClientError
@@ -194,8 +196,20 @@ def written_name(column):
     return REASON_GUARDED.sub(r"\1.reason", column)
 
 
+def _invisible(ch):
+    """見えない文字か。書式の文字（Cf。幅の無い空白など）と、制御の文字（Cc。タブ・改行・復帰は除く）。
+    neo4j 5.26.32 では、これらを挟んでも点検をすり抜けなかった（2026-12-31 河原さんが Mac で 166 種・11 通りを試した）。
+    版が変わったときの備えとして止める。"""
+    category = unicodedata.category(ch)
+    return category == "Cf" or (category == "Cc" and ch not in "\t\n\r")
+
+
 def check_personal_text(text):
     """個人の側の照会の文を点検し、流す文（差し戻しの理由を読めない形に書き換えたもの）を返す。"""
+    for ch in text:
+        if _invisible(ch):
+            raise NotReadOnly("個人の側では見えない文字（U+%04X）を使わない（項目の名前の点検をすり抜ける形になりうるため）。"
+                              "文字列の中でも使わない" % ord(ch))
     if UNICODE_ESCAPE.search(text):
         raise NotReadOnly("個人の側では \\u（字を番号で書く書き方）を使わない（項目の名前の点検をすり抜ける形になるため）。文字列の中でも使わない")
     if "//" in text or "/*" in text:

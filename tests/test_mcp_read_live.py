@@ -209,26 +209,35 @@ def test_the_reject_reason_cannot_be_guessed_through_a_condition(driver, rejecte
     assert out["rows"] == [{"n": expected}]
 
 
-@pytest.mark.parametrize("query", [
-    "MATCH (a:AuditLog {targetId: $gone}) RETURN a.reason",
-    "MATCH (a {targetId: $gone}) RETURN a.reason",
-    "MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a.`reason`",
-    "MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN (a).reason",
-    "MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a{.reason}",
-    "MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a{x: 1, .*}",
-    "MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN `properties`(a)",
-    "MATCH (n:NgAction {ngActionId: $gone})<--(a) RETURN a.\\u0072eason",
-    "MATCH (n:NgAction {ngActionId: $gone})<--(a {reason: '架空'}) RETURN count(a) AS n",
-    "MATCH (r:Record {recordId: $gone}) RETURN r.\\u0074ext",
-    "MATCH (r:Record {recordId: $gone}) RETURN r.\\u0071uote",
-    "MATCH (r:Record {text: '架空'}) RETURN count(r) AS n",
-    "MATCH (c:Client) RETURN c.family\\u004eame",
-    "MATCH (n:NgAction {ngActionId: $gone}) WITH {reason: n.reason} AS m RETURN m.reason",  # 入れ物から読み直す形。DB が型の誤りで断る
-])
-def test_the_ways_around_are_stopped_with_a_reason(driver, rejected, query):
+def _ways_around():
+    from tests.test_mcp_guard import WAYS_AROUND
+    return [(q, expected) for q, expected, _ in WAYS_AROUND]
+
+
+@pytest.mark.parametrize("query, expected", _ways_around())
+def test_the_ways_around_are_stopped_with_a_reason(driver, rejected, query, expected):
+    """止まり、頭（Error executing tool read_personal_cypher: ）の後に、その照会に決めた理由の文が続く。頭だけの文（知らない誤り）
+    なら落ちる。一覧と期待値は、DB を使わない試験（tests/test_mcp_guard.py の WAYS_AROUND）と同じもの"""
+    from tests.test_mcp_guard import stopped_with
     is_error, text, _ = _tool(query, {"gone": rejected["gone"]})
-    assert is_error and "Error executing tool" not in text, "止まり、理由の文が届く（知らない誤りにならない）"
+    assert is_error and stopped_with(text, expected), "決めた理由で止まっていない"
     assert rejected["same"] not in text
+
+
+def test_the_retention_reason_is_read_even_when_a_reject_reason_is_the_same_text(driver, admin, rejected):
+    """保存の判断の理由（RetentionDecision.reason）は、差し戻しの理由と一字も違わない文でも読める（台帳 G-150 (i)）。
+    DB を使わない同じ形の試験は tests/test_mcp_guard.py"""
+    import datetime as dt
+
+    from nest.gate import write as gw
+    done = gw.record_retention(driver, admin, rejected["client"], str(dt.date.today()), "Keep", rejected["same"],
+                               "req-" + uuid.uuid4().hex)
+    assert done["ok"], done["errors"]
+    is_error, text, out = _tool("MATCH (d:RetentionDecision)-[:DECIDES_ON]->(c:Client {clientId: $c}) "
+                                "RETURN d.reason AS reason, d.reason, d", {"c": rejected["client"]})
+    assert not is_error, text
+    assert [list(r) for r in out["rows"]] == [["reason", "d.reason", "d"]], "1 件。列の名前は、書いたとおり"
+    assert _count_of(out["rows"], rejected["same"]) == 3  # 別名・別名なし・ノードまるごとの三つとも読める
 
 
 def test_the_audit_trail_query_still_works_without_the_reason(driver, rejected):

@@ -104,23 +104,36 @@ def test_queries_match_the_canon_and_only_read(skill):
     assert not bad, bad
 
 
+REASON_QUERIES, REASON_READS = 3, 4  # 理由を読む照会は 3 本。読む所は合わせて 4（emergency-protocol の一つの照会が二か所で読む）
+
+
+def reason_queries():
+    """[(スキル, 場所, 照会, 読む所の数)]。個人の側の照会のうち、.reason を読むもの。DB を使う試験も同じ一覧を使う"""
+    out = []
+    for skill in SKILLS:
+        for where, side, query in _queries(skill):
+            n = len(re.findall(r"\.reason\b", STRING.sub("''", query))) if side == "personal" else 0
+            if n:
+                out.append((skill, where, query, n))
+    return out
+
+
 def test_no_skill_query_is_stopped_by_the_reason_guard_and_column_names_stay():
-    """照会口の直し（2026-12-31。台帳 G-150）：今あるスキルの照会は一つも止まらない。reason を読む所だけが書き換わり、
-    列の名前に出る書き方は、返す前に元に戻る。reason を読むのは、禁忌の理由の 4 か所"""
-    reads = 0
+    """照会口の直し（2026-12-31。台帳 G-150）：今あるスキルの照会は一つも止まらない（見えない文字の点検も含む）。
+    reason を読む所だけが書き換わり、列の名前に出る書き方は、返す前に元に戻る"""
+    reading = {(skill, where, query): n for skill, where, query, n in reason_queries()}
     for skill in SKILLS:
         for where, side, query in _queries(skill):
             if side != "personal":
                 continue
             sent = mcp_guard.check_personal_text(query)  # 止まれば、ここで落ちる
+            n = reading.get((skill, where, query), 0)
             assert mcp_guard.written_name(sent) == query, (skill, where)
-            n = len(re.findall(r"\.reason\b", STRING.sub("''", query)))
             assert sent.count("THEN") - query.count("THEN") == n, (skill, where)
             assert (sent == query) == (n == 0), (skill, where)
             if n:
                 assert ":NgAction" in query and "AuditLog" not in query, (skill, where)
-            reads += n
-    assert reads == 4
+    assert len(reading) == REASON_QUERIES and sum(reading.values()) == REASON_READS
 
 
 @pytest.mark.parametrize("skill", SKILLS)

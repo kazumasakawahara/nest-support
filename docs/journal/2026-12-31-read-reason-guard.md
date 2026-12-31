@@ -44,3 +44,15 @@
 - 河原さんが Mac で流す：`NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q`（試験用の DB だけ）
 - 台帳 G-150 (a)〜(i) の可否
 - 受付が二組動く件のア（調べ方を先に見せる）。照会口の直しが合流した後
+
+## 6. Mac の検品の結果と直し（2026-12-31 河原さん。7b360b8）
+
+- 結果：DB を使う試験を含め 15 失敗・2440 合格、ずれ 0 件。失敗はすべて試験の側の誤りで、照会口の直しは正しく働いていた
+- 誤り 1（`tests/test_mcp_read_live.py` の 14 件）：道具が決めた理由で止まったときも、届く文は「Error executing tool read_personal_cypher: 理由の文」の形になる。試験が、その頭が無いことを求めていた。直し：頭の後に、照会ごとに決めた理由の文が続くことを見る。頭だけの文（知らない誤り）なら落ちる
+- 誤り 2（`tests/test_skill_results_live.py` の 1 件）：理由を読むスキルの照会は 3 本で、読む所が合わせて 4。試験が照会の数を 4 としていた。直し：照会 3・読む所 4 の両方を見る
+- どちらも、DB が無くても確かめられる期待値だった。**河原さんの決まり**：そういう期待値は、同じ期待値を DB なしの試験でも確かめてから push する。今回は、同じ一覧・同じ期待値を両方の試験が使う形にした（`tests/test_mcp_guard.py` の `WAYS_AROUND`・`stopped_with`、`tests/test_read_skills_canon.py` の `reason_queries`・`REASON_QUERIES`・`REASON_READS`）
+- 見えない文字：河原さんが neo4j 5.26.32 で 166 種・11 通りを試し、漏れは 0。今の版では穴ではない。版が変わったときの備えとして、個人の側の照会の文に、書式の文字（Cf）か制御の文字（Cc。タブ・改行・復帰は除く）があれば、流す前に止める（試験を先に書いた。全角の空白と日本語は止めない。今のスキルの照会は止まらない）
+- 保存の判断の理由が照会口で読めることを、DB を使う試験に足した（差し戻しの理由と同じ文で。別名・別名なし・ノードまるごとの三つ）。同じ形の DB なしの試験も足した
+- 決定：台帳 G-150 (a)〜(i) はすべて可
+- 変えたファイル：`nest/mcp_guard.py`、`tests/test_mcp_guard.py`、`tests/test_read_skills_canon.py`、`tests/test_mcp_read_live.py`、`tests/test_skill_results_live.py`、計画（8 に一行）、`HANDOVER.md`、台帳、この journal
+- **流していない試験**：DB を使う試験（直した 15 件と、足した 1 件を含む）。Mac で流す
