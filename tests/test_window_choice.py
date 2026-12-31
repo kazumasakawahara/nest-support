@@ -624,7 +624,9 @@ def test_a_document_found_by_its_own_name_shows_no_alias_line(world):
 
 SAME = "架空市　しらさぎ区　保護課"  # 空白と全角半角だけが違う
 BAD = [("", "empty"), ("   ", "empty"), ("γ", "short"), (DOC_NAME, "same"), (SAME, "same"), ("ｶｸｳ" * 30, "long"),
-       ("呼び\u200b名のなまえ", "chars"), ("呼び\x07名のなまえ", "chars")]
+       ("呼び\u200b名のなまえ", "chars"), ("呼び\x07名のなまえ", "chars"),
+       # 空白を除けば 60 字までだが、残す文字（前後の空白を除いたもの）は 60 字を超える。ゲートの searchedName の上限と同じ数え方で止める
+       (" ".join(["架空"] * 30), "long"), ("架空　" * 29 + "架空", "long"), ("  " + "架 空" * 21 + "  ", "long")]
 
 
 @pytest.mark.parametrize("text_in,kind", BAD, ids=[k + str(n) for n, (_, k) in enumerate(BAD)])
@@ -827,3 +829,42 @@ def test_nothing_in_the_gate_says_the_typed_name_is_not_kept():
         text = path.read_text(encoding="utf-8")
         for word in ("記録にも残りません", "記録に残していない", "DB にもファイルにも残さない", "記録にも入れない"):
             assert word not in text, "%s に「%s」が残っている" % (path.name, word)
+
+
+# ---- 呼び名の上限の数え方を、窓の点検とゲートでそろえる（2026-12-31 河原さん。台帳 G-158） ----
+
+def test_a_name_the_window_lets_through_always_passes_the_gates_length_rule():
+    """窓の点検を通った呼び名は、残す文字（前後の空白を除いたもの）がゲートの上限（searchedName）を超えない。
+    超えるものは、候補を引く前に窓の点検で止まる（機関を選んだ後にゲートで止まらない）"""
+    from nest.gate import validate as gv
+    assert provider_choice.ALIAS_MAX == gv.SEARCHED_NAME_MAX == 60
+    edge = "架" * 60
+    cases = [edge, "  " + edge + "　", "架 空" * 20, "架 空" * 20 + "架", " ".join(["架空"] * 30), "架空" * 30 + "あ",
+             "架　空　" * 15, "ｶｸｳ" * 20, "㈱" * 20, "㈱" * 21, "a b " * 15, "a b " * 15 + "c"]
+    kept_long = passed = 0
+    for text in cases:
+        kept = text.strip()
+        problem = provider_choice.alias_problem(text, DOC_NAME)
+        if problem is None:
+            passed += 1
+            assert len(kept) <= gv.SEARCHED_NAME_MAX, "窓を通った呼び名が、ゲートの上限を超える（%d 字）" % len(kept)
+        if len(kept) > gv.SEARCHED_NAME_MAX:
+            kept_long += 1
+            assert problem == "long", "残す文字が %d 字なのに、窓の点検が止めない" % len(kept)
+    assert passed >= 4 and kept_long >= 4, "通る場面と止まる場面の両方を見ている"
+
+
+@pytest.mark.parametrize("text_in", ["架" * 60, "  " + "架" * 60 + "　", "架 空" * 20], ids=["60 字", "前後に空白", "間に空白で 60 字"])
+def test_a_name_of_exactly_the_limit_goes_all_the_way_to_the_write(world, text_in):
+    """上限ちょうどの呼び名は、窓を通り、機関を選んだ後のゲートの点検も通って、線に残る"""
+    from nest.gate import validate as gv
+    token, _, _ = alias_token(world, names={DOC_NAME: [], text_in.strip(): [C1]})
+    world["set_screen"](typed(text_in))
+    _, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert "providerChoice" in out and "alias" not in out, "窓の点検を通り、候補が引けた（止まった種類：%s）" % out.get("alias")
+    world["set_screen"](pick(1), WRITE)
+    _, _, done = call("choose_provider", {"code": CODE, "choice_token": out["providerChoice"]["choiceToken"]})
+    assert done["ok"], done.get("stage")
+    (line,) = [r for r in world["sent"][0]["relationships"] if r["type"] == "PROVIDED_BY"]
+    assert line["properties"]["searchedName"] == text_in.strip() and len(text_in.strip()) == 60
+    assert gv.validate(world["sent"][0])["ok"]

@@ -156,7 +156,7 @@ def alias_problem(text, name):
     key = _same(text)
     if len(key) < org_candidates.MIN_LENGTH:
         return "short"
-    if len(key) > ALIAS_MAX:
+    if len(key) > ALIAS_MAX or len(text.strip()) > ALIAS_MAX:  # 残す文字（前後の空白を除いたもの）も数える。ゲートの searchedName と同じ数え方
         return "long"
     if key == _same(name):
         return "same"
