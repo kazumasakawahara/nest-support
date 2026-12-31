@@ -134,8 +134,21 @@ def test_the_same_quote_of_an_approved_record_tells_that_it_cannot_be_rejected(e
 def test_a_different_summary_of_the_same_quote_still_stops(env):
     changed = _proposal()
     changed["facts"][0]["text"] = "生活保護が 12 月 1 日に始まった（言い換え）"
-    changed["facts"][0]["informantKind"] = "Agency"
-    assert _offer(Personal([_held()]), proposal_=changed)["stage"] == "duplicate", "要約や情報源の値が違っても止まる"
+    assert _offer(Personal([_held()]), proposal_=changed)["stage"] == "duplicate", "要約が違っても止まる"
+
+
+def test_a_held_agency_record_still_stops_the_same_quote_of_a_document_only_document(env):
+    """正典 v0.15 より前に、情報源 Agency で入った書面の記録（今ある記録はそのまま残す）。同じ引用の書面を、
+    今の決まり（DocumentOnly）で出しても止まる。比べるのは指紋と引用だけで、情報源の値は見ない"""
+    from nest.gate import proposal as gp
+    assert _proposal()["facts"][0]["informantKind"] == "DocumentOnly"
+    for status in ("Pending", "Active"):
+        d = Personal([dict(_held(status=status), informantKind="Agency")])
+        out = _offer(d)
+        assert out["stage"] == "duplicate" and env["looked"] == 0, status
+        assert d.asked and all(set(a) == {"clientId", "hash"} for a in d.asked), "照会に渡すのは、本人と指紋だけ（情報源は渡さない）"
+    held_queries = [v for k, v in vars(gp).items() if isinstance(v, str) and "documentHash" in v and "MATCH" in v]
+    assert held_queries and all("informantKind" not in q for q in held_queries), "先に入っている記録を探す照会は、情報源で絞らない"
 
 
 @pytest.mark.parametrize("held", ["本人からの申請により、2026 年 12 月 1 日付で\n生活保護を　開始する。",   # 空白と改行だけが違う
