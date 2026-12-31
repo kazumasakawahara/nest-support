@@ -92,13 +92,16 @@ def label_of(target_id):
     return None
 
 
-def _print_quotes(quotes, target_id=None):
+def _print_quotes(quotes, target_id=None, providers=None):
+    """providers は、根拠の記録ごとの提供元の行（_evidence_provider_lines）。引用のすぐ下に出す。"""
     if not quotes:
         print("  根拠の引用：無い")
     for q in quotes:
         state = "" if q["recordId"] == target_id else (
             "・未確定。先に承認する" if q.get("status") == "Pending" else "・差し戻し済み" if q.get("status") == "Inactive" else "")
         print("  根拠 %s（確度 %s・話し手 %s%s）：%s" % (q["recordId"], q["certainty"], q["informantKind"], state, q["quote"]))
+        for line in (providers or {}).get(q["recordId"], []):
+            print(line)
 
 
 def _snippet(r):
@@ -151,6 +154,19 @@ def _provider_lines(s, target_id, resource_driver, open_resource=None):
         lines.append("  提供元（職員が選んだ機関）：%s（%s）" % (_place(places, o), o))
         lines += _detail_line(places, o, "見分ける情報")
     return lines + ["  原文の提供元と、選んだ機関が違っていれば差し戻す（reject）"]
+
+
+def _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource=None):
+    """事実の根拠の記録ごとに、提供元（職員が選んだ機関）の一行（2026-12-31 河原さん。台帳 G-143）。{recordId: [行]}。
+    提供元の無い記録（自分の記録）と、対象の記録そのものには、何も足さない。"""
+    ids = [q["recordId"] for q in quotes if q["recordId"] != target_id]
+    by_record = {rid: orgs for rid, orgs in s.execute_read(ap.record_providers, ids).items() if orgs}
+    if not by_record:
+        return {}
+    places = _places(resource_driver, sorted({o for orgs in by_record.values() for o in orgs}), open_resource)
+    return {rid: ["  根拠 %s の提供元（職員が選んだ機関）：%s（%s）%s" % (
+        rid, _place(places, o), o, "／見分ける情報：%s" % places[o]["detail"] if o in places else "") for o in orgs]
+        for rid, orgs in by_record.items()}
 
 
 def _list(d, code=None, resource_driver=None, open_resource=None):
@@ -258,6 +274,7 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
             orgs += _relation_lines(s.execute_read(ap.relations, target_id))
         if label == "Record":
             orgs += _provider_lines(s, target_id, resource_driver, open_resource)
+        providers = _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource)
     node = dict(rows[0]["node"])
     print("%s  %s  状態 %s  由来 %s" % (target_id, label, node.get("status"), node.get("origin")))
     items = items_of(label, node)
@@ -267,7 +284,7 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
         print("  %s：%s" % (key, value))
     for line in orgs:
         print(line)
-    _print_quotes(quotes, target_id)
+    _print_quotes(quotes, target_id, providers)
     for r in rejected:
         _print_rejected(r)
     return 0
@@ -309,7 +326,9 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             lines = _provider_lines(s, a.id, resource_driver, open_resource)
         for line in lines[:-1]:
             print(line)
-    _print_quotes(out["shown"], a.id)
+    with d.session(database="neo4j") as s:
+        providers = _evidence_provider_lines(s, out["shown"], a.id, resource_driver, open_resource)
+    _print_quotes(out["shown"], a.id, providers)
     return 0
 
 

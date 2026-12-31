@@ -256,6 +256,18 @@ def provider_content(org_ids, places):
             "nameInDocument": None, "nameInDocumentNote": NAME_NOT_HELD}
 
 
+def evidence_providers(providers, places):
+    """事実の根拠の記録ごとの提供元（2026-12-31 河原さん。台帳 G-143）。providers は {recordId: [orgId]}。
+    提供元の無い記録（自分の記録）は出さない。"""
+    return [{"recordId": rid, "organizations": provider_content(orgs, places)["organizations"]}
+            for rid, orgs in sorted(providers.items()) if orgs]
+
+
+def record_providers(tx, record_ids):
+    """記録ごとの提供元の機関 ID。{recordId: [orgId]}"""
+    return {rid: [r["orgId"] for r in tx.run(RECORD_PROVIDERS, id=rid)] for rid in record_ids}
+
+
 def involvement_content(props, org_ids, names, places=None):
     """承認の前に見せる関わりの中身（止まる点 4。台帳 G-59）。機関の名前は資源の側から引いたもの（無ければ None）。
     places（_org_places の返り値）を渡せば、機関ごとに所在地と見分ける情報を添える（2026-12-30 河原さん。台帳 G-134）。"""
@@ -297,5 +309,10 @@ def review_items(driver, client_id, database="neo4j", resource_driver=None):
                 orgs = [r["orgId"] for r in s.execute_read(lambda tx: list(tx.run(RECORD_PROVIDERS, id=node[key])))]
                 if orgs:
                     item["provider"] = provider_content(orgs, _org_places(resource_driver, orgs))
+            else:  # 事実には、根拠の記録ごとの提供元を添える（書面から入った事実が、どの機関の書面かを見るため）
+                by_record = s.execute_read(record_providers, [q["recordId"] for q in quotes])
+                found = evidence_providers(by_record, _org_places(resource_driver, sorted({o for v in by_record.values() for o in v})))
+                if found:
+                    item["evidenceProviders"] = found
             items.append(item)
     return items

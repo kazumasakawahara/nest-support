@@ -26,6 +26,18 @@ def _stop(stage, errors, warnings=()):
     return {"ok": False, "stage": stage, "errors": list(errors), "warnings": list(warnings)}
 
 
+# 同じ本人に、同じ原本の指紋で入っている記録の数。差し戻した記録（Inactive）は数えない（2026-12-31 河原さん。台帳 G-143）
+SAME_DOCUMENT = """MATCH (:Client {clientId: $clientId})<-[:ABOUT]-(r:Record {documentHash: $hash})
+WHERE r.status IN ['Pending', 'Active'] RETURN count(r) AS n"""
+
+
+def same_document_count(driver, client_id, original):
+    """同じ原文から、未確定か有効で入っている記録の数（読むだけ）。"""
+    records, _, _ = driver.execute_query(SAME_DOCUMENT, {"clientId": client_id, "hash": intake.document_hash(original)},
+                                         database_="neo4j")
+    return int(records[0]["n"]) if records else 0
+
+
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
     """orgName のある関わりごとに、職員に見せる候補（所在地は住所。見分けられない候補は選べない）と候補の印を返す。"""
     out = []
@@ -65,11 +77,15 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
+    warnings = list(checked["warnings"])
+    held = same_document_count(driver, client_id, original)
+    if held:  # 自分の記録は止めない（同じ原文から後で事実を足すことがある）。注意だけ出す
+        warnings.append("同じ原文から、すでに %d 件の記録が入っている（未確定・有効）。同じ事実を二度入れていないかを、職員が一覧で確かめる" % held)
     out = gw.submit(checked["request"], driver)
     if not out["ok"]:
-        return _stop("gate", out["errors"], checked["warnings"])
+        return _stop("gate", out["errors"], warnings)
     made = [n for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted"]
     return {"ok": True, "pending": len(made), "counts": dict(Counter(n["label"] for n in made)),
-            "ids": out.get("ids", {}), "warnings": checked["warnings"],
+            "ids": out.get("ids", {}), "warnings": warnings,
             "orgChoices": _choices(resource_driver, proposal, out.get("ids", {}), staff_id, code, now,
                                    org_link.STORE if store is None else store)}

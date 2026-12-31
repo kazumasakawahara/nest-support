@@ -25,7 +25,7 @@ from nest import ids, org_candidates
 from nest.gate import intake
 from nest.gate import write as gw
 from nest.gate.choice import VALID_SECONDS, Store, chosen_errors, same
-from nest.gate.proposal import CLIENT_OF
+from nest.gate.proposal import CLIENT_OF, same_document_count
 
 CHOICE_ERROR = "提供元の機関が未確定"  # 入口の点検が、選ぶ前に必ず出す理由の頭
 STORE = Store()
@@ -34,6 +34,11 @@ _same = same
 
 def _stop(stage, errors, warnings=()):
     return {"ok": False, "stage": stage, "errors": list(errors), "warnings": list(warnings)}
+
+
+def twice(held):
+    return ("同じ書面がすでに入っている（同じ原文の記録が、未確定・有効で %d 件）。何も書いていない。"
+            "入れ直すときは、先に入った記録を職員が差し戻してから出し直す" % held)
 
 
 def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.time, store=STORE):
@@ -53,6 +58,9 @@ def offer(driver, resource_driver, staff_id, code, original, proposal, now=time.
     errors = [e for e in checked["errors"] if not e.startswith(CHOICE_ERROR)]
     if errors:  # 選ぶ前に、ほかの理由で止まる案は候補を引かない
         return _stop("intake", errors, checked["warnings"])
+    held = same_document_count(driver, client_id, original)
+    if held:  # 候補を引く前に止まる（2026-12-31 河原さん。台帳 G-143）
+        return _stop("duplicate", [twice(held)], checked["warnings"])
     name = proposal["providerName"]
     try:
         found = org_candidates.for_involvement(resource_driver, name)
@@ -91,6 +99,9 @@ def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_
     errors += more
     if errors:
         return _stop("choice", errors)
+    held = same_document_count(driver, entry["proposal"]["clientId"], entry["original"])
+    if held:  # 候補を出している間に、同じ書面が入った
+        return _stop("duplicate", [twice(held)])
     checked = intake.check(entry["proposal"], entry["original"], staff_id, "req-provider-" + uuid.uuid4().hex, provider_org_id=org_id)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
