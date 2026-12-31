@@ -18,9 +18,7 @@ import os
 import time
 from pathlib import Path
 
-from mcp.server import MCPServer
-
-from nest import ids, mcp_guard
+from nest import ids, mcp_entry, mcp_guard
 from nest.gate import org_link, proposal, provider_choice
 
 CONFIG = Path.home() / ".config" / "nest" / "nest-gate.env"
@@ -43,7 +41,11 @@ TWINS = ("何も書いていない。候補は、名前も所在地も見分け�
          "どれかに決めない。管理者に資源の側を確かめてもらう")
 CHOOSE_AGAIN = "何も書いていない。印は使い切った。submit_proposal からやり直し、候補を職員に見せ直す（理由を読み替えて通さない）"
 
-server = MCPServer("nest-gate")
+server = mcp_entry.Server("nest-gate")
+
+
+class StaffSetting(mcp_entry.Told):
+    """職員の ID の設定の誤り。文に、設定の値を入れない。"""
 
 
 def staff_id():
@@ -53,9 +55,9 @@ def staff_id():
         from dotenv import dotenv_values
         value = dotenv_values(CONFIG).get(KEY)
     if not value:
-        raise RuntimeError("%s が設定されていない（%s）。管理者が設定する" % (KEY, CONFIG))
+        raise StaffSetting("%s が設定されていない（%s）。管理者が設定する" % (KEY, CONFIG))
     if not ids.is_valid_id(value, "STF"):
-        raise RuntimeError("%s は職員の ID（STF-…）でなければならない（%s）。管理者が直す" % (KEY, CONFIG))
+        raise StaffSetting("%s は職員の ID（STF-…）でなければならない（%s）。管理者が直す" % (KEY, CONFIG))
     return value
 
 
@@ -143,6 +145,7 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     候補の印）が返るので、next のとおりに候補を全部職員に見せて尋ね、職員が選んだ後に choose_provider を呼ぶ。
     候補が無いときは、書かずに止まる。"""
     from nest import connections, resource_target
+    connections.probe("personal")
     with connections.driver("personal") as d:
         public = connections.resource_target() == "public"
         if public and not _uses_resource(proposal):  # 資源の側を使わない案は、資源の側を開かない（2026-12-31 河原さん。台帳 G-139）
@@ -168,6 +171,7 @@ def organization_candidates(code: str, involvement_id: str, org_name_in_document
     返った候補を全部、番号つきで職員に見せて尋ねる。自分で選ばない。おすすめを付けない。候補が一件でも尋ねる。
     selectable が偽の候補は、見分けられないので選べない。職員が選んだ後に link_organization を呼ぶ。"""
     from nest import connections, resource_target
+    connections.probe("personal")
     with connections.driver("personal") as d, resource_target.driver(d) as r:
         return _candidates(d, r, code, involvement_id, org_name_in_document)
 
@@ -189,6 +193,7 @@ def link_organization(code: str, involvement_id: str, org_name_in_document: str,
     止まったら印は使い切りなので、organization_candidates で候補を引き直す。関わりは未確定のまま結ばれ、確定は職員の承認。
     返り値の summary（仮名・関わり・機関）を職員にそのまま伝える。ok が偽なら何も書いていない。errors をそのまま示す。"""
     from nest import connections, resource_target
+    connections.probe("personal")
     with connections.driver("personal") as d, resource_target.driver(d) as r:
         return _link(d, r, code, involvement_id, org_name_in_document, chosen_org_name, chosen_org_location, chosen_org_detail,
                      chosen_org_id, choice_token)
@@ -210,6 +215,7 @@ def choose_provider(code: str, provider_name_in_document: str, chosen_org_name: 
     名前・所在地・見分ける情報が機関 ID と合わなければ、候補の一覧に無ければ、印が切れていれば、何も書かずに止まる。
     止まったら印は使い切りなので、submit_proposal からやり直す。返り値の summary を職員にそのまま伝える。"""
     from nest import connections
+    connections.probe("personal")
     with connections.driver("personal") as d:
         return _choose(d, code, provider_name_in_document, chosen_org_name, chosen_org_location, chosen_org_detail, chosen_org_id,
                        choice_token)

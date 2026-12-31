@@ -35,6 +35,14 @@ def _no_real_pseudonym_places(monkeypatch, tmp_path):
     monkeypatch.setattr(pseudonym_files, "OUT", tmp_path / "no-real-nest-intake")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_port_check(monkeypatch):
+    """偽の接続を使う試験が、本物のポートへ確かめに行かない（受付と照会口の入口の短い確かめ。台帳 G-140）。DB を使う試験では本物を確かめる。"""
+    if os.environ.get("NEST_LIVE_DB") != "1":
+        from nest import connections
+        monkeypatch.setattr(connections, "_reach", lambda host, port, timeout: None)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _live_admin():
     if os.environ.get("NEST_LIVE_DB") != "1":

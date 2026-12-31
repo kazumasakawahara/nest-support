@@ -29,11 +29,47 @@ TARGETS = {"trial": "bolt://127.0.0.1:37687", "test": "bolt://127.0.0.1:36687"}
 RESOURCE_TARGETS = {"public": "bolt://127.0.0.1:38687", "fictional": "bolt://127.0.0.1:34687"}
 
 
+class SettingError(RuntimeError):
+    """向き先・設定の誤り。public は、設定の値を含まない文（照会口と受付が外に出してよい文。台帳 G-140）。"""
+
+    def __init__(self, message, public=None):
+        super().__init__(message)
+        self.public = public or message
+
+
+class Down(RuntimeError):
+    """短い確かめで、つながらなかった（DB が起きていない）。"""
+
+    def __init__(self, message, side, cause):
+        super().__init__(message)
+        self.side, self.cause = side, cause
+
+
+PROBE_SECONDS = 3.0
+SIDE_NAMES = {"personal": "個人", "resource": "資源"}
+
+
+def _reach(host, port, timeout):
+    import socket
+    socket.create_connection((host, port), timeout=timeout).close()
+
+
+def probe(side):
+    """開く前に、短い時間でつながるかだけを確かめる（2026-12-31 河原さん。台帳 G-140）。つながらなければ Down。
+    受付と照会口の入口だけが呼ぶ。照会の時間には上限を付けない。driver() は今のとおりで、端末の道具は呼ばない。"""
+    host, port = uri(side)[len("bolt://"):].rsplit(":", 1)
+    try:
+        _reach(host, int(port), PROBE_SECONDS)
+    except OSError as e:
+        raise Down("%sの DB が起きていない（%s）。管理者が起動する" % (SIDE_NAMES[side], type(e).__name__), side, e) from None
+
+
 def target():
     """個人の側の向き先（trial か test）。指定が無ければ trial。ほかの値は止める。"""
     value = os.environ.get("NEST_DB_TARGET", "trial")
     if value not in TARGETS:
-        raise RuntimeError("NEST_DB_TARGET は trial か test のどちらか（%r は使えない）" % value)
+        raise SettingError("NEST_DB_TARGET は trial か test のどちらか（%r は使えない）" % value,
+                           "NEST_DB_TARGET は trial か test のどちらか（今の値は使えない）。管理者が直す")
     return value
 
 
@@ -41,7 +77,8 @@ def resource_target():
     """資源の側の向き先（public か fictional）。指定が無ければ public。ほかの値は止める。"""
     value = os.environ.get("NEST_RESOURCE_TARGET", "public")
     if value not in RESOURCE_TARGETS:
-        raise RuntimeError("NEST_RESOURCE_TARGET は public か fictional のどちらか（%r は使えない）" % value)
+        raise SettingError("NEST_RESOURCE_TARGET は public か fictional のどちらか（%r は使えない）" % value,
+                           "NEST_RESOURCE_TARGET は public か fictional のどちらか（今の値は使えない）。管理者が直す")
     return value
 
 
@@ -56,7 +93,7 @@ def password(side):
         from dotenv import dotenv_values
         value = dotenv_values(ENV_FILE).get(key)
     if not value:
-        raise RuntimeError("%s が設定されていない（%s）" % (key, ENV_FILE))
+        raise SettingError("%s が設定されていない（%s）" % (key, ENV_FILE))
     return value
 
 
