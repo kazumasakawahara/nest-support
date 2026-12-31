@@ -23,10 +23,8 @@ ORG = "ORG-01AAAAAAAAAAAAAAAAAAAAAAAA"
 SECRET = "hunter2-himitsu"
 CRASH = "Error executing tool %s"
 DOCUMENT = {"documentKind": "ProvisionDocument", "providerName": "つばさ"}
-LINK = {"code": CODE, "involvement_id": INV, "org_name_in_document": "つばさ", "chosen_org_name": "つばさ（架空）",
-        "chosen_org_location": "架空市", "chosen_org_detail": "種類 X", "chosen_org_id": ORG, "choice_token": "印"}
-CHOOSE = {"code": CODE, "provider_name_in_document": "つばさ", "chosen_org_name": "つばさ（架空）",
-          "chosen_org_location": "架空市", "chosen_org_detail": "種類 X", "chosen_org_id": ORG, "choice_token": "印"}
+LINK = {"code": CODE, "involvement_id": INV, "choice_token": "印"}  # 2026-12-31：案 B。選んだ機関は渡さない（台帳 G-148）
+CHOOSE = {"code": CODE, "choice_token": "印"}
 
 
 def call(server, name, args=None):

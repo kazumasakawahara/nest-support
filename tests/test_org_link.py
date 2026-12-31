@@ -102,9 +102,8 @@ def _mcp():
 
 
 def test_the_gate_server_has_the_link_tool_without_a_staff_argument():
-    params = set(inspect.signature(_mcp().link_organization).parameters)  # 2026-12-30：候補の印と、読める名前・所在地（台帳 G-133 の B）
-    assert params == {"code", "involvement_id", "org_name_in_document", "chosen_org_name", "chosen_org_location",
-                      "chosen_org_detail", "chosen_org_id", "choice_token"}
+    params = set(inspect.signature(_mcp().link_organization).parameters)  # 2026-12-31：案 B。選んだ機関は受けない（台帳 G-148）
+    assert params == {"code", "involvement_id", "choice_token"}
 
 
 def test_the_link_tool_says_to_ask_the_staff_and_never_choose():
@@ -121,12 +120,12 @@ def test_the_link_reply_always_names_the_pseudonym(monkeypatch):
     m = _mcp()
     monkeypatch.setenv("NEST_GATE_STAFF_ID", STAFF)
     monkeypatch.setattr(m.mcp_guard, "require_personal_allowed", lambda d: None)
-    monkeypatch.setattr(org_link, "confirm", lambda *a, **kw: {"ok": True, "errors": [], "involvementId": INV, "orgId": ORG,
+    monkeypatch.setattr(org_link, "confirm", lambda *a, **kw: {"ok": True, "errors": [], "involvementId": INV, "orgName": "つばさ",
                                                                "name": "つばさ（架空）", "location": "架空市架空町 1-1", "detail": "種類 X"})
-    ok = m._link(None, None, CODE, INV, "つばさ", "つばさ（架空）", "架空市架空町 1-1", "種類 X", ORG, "印")
+    ok = m._link(None, None, CODE, INV, "印")
     assert CODE in ok["summary"] and "未確定" in ok["summary"]
     monkeypatch.setattr(org_link, "confirm", lambda *a, **kw: {"ok": False, "errors": ["止めた理由"]})
-    ng = m._link(None, None, CODE, INV, "つばさ", "つばさ（架空）", "架空市架空町 1-1", "種類 X", ORG, "印")
+    ng = m._link(None, None, CODE, INV, "印")
     assert CODE in ng["summary"] and "結んでいない" in ng["summary"]
 
 
@@ -170,15 +169,16 @@ def test_submit_adds_the_candidates_for_each_named_involvement(gate, monkeypatch
     assert out["ok"]
     (choice,) = out["orgChoices"]
     assert choice["involvementId"] == "involvement-1-X" and choice["orgName"] == "つばさ"
-    assert [c["orgId"] for c in choice["candidates"]] == [ORG] and choice["truncated"] is False
-    assert choice["candidates"][0]["location"] == "架空市（住所の登録なし）"  # 2026-12-30：職員に見せる形（番号・所在地・選べるか）
-    assert "番号" in out["next"] and "link_organization" in out["next"]
+    assert "candidates" not in choice and choice["candidateCount"] == 1 and choice["truncated"] is False  # 2026-12-31：数だけ返す（台帳 G-148）
+    (shown,) = org_link.STORE[choice["choiceToken"]]["candidates"]  # 窓に出る控え
+    assert shown["orgId"] == ORG and shown["location"] == "架空市（住所の登録なし）"
+    assert "窓" in out["next"] and "link_organization" in out["next"]
 
 
 def test_zero_candidates_still_pass(gate, monkeypatch):
     monkeypatch.setattr(org_candidates, "for_involvement", lambda driver, name, **kw: {"query": name, "candidates": [], "truncated": False})
     out = _mcp()._submit(FakePersonal(), CODE, PHONE_ORIGINAL, _phone_proposal(), resource_driver=object())
-    assert out["ok"] and out["orgChoices"][0]["candidates"] == []
+    assert out["ok"] and out["orgChoices"][0]["candidateCount"] == 0 and out["orgChoices"][0]["choiceToken"] is None
 
 
 def test_without_an_org_name_there_are_no_choices(gate, monkeypatch):
@@ -194,4 +194,4 @@ def test_a_failed_lookup_does_not_hide_that_it_was_written(gate, monkeypatch):
     out = _mcp()._submit(FakePersonal(), CODE, PHONE_ORIGINAL, _phone_proposal(), resource_driver=object())
     assert out["ok"] and out["pending"] >= 1
     (choice,) = out["orgChoices"]
-    assert choice["candidates"] == [] and "機関未確定" in choice["note"]
+    assert choice["candidateCount"] == 0 and "機関未確定" in choice["note"]

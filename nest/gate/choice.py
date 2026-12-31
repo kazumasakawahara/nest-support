@@ -2,10 +2,12 @@
 
 - 印は推測できない文字列。受付が、印ごとに「何の候補を、誰に、いつまで」を控える。控えはこのプロセスのメモリにだけ置く
 - 一度だけ、短い時間（VALID_SECONDS）だけ有効。使えば、通っても止まっても捨てる
+- 選ぶのは、受付が Mac に出す窓（window）で、職員が行う（案 B。2026-12-31 河原さん。台帳 G-148）。候補の中身と、選んだ機関 ID は
+  Claude を通らない。窓の時間（一覧と確かめを合わせて window.WINDOW_SECONDS）を過ぎたら、選んでいても書かない
 """
-import re
 import secrets
-import unicodedata
+
+from nest.gate import window
 
 VALID_SECONDS = 300
 
@@ -34,24 +36,37 @@ class Store(dict):
         return entry, None
 
 
-def same(a, b):
-    def norm(x):
-        return re.sub(r"\s+", "", unicodedata.normalize("NFKC", x)) if isinstance(x, str) else None
-    return norm(a) is not None and norm(a) == norm(b)
+TITLE = "nest 書き込み受付"
+UNSELECTABLE = "（見分けられないので選べない）"
+TRUNCATED = "候補が多く、全部は出ていない。"
+STOPS = {
+    "declined": "職員が窓で選ばなかった（「%s」か「%s」）。何も書いていない" % (window.NONE, window.CANCEL),
+    "refused": "職員が窓で選んだ機関は、名前も所在地も見分ける情報も同じ機関がほかにあり、見分けられない。選べない。何も書いていない",
+    "timeout": "時間切れ（窓は %d 秒で閉じる）。何も書いていない。もう一度出す" % window.WINDOW_SECONDS,
+    "busy": "別の窓が開いている。その窓が閉じるまで、新しい窓を出さない。何も書いていない（候補の印は使っていない）",
+    "closed": "受付が終わるところなので、窓を閉じた。何も書いていない",
+}
+UNAVAILABLE = "%s。何も書いていない。管理者が確かめる"
 
 
-def chosen_errors(candidates, org_id, shown_name, shown_location, shown_detail):
-    """職員が選んだ機関（ID・名前・所在地・見分ける情報）が、控えた候補の一覧と合うか。止める理由の一覧と、選ばれた候補を返す。"""
-    chosen = next((c for c in candidates if c["orgId"] == org_id), None)
-    if chosen is None:
-        return ["機関 ID %r は候補の一覧に無い（候補の中から職員が選んだ機関だけを通す）" % (org_id,)], None
-    if not chosen["selectable"]:
-        return ["機関 ID %s は、名前も所在地も見分ける情報も同じ機関がほかにあり、見分けられない。選べない" % org_id], chosen
-    errors = []
-    if not same(shown_name, chosen["name"]):
-        errors.append("選んだ機関の名前が、機関 ID %s の名前（%s）と合わない" % (org_id, chosen["name"]))
-    if not same(shown_location, chosen["location"]):
-        errors.append("選んだ機関の所在地が、機関 ID %s の所在地（%s）と合わない" % (org_id, chosen["location"]))
-    if not same(shown_detail, chosen["detail"]):
-        errors.append("選んだ機関の見分ける情報が、機関 ID %s のもの（%s）と合わない" % (org_id, chosen["detail"]))
-    return errors, chosen
+def stop(kind, reason=None):
+    """窓で決まらなかったときの理由。返り値 {"kind", "errors"}。"""
+    return {"kind": kind, "errors": [UNAVAILABLE % reason if kind == "unavailable" else STOPS[kind]]}
+
+
+def row(candidate):
+    """一覧の窓の一行。名前・所在地・見分ける情報。"""
+    text = "%s｜%s｜%s" % (candidate["name"], candidate["location"], candidate["detail"])
+    return text if candidate["selectable"] else text + UNSELECTABLE
+
+
+def pick(prompt, candidates, confirm_text, write_button, deadline):
+    """窓で、職員に候補から一つを選んでもらう。返り値 (選ばれた候補, None) か (None, 止まった理由 {"kind", "errors"})。
+    confirm_text(候補) は、確かめの窓に出す文。deadline は window.now() の時刻で、過ぎていれば選んでいても通さない。"""
+    out = window.ask(TITLE, prompt, [row(c) for c in candidates],
+                     lambda i: confirm_text(candidates[i]) if candidates[i]["selectable"] else None, write_button, deadline)
+    if out["kind"] != "chosen":
+        return None, stop(out["kind"], out.get("reason"))
+    if window.now() >= deadline:
+        return None, stop("timeout")
+    return candidates[out["index"]], None

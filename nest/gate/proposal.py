@@ -73,7 +73,7 @@ def held_quotes(driver, client_id, original, quotes):
 
 
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
-    """orgName のある関わりごとに、職員に見せる候補（所在地は住所。見分けられない候補は選べない）と候補の印を返す。"""
+    """orgName のある関わりごとに、候補の数と候補の印を返す。候補の中身は返さない（職員が、受付の出す窓で見て選ぶ）。"""
     out = []
     for n, inv in enumerate(proposal.get("involvements") or [], start=1):
         name = inv.get("orgName")
@@ -86,7 +86,7 @@ def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
             if not found["candidates"]:
                 item["note"] = "候補が無い。関わりは機関未確定のまま入っている"
         except Exception as e:  # 書いた後なので、候補を引けなくても止めない（書いたことを隠さない）
-            item = {"involvementId": involvement_id, "orgName": name, "candidates": [], "truncated": False, "choiceToken": None,
+            item = {"involvementId": involvement_id, "orgName": name, "candidateCount": 0, "truncated": False, "choiceToken": None,
                     "validSeconds": 0,
                     "note": "候補を引けなかった（資源の側：%s）。関わりは機関未確定のまま入っている" % type(e).__name__}
         out.append(item)

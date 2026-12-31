@@ -2,10 +2,12 @@
 
 - 照会口（nest/mcp_personal.py）とは別のプロセス。照会口に書く道具を足さない
 - 道具は submit_proposal・link_organization・organization_candidates・choose_provider（承認・差し戻しは L-2 で足す。それまでは scripts/review_proposals.py）
-- choose_provider：他の機関の書面の提供元を、職員が候補から選んで渡す（L-ウ。2026-12-30 河原さん。nest/gate/provider_choice.py）。
-  submit_proposal は書面を書かず、候補の全部と候補の印を返す。Claude Desktop で「常に許可」にしない（docs/OPERATIONS.md）
-- link_organization：submit_proposal が返した機関の候補から職員が選んだ機関を、未確定の関わりに結ぶ（2026-11-11 河原さん）。
-  Claude は候補を番号つきで見せて尋ねるだけで、自分で選ばない。資源の側は読むだけ
+- choose_provider・link_organization：機関を選ぶのは職員で、受付が Mac の画面に出す窓で行う（案 B。2026-12-31 河原さん。台帳 G-142・G-148。
+  nest/gate/window.py）。道具は、選んだ機関を引数で受けない（候補の印だけ）。submit_proposal・organization_candidates は、候補の数と
+  候補の印を返し、候補の中身を Claude に返さない。窓は、一覧と確かめを合わせて 110 秒で閉じ、書き込みは 10 秒まで。
+  「選ばない」「やめる」・時間切れ・窓を出せないときは、何も書かない。会話で選ぶ形（Claude Desktop の可否の画面）に戻す道は無い
+- 受付が終わるとき（Claude Desktop を閉じたとき）は、開いている窓を閉じ、何も書かない（_run）
+- 資源の側は読むだけ
 - 職員の ID は道具の引数で受けない。環境変数 NEST_GATE_STAFF_ID か ~/.config/nest/nest-gate.env から読む（中身は Claude に読ませない）。
   Claude が別の人の名で案を出す余地を作らない
 - 照会口と同じ歯止め（mcp_guard.require_personal_allowed）を通す：NEXT-02 がそろうか、架空の印のある DB のときだけ動く
@@ -15,32 +17,49 @@
 起動：uv run --quiet python -m nest.mcp_gate
 """
 import os
+import sys
 import time
 from pathlib import Path
 
 from nest import ids, mcp_entry, mcp_guard
-from nest.gate import org_link, proposal, provider_choice
+from nest.gate import org_link, proposal, provider_choice, window
 
 CONFIG = Path.home() / ".config" / "nest" / "nest-gate.env"
 KEY = "NEST_GATE_STAFF_ID"
 AGAIN = ("何も書いていない。止めた理由のとおりに案を作り直し、もう一度 submit_proposal で出す"
          "（理由を読み替えて通さない。JSON を人が手で直さない）")
 DONE = "未確定（Pending）で入れた。承認は職員が一件ずつ、引用を見てから行う（今は scripts/review_proposals.py）"
-CHOOSE = ("orgChoices の関わりごとに、候補を全部、番号つきで職員に見せ（名前・所在地・見分ける情報）、どれかを尋ねる。"
-          "自分で選ばない。おすすめを付けない（候補が一件でも尋ねる）。selectable が偽の候補は「見分けられないので選べない」と添える。"
-          "職員が会話で選んだ後にだけ、link_organization で結ぶ（印は一度だけ、%d 秒だけ有効。切れたら organization_candidates で"
-          "引き直す）。「無い」と言われたら結ばない（機関未確定のまま）" % org_link.VALID_SECONDS)
-LINK_AGAIN = "何も書いていない。印は使い切った。organization_candidates で候補を引き直し、職員に見せ直す（理由を読み替えて通さない）"
-CHOOSE_PROVIDER = ("書面は何も書いていない。providerChoice の候補を全部、番号つきで職員に見せ（名前・所在地・見分ける情報）、"
-                   "selectable が偽の候補は「見分けられないので選べない」と添え、"
-                   "原文の提供元の名前と並べて、どれかを尋ねる。自分で選ばない。おすすめを付けない。候補が一件でも尋ねる。"
-                   "職員が会話で選んだ後にだけ、choose_provider を呼ぶ（印は一度だけ、%d 秒だけ有効）。"
-                   "「無い」「分からない」と言われたら呼ばない（書面は入れない）" % provider_choice.VALID_SECONDS)
+CUT_OFF = ("道具が時間切れやつながりの切れで終わったら（Request timed out など）、書かれたかどうかは分からない。"
+           "出し直す前に、未確定の一覧で確かめる（確かめずに出し直さない）")
+WINDOW = "窓は、一覧と確かめを合わせて %d 秒で閉じ、閉じたら何も書かない" % window.WINDOW_SECONDS
+CHOOSE = ("orgChoices の関わりごとに、候補の数（candidateCount）と候補の印（choiceToken）が返る。候補の中身は返らない。"
+          "印がある関わりは、職員に「Mac の画面に、機関を選ぶ窓が出ます」と伝えてから、一つずつ link_organization を呼ぶ"
+          "（窓が閉じるまで、次を呼ばない）。選ぶのは職員で、受付が出す窓で行う。自分で選ばない・候補を言い当てようとしない。"
+          + WINDOW + "。印は一度だけ、%d 秒だけ有効。切れたら organization_candidates で引き直す。" % org_link.VALID_SECONDS + CUT_OFF)
+LINK_AGAIN = ("何も書いていない。印は使い切った。職員に理由（errors）をそのまま伝える。職員がもう一度選ぶと言ったら、"
+              "organization_candidates で印を取り直してから link_organization を呼ぶ（理由を読み替えて通さない）")
+CHOOSE_PROVIDER = ("書面は何も書いていない。候補の数（candidateCount）と候補の印（choiceToken）だけが返る。候補の中身は返らない。"
+                   "職員に「Mac の画面に、提供元の機関を選ぶ窓が出ます」と伝えてから、choose_provider を呼ぶ。"
+                   "選ぶのは職員で、受付が出す窓で行う。自分で選ばない・候補を言い当てようとしない。"
+                   + WINDOW + "。印は一度だけ、%d 秒だけ有効。" % provider_choice.VALID_SECONDS + CUT_OFF)
 NO_PROVIDER = "何も書いていない。候補を作らない・似た名前で代えない。職員に伝え、資源の側にその機関があるかを管理者に確かめてもらう"
-TWINS = ("何も書いていない。候補は、名前も所在地も見分ける情報も同じで見分けられない。候補を職員に見せて、見分けられないことを伝える。"
+TWINS = ("何も書いていない。候補は、名前も所在地も見分ける情報も同じで見分けられない。見分けられないことを職員に伝える。"
          "どれかに決めない。管理者に資源の側を確かめてもらう")
 DUPLICATE = "何も書いていない。同じ書面の同じ引用がすでに入っていることと、どの引用かを職員に伝える。この後どうするかは理由（errors）のとおりで、職員が決める"
-CHOOSE_AGAIN = "何も書いていない。印は使い切った。submit_proposal からやり直し、候補を職員に見せ直す（理由を読み替えて通さない）"
+CHOOSE_AGAIN = ("何も書いていない。印は使い切った。職員に理由（errors）をそのまま伝える。職員がもう一度選ぶと言ったら、"
+                "submit_proposal からやり直す（理由を読み替えて通さない）")
+BUSY = "何も書いていない。別の窓が開いている。職員にその窓を先に済ませてもらい、閉じてから同じ印でもう一度呼ぶ"
+NO_WINDOW = "何も書いていない。この Mac では窓を出せない。会話で選ぶ形に戻さない。職員に理由（errors）を伝え、管理者に確かめてもらう"
+UNKNOWN = ("書かれたかどうかは分からない。出し直さない。職員に伝え、未確定の一覧で、入っているかを確かめる"
+           "（照会口で本人の未確定の記録を見るか、職員が端末で scripts/review_proposals.py list）。入っていなければ、やり直す")
+
+
+def _after_window(out, again):
+    """窓の道具が止まったときの、次にすること。"""
+    if out.get("unknown"):
+        return UNKNOWN
+    return {"busy": BUSY, "unavailable": NO_WINDOW}.get(out.get("window"), again)
+
 
 server = mcp_entry.Server("nest-gate")
 
@@ -106,32 +125,34 @@ def _candidates(driver, resource_driver, code, involvement_id, org_name):
     out = org_link.offer(driver, resource_driver, staff_id(), code, involvement_id, org_name, now=time.time, store=org_link.STORE)
     if not out["ok"]:
         return dict(out, code=code, summary="%s の関わり %s の候補は引いていない" % (code, involvement_id))
-    summary = "%s の関わり %s の機関「%s」の候補は %d 件。何も書いていない" % (code, involvement_id, org_name, len(out["candidates"]))
+    summary = "%s の関わり %s の機関「%s」の候補は %d 件。何も書いていない" % (code, involvement_id, org_name, out["candidateCount"])
     return dict(out, code=code, summary=summary, next=CHOOSE if out["choiceToken"] else out.get("note", ""))
 
 
-def _link(driver, resource_driver, code, involvement_id, org_name, shown_name, shown_location, shown_detail, org_id, token):
+def _link(driver, resource_driver, code, involvement_id, token):
     mcp_guard.require_personal_allowed(driver)
-    out = org_link.confirm(driver, resource_driver, staff_id(), code, involvement_id, org_name, org_id, shown_name, shown_location,
-                           shown_detail, token, now=time.time, store=org_link.STORE)
+    out = org_link.confirm(driver, resource_driver, staff_id(), code, involvement_id, token, now=time.time, store=org_link.STORE)
     if out["ok"]:
-        summary = "%s の関わり %s を、原文の「%s」の機関として「%s」（所在地 %s。%s）に結んだ。関わりは未確定のまま。確定は職員の承認" % (
-            code, involvement_id, org_name, out["name"], out["location"], out["detail"])
+        summary = "%s の関わり %s を、原文の「%s」の機関として「%s」（所在地 %s。%s）に結んだ。職員が窓で選んだ。関わりは未確定のまま。確定は職員の承認" % (
+            code, involvement_id, out["orgName"], out["name"], out["location"], out["detail"])
         return dict(out, code=code, summary=summary)
-    return dict(out, code=code, summary="%s の関わり %s は機関に結んでいない" % (code, involvement_id), next=LINK_AGAIN)
+    summary = ("%s の関わり %s を機関に結んだかどうかは分からない" if out.get("unknown") else "%s の関わり %s は機関に結んでいない") % (
+        code, involvement_id)
+    return dict(out, code=code, summary=summary, next=_after_window(out, LINK_AGAIN))
 
 
-def _choose(driver, code, provider_name, org_name, org_location, org_detail, org_id, token):
+def _choose(driver, code, token):
     mcp_guard.require_personal_allowed(driver)
-    out = provider_choice.confirm(driver, staff_id(), code, token, provider_name, org_id, org_name, org_location, org_detail)
+    out = provider_choice.confirm(driver, staff_id(), code, token)
     if out["ok"]:
         parts = "・".join("%s %d" % (k, v) for k, v in sorted(out["counts"].items()))
         p = out["provider"]
-        summary = "%s に未確定（Pending）で %d 件入れた（%s）。原文の提供元「%s」を、機関「%s」（所在地 %s。%s）として結んだ" % (
+        summary = "%s に未確定（Pending）で %d 件入れた（%s）。原文の提供元「%s」を、機関「%s」（所在地 %s。%s）として結んだ。職員が窓で選んだ" % (
             code, out["pending"], parts, p["providerName"], p["name"], p["location"], p["detail"])
         return dict(out, code=code, summary=summary, next=DONE + "。提供元が違っていれば、その記録を差し戻す")
-    return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code,
-                next=DUPLICATE if out.get("stage") == "duplicate" else CHOOSE_AGAIN)
+    summary = "%s に書かれたかどうかは分からない" % code if out.get("unknown") else "%s には何も入れていない（0 件）" % code
+    return dict(out, pending=0, counts={}, code=code, summary=summary,
+                next=DUPLICATE if out.get("stage") == "duplicate" else _after_window(out, CHOOSE_AGAIN))
 
 
 @server.tool()
@@ -146,9 +167,11 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     duplicate：同じ書面の、同じ引用の記録がすでに入っている）。duplicate のときは、どの引用がすでに入っているかを職員に伝える。
     自分で言い換えて出し直さない。新しい引用だけで作り直すか、差し戻すかは、errors の案内のとおりに職員が決める。
     warnings に「同じ原文から、すでに … 件」「同じ書面から、すでに … 件」「別の書面から、同じ引用」と出たら、そのまま職員に伝える。
-    他の機関の書面（documentKind が ProvisionDocument）は、ここでは書かない。providerChoice（原文の提供元の名前・候補の全部・
-    候補の印）が返るので、next のとおりに候補を全部職員に見せて尋ね、職員が選んだ後に choose_provider を呼ぶ。
-    候補が無いときは、書かずに止まる。"""
+    他の機関の書面（documentKind が ProvisionDocument）は、ここでは書かない。providerChoice（原文の提供元の名前・候補の数・
+    候補の印）が返る。候補の中身は返らない。next のとおりに、窓が出ることを職員に伝えてから choose_provider を呼ぶ。
+    選ぶのは職員で、受付が Mac に出す窓で行う。候補が無いときは、書かずに止まる。
+    関わりの機関（orgChoices）も同じで、候補の数と印だけが返る。link_organization を呼ぶと、窓が出る。
+    この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")
     with connections.driver("personal") as d:
@@ -169,12 +192,11 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
 
 @server.tool()
 def organization_candidates(code: str, involvement_id: str, org_name_in_document: str) -> dict:
-    """未確定で機関の無い関わりについて、原文の機関の名前から候補を引き直す（読むだけ。何も書かない）。
+    """未確定で機関の無い関わりについて、原文の機関の名前から候補を引き直し、候補の数と候補の印を返す（読むだけ。何も書かない）。
 
     submit_proposal が返した候補の印（choiceToken）が切れたとき、使い切ったときに使う。
     code は本人の仮名、involvement_id は関わりの ID、org_name_in_document は根拠の記録の引用に書かれた機関の名前。
-    返った候補を全部、番号つきで職員に見せて尋ねる。自分で選ばない。おすすめを付けない。候補が一件でも尋ねる。
-    selectable が偽の候補は、見分けられないので選べない。職員が選んだ後に link_organization を呼ぶ。"""
+    候補の中身は返らない（職員が、受付の出す窓で見る）。印が返ったら、窓が出ることを職員に伝えてから link_organization を呼ぶ。"""
     from nest import connections, resource_target
     connections.probe("personal")
     with connections.driver("personal") as d, resource_target.driver(d) as r:
@@ -182,49 +204,58 @@ def organization_candidates(code: str, involvement_id: str, org_name_in_document
 
 
 @server.tool()
-def link_organization(code: str, involvement_id: str, org_name_in_document: str, chosen_org_name: str, chosen_org_location: str,
-                      chosen_org_detail: str, chosen_org_id: str, choice_token: str) -> dict:
-    """submit_proposal か organization_candidates が返した候補から、職員が選んだ機関を、その関わりに結ぶ。
+def link_organization(code: str, involvement_id: str, choice_token: str) -> dict:
+    """未確定で機関の無い関わりについて、受付が Mac の画面に窓を出し、職員がそこで候補から機関を選んで、関わりに結ぶ。
 
-    呼んでよいのは、候補を全部、番号つきで職員に見せ（名前・所在地・見分ける情報）、職員が会話で一つを選んだ後だけ。
-    自分で選ばない。おすすめを付けない。候補が一件でも尋ねる。「無い」と言われたら呼ばない（関わりは機関未確定のまま）。
-    この道具は、Claude Desktop で毎回、人に可否を聞く設定で使う（「常に許可」にしない）。可否の画面で、職員が
-    原文の機関の名前・選んだ機関の名前・所在地・見分ける情報を読んでから許可する。
-    code は本人の仮名、involvement_id は関わりの ID、org_name_in_document は候補の orgName（原文の名前）。
-    chosen_org_name・chosen_org_location・chosen_org_detail・chosen_org_id は、職員が選んだ候補の name・location・detail・orgId を
-    そのまま（detail は見分ける情報：種類・サービスの種類・事業所番号）。
-    choice_token は候補の印（choiceToken。一度だけ、短い時間だけ有効）。
-    名前・所在地・見分ける情報が機関 ID と合わなければ、候補の一覧に無ければ、見分けられない候補なら、印が切れていれば、何も書かずに止まる。
-    止まったら印は使い切りなので、organization_candidates で候補を引き直す。関わりは未確定のまま結ばれ、確定は職員の承認。
-    返り値の summary（仮名・関わり・機関）を職員にそのまま伝える。ok が偽なら何も書いていない。errors をそのまま示す。"""
+    選ぶのは職員。この道具は、選んだ機関を受け取らない（引数は、本人の仮名・関わりの ID・候補の印だけ）。
+    呼ぶ前に、職員に「Mac の画面に、機関を選ぶ窓が出ます」と伝える。窓は、候補の一覧（名前・所在地・見分ける情報）と、
+    選んだ機関を確かめる窓の二つ。両方を通ったときだけ結ぶ。「選ばない」「やめる」・時間切れ・窓を出せないときは、何も書かない。
+    窓は、二つを合わせて 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない（呼んでも止まる）。
+    choice_token は submit_proposal か organization_candidates が返した候補の印（一度だけ、短い時間だけ有効）。
+    関わりは未確定のまま結ばれ、確定は職員の承認。返り値の summary（仮名・関わり・選ばれた機関）を職員にそのまま伝える。
+    ok が偽なら errors をそのまま示し、next のとおりにする。unknown が真なら、書かれたかどうかは分からない。
+    この道具が時間切れやつながりの切れで終わったとき（Request timed out など）も、書かれたかどうかは分からない。
+    出し直す前に、未確定の一覧で確かめる。確かめずに出し直さない。"""
     from nest import connections, resource_target
     connections.probe("personal")
     with connections.driver("personal") as d, resource_target.driver(d) as r:
-        return _link(d, r, code, involvement_id, org_name_in_document, chosen_org_name, chosen_org_location, chosen_org_detail,
-                     chosen_org_id, choice_token)
+        return _link(d, r, code, involvement_id, choice_token)
 
 
 @server.tool()
-def choose_provider(code: str, provider_name_in_document: str, chosen_org_name: str, chosen_org_location: str,
-                    chosen_org_detail: str, chosen_org_id: str, choice_token: str) -> dict:
-    """他の機関の書面の提供元として、職員が候補から選んだ機関を渡し、書面の案を未確定（Pending）で入れる。
+def choose_provider(code: str, choice_token: str) -> dict:
+    """他の機関の書面の提供元について、受付が Mac の画面に窓を出し、職員がそこで候補から機関を選んで、書面の案を未確定（Pending）で入れる。
 
-    呼んでよいのは、submit_proposal が返した候補を全部、番号つきで職員に見せ、職員が会話で一つを選んだ後だけ。
-    自分で選ばない。おすすめを付けない。候補が一件でも職員に確かめる。「無い」「分からない」と言われたら呼ばない。
-    この道具は、Claude Desktop で毎回、人に可否を聞く設定で使う（「常に許可」にしない）。可否の画面で、職員が
-    原文の提供元の名前・選んだ機関の名前・所在地・見分ける情報を読んでから許可する。
-    code は本人の仮名。provider_name_in_document は原文に書かれた提供元の名前（providerChoice の providerName）。
-    chosen_org_name・chosen_org_location・chosen_org_detail・chosen_org_id は、職員が選んだ候補の name・location・detail・orgId を
-    そのまま（detail は見分ける情報：種類・サービスの種類・事業所番号）。
-    choice_token は候補の印（choiceToken。一度だけ、短い時間だけ有効）。
-    名前・所在地・見分ける情報が機関 ID と合わなければ、候補の一覧に無ければ、印が切れていれば、何も書かずに止まる。
-    止まったら印は使い切りなので、submit_proposal からやり直す。返り値の summary を職員にそのまま伝える。"""
+    選ぶのは職員。この道具は、選んだ機関を受け取らない（引数は、本人の仮名と候補の印だけ）。
+    呼ぶ前に、職員に「Mac の画面に、提供元の機関を選ぶ窓が出ます」と伝える。窓は、候補の一覧（名前・所在地・見分ける情報）と、
+    選んだ機関を確かめる窓の二つ。両方を通ったときだけ書く。「選ばない」「やめる」・時間切れ・窓を出せないときは、何も書かない。
+    候補が一件でも、窓で職員が確かめる。窓は、二つを合わせて 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない。
+    choice_token は submit_proposal が返した候補の印（providerChoice の choiceToken。一度だけ、短い時間だけ有効）。
+    返り値の summary（仮名・件数・選ばれた機関）を職員にそのまま伝える。ok が偽なら errors をそのまま示し、next のとおりにする。
+    unknown が真なら、書かれたかどうかは分からない。
+    この道具が時間切れやつながりの切れで終わったとき（Request timed out など）も、書かれたかどうかは分からない。
+    出し直す前に、未確定の一覧で確かめる。確かめずに出し直さない。"""
     from nest import connections
     connections.probe("personal")
     with connections.driver("personal") as d:
-        return _choose(d, code, provider_name_in_document, chosen_org_name, chosen_org_location, chosen_org_detail, chosen_org_id,
-                       choice_token)
+        return _choose(d, code, choice_token)
+
+
+def _run():
+    """受付を動かす。終わるとき（Claude Desktop を閉じたとき・止められたとき）は、開いている窓を閉じる。窓を閉じた後は何も書かない。"""
+    import atexit
+    import signal
+    atexit.register(window.shutdown)
+    try:
+        window.watch(os.dup(sys.stdin.fileno()))  # 道具が窓を待っている間に Claude Desktop が閉じても、窓を閉じる
+    except (OSError, ValueError):
+        pass
+    signal.signal(signal.SIGTERM, lambda *a: (window.shutdown(), sys.exit(0)))
+    try:
+        server.run()
+    finally:
+        window.shutdown()
 
 
 if __name__ == "__main__":
-    server.run()
+    _run()

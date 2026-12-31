@@ -262,9 +262,14 @@ def test_the_mcp_tool_cannot_look_up_by_a_name_that_is_not_in_the_quote(monkeypa
     out = mcp_gate._candidates(None, None, CODE, INV, REAL)  # 元の名前を当てても、引用に無いので候補を引けない
     assert not out["ok"] and any("引用に無い" in e for e in out["errors"]) and not sent
     out = mcp_gate._candidates(None, None, CODE, INV, "施設A")  # 置き換えは引用にあるが、その名前の候補は無い。印が出ない
-    assert out["ok"] and out["candidates"] == [] and out["choiceToken"] is None and not sent
-    out = mcp_gate._link(None, None, CODE, INV, "施設A", "つばさ工房わかば（架空）", "架空市（住所の登録なし）", "種類 X", ORG, "印では無い文字")
+    assert out["ok"] and out["candidateCount"] == 0 and out["choiceToken"] is None and not sent
+    from nest.gate import window
+    from tests.test_window import Screen
+    screen = Screen()
+    monkeypatch.setattr(window, "_real", screen)
+    out = mcp_gate._link(None, None, CODE, INV, "印では無い文字")  # 2026-12-31：選んだ機関は引数で受けない（案 B）
     assert not out["ok"] and not sent, "印が無ければ結べない"
+    assert screen.calls == [], "正しい印が無いときは、窓を一度も出さない"
 
 
 def test_only_the_local_tool_reads_the_table():

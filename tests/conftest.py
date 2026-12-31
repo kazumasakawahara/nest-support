@@ -43,6 +43,34 @@ def _no_real_port_check(monkeypatch):
         monkeypatch.setattr(connections, "_reach", lambda host, port, timeout: None)
 
 
+class _NoRealWindow:
+    """本物の窓の代わり。呼ばれたら数え、窓を出さずに止める。original は、元の部品（それ自身も試験の中では窓を出さない）"""
+
+    def __init__(self, original):
+        self.original, self.called = original, 0
+
+    def __call__(self, argv):
+        self.called += 1
+        raise RuntimeError("試験の中では、本物の窓を出さない")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_window(monkeypatch):
+    """どの試験でも、本物の窓（osascript）を出さない。DB を使う試験でも同じ（2026-12-31 河原さん）。
+    窓を使う試験は、偽の窓（tests/test_window.py の Screen・staff_chooses・chosen_in_the_window）に替える。
+    替えずに本物を呼ぼうとしたら、窓は出ず、その試験が落ちる。"""
+    from nest.gate import window
+    guard = _NoRealWindow(window._real)
+    monkeypatch.setattr(window, "_real", guard)
+    yield guard
+    fail_if_real_window_was_called(guard)
+
+
+def fail_if_real_window_was_called(guard):
+    if guard.called:
+        pytest.fail("試験が本物の窓を出そうとした（%d 回）。偽の窓に替える" % guard.called)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _live_admin():
     if os.environ.get("NEST_LIVE_DB") != "1":

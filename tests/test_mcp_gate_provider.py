@@ -1,14 +1,16 @@
 """計画 L-ウ：書き込み受付の MCP で書面を受ける（2026-12-30 河原さん。台帳 G-132）。DB を使わない。
 
-- submit_proposal は、書面のときは候補と印を返すだけで、何も書かない
-- choose_provider は、職員が会話で選んだ後にだけ呼ぶ。可否の窓に出る引数は、原文の提供元の名前・選んだ機関の名前・所在地・機関 ID
+- submit_proposal は、書面のときは候補の数と印を返すだけで、何も書かない。候補の中身は返さない
+- 2026-12-31：choose_provider は、選んだ機関を受け取らない。受付が Mac に窓を出し、職員がそこで選ぶ（案 B。台帳 G-148）
 - 職員の ID は引数で受けない。照会口と同じ歯止めを先に通す
+MCPServer を通して呼ぶ試験は tests/test_window_choice.py。
 """
 import inspect
 
 from nest import org_candidates
 from tests import test_mcp_gate as base
 from tests.test_provider_choice import C1, C2, CODE, LOC1, NAME, _b3, _proposal
+from tests.test_window import CANCEL_LIST, Screen, staff_chooses
 
 
 def _mcp():
@@ -27,16 +29,14 @@ def test_the_gate_has_the_choose_provider_tool():
     assert sorted(tools) == ["choose_provider", "link_organization", "organization_candidates", "staff_id", "submit_proposal"]
 
 
-def test_choose_provider_takes_readable_names_and_no_staff_id():
+def test_choose_provider_takes_only_the_token_and_no_staff_id():
     params = list(inspect.signature(_mcp().choose_provider).parameters)
-    assert params == ["code", "provider_name_in_document", "chosen_org_name", "chosen_org_location", "chosen_org_detail",
-                      "chosen_org_id", "choice_token"], \
-        "可否の窓で読めるよう、名前と所在地を ID より先に置く。原文と案は渡さない（窓が長くなる）"
+    assert params == ["code", "choice_token"], "選んだ機関も、原文と案も、職員の ID も渡さない"
 
 
 def test_the_description_says_who_chooses_and_how():
     doc = _mcp().choose_provider.__doc__
-    for word in ("職員が", "全部", "一件でも", "おすすめ", "毎回", "常に許可", "合わなければ"):
+    for word in ("職員", "窓", "一件でも", "選んだ機関を受け取らない", "何も書かない", "未確定の一覧で確かめる"):
         assert word in doc, word
 
 
@@ -54,8 +54,8 @@ def test_submitting_a_document_returns_candidates_and_writes_nothing(sent, monke
     assert not out["ok"] and out["stage"] == "choice" and sent == []
     assert out["pending"] == 0 and out["code"] == CODE
     assert "何も入れていない" in out["summary"]
-    assert "choose_provider" in out["next"] and "全部" in out["next"] and "おすすめ" in out["next"]
-    assert len(out["providerChoice"]["candidates"]) == 2
+    assert "choose_provider" in out["next"] and "窓" in out["next"] and "自分で選ばない" in out["next"]
+    assert "candidates" not in out["providerChoice"] and out["providerChoice"]["candidateCount"] == 2
 
 
 def test_no_candidates_tells_to_stop_not_to_remake(sent, monkeypatch):
@@ -69,17 +69,20 @@ def test_choosing_writes_pending_and_reads_back_the_names(sent, monkeypatch):
     _candidates(monkeypatch)
     m = _mcp()
     token = m._submit(base.FakeDriver(), CODE, _b3(), _proposal(), resource_driver=object())["providerChoice"]["choiceToken"]
-    out = m._choose(base.FakeDriver(), CODE, NAME, C1["name"], LOC1, "種類 Government", C1["orgId"], token)
+    staff_chooses(monkeypatch, row=1)
+    out = m._choose(base.FakeDriver(), CODE, token)
     assert out["ok"] and out["pending"] == 2 and len(sent) == 1
     for word in (CODE, NAME, C1["name"], LOC1, "種類 Government", "未確定"):
         assert word in out["summary"], word
 
 
-def test_a_wrong_name_writes_nothing_and_says_to_start_over(sent, monkeypatch):
+def test_not_choosing_writes_nothing_and_says_to_start_over(sent, monkeypatch):
     _candidates(monkeypatch)
     m = _mcp()
     token = m._submit(base.FakeDriver(), CODE, _b3(), _proposal(), resource_driver=object())["providerChoice"]["choiceToken"]
-    out = m._choose(base.FakeDriver(), CODE, NAME, C2["name"], LOC1, "種類 Government", C1["orgId"], token)
+    monkeypatch.setattr(m.window, "_real", Screen(CANCEL_LIST))
+    monkeypatch.setattr(m.window, "now", lambda: 0.0)
+    out = m._choose(base.FakeDriver(), CODE, token)
     assert not out["ok"] and sent == [] and out["pending"] == 0
     assert "何も入れていない" in out["summary"] and "submit_proposal" in out["next"]
 

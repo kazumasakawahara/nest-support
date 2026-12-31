@@ -1,0 +1,166 @@
+"""受付が Mac に出す窓（案 B。2026-12-31 河原さん。台帳 G-142・G-145・G-148）。ゲートの一部。
+
+職員が、Claude Desktop の会話ではなく、受付が出す窓で選ぶ。選んだ結果は Claude を通らない。
+- 一覧から選ぶ窓（choose from list）に続けて、選んだものを数行で見せる確かめの窓（display dialog）を出す。両方を通ったときだけ「選んだ」
+- Return キーだけでは決まらない：一覧の窓は、初めに選ばれた行を指定しない。確かめの窓の既定のボタンは「やめる」
+- 窓の文字は、命令の文（下の二つの定数）に埋め込まない。osascript の引数として一つずつ渡す（on run argv）
+- 二つの窓を合わせて WINDOW_SECONDS で閉じる。閉じたら「時間切れ」で、何も選ばれていない
+- 選べない行（確かめの文が None）を選んだら、確かめの窓を出さずに「選べない」（refused）
+- 窓が開いている間は、二つ目の窓を出さない（busy）。受付が終わるとき（shutdown）は、開いている窓を閉じ、その後は出さない
+- 窓を出せないとき（Mac でない・osascript が無い・失敗した）は、理由を返す。理由に、窓に出した文字を入れない
+- 試験の中（pytest）では、本物の窓を出さない。偽の窓（spawn）を渡す
+"""
+import os
+import re
+import select
+import subprocess
+import sys
+import threading
+import time
+
+# 一覧の窓と確かめの窓を合わせた上限（秒）。Claude Desktop が道具の返事を待つ上限は、130 秒と 310 秒の間
+# （2026-12-31 河原さんの Mac で測った。70 秒・130 秒は返り、310 秒は「Request timed out」）。打ち切りは受付に伝わらないので、
+# 受付の側で、上限より前に必ず終える。書き込みは、その後の WRITE_SECONDS まで。合わせて 120 秒
+WINDOW_SECONDS = 110
+WRITE_SECONDS = 10
+
+OSASCRIPT = "/usr/bin/osascript"
+CANCEL = "やめる"
+NEXT = "次へ"
+NONE = "選ばない"
+POLL_SECONDS = 0.1
+
+LIST_SCRIPT = """on run argv
+try
+activate
+end try
+set picked to choose from list (items 5 thru -1 of argv) with title (item 1 of argv) with prompt (item 2 of argv) OK button name (item 3 of argv) cancel button name (item 4 of argv) without multiple selections allowed and empty selection allowed
+if picked is false then return "CANCEL"
+return "PICK:" & (item 1 of picked)
+end run"""
+CONFIRM_SCRIPT = """on run argv
+try
+activate
+end try
+set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 3 of argv, item 4 of argv} default button 1 cancel button 1 with icon caution
+if button returned of answer is (item 4 of argv) then return "WRITE"
+return "CANCEL"
+end run"""
+
+CLOSING = threading.Event()   # 受付が終わるとき。立った後は、窓を出さない
+_OPEN = threading.Lock()      # 窓が開いている間
+_current = {"proc": None}
+
+
+def now():
+    """窓の時間を測る時計（秒。進むだけ）。"""
+    return time.monotonic()
+
+
+def is_open():
+    """窓が開いているか。"""
+    return _OPEN.locked()
+
+
+def shutdown():
+    """受付が終わるとき。開いている窓を閉じる。この後は、窓を出さない（何も書かない）。"""
+    CLOSING.set()
+    proc = _current["proc"]
+    if proc is not None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def watch(fd, on_end=shutdown, every=0.5):
+    """受付の入力（Claude Desktop からの線）が閉じたら、窓を閉じる。道具が窓を待っている間でも気付けるよう、別の見張りで見る。
+    fd は、受付を動かす前に写しておいた入力の番号。中身は読まない（閉じたかどうかだけを見る）。"""
+    def loop():
+        try:
+            poller = select.poll()
+            poller.register(fd, 0)  # 読める・書けるは見ない。閉じたこと（POLLHUP など）だけが返る
+            while not CLOSING.is_set():
+                if any(event & (select.POLLHUP | select.POLLERR | select.POLLNVAL) for _, event in poller.poll(int(every * 1000))):
+                    on_end()
+                    return
+        except Exception:
+            return  # 見張れない環境では、何もしない（受付が終わるときの shutdown は別に呼ばれる）
+    worker = threading.Thread(target=loop, daemon=True)
+    worker.start()
+    return worker
+
+
+def _real(argv):
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        raise RuntimeError("試験の中では、本物の窓を出さない")
+    if sys.platform != "darwin":
+        raise RuntimeError("Mac でない")
+    return subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+
+
+def _code(stderr):
+    found = re.search(r"\((-?\d+)\)", stderr or "")
+    return found.group(1) if found else None
+
+
+def _show(spawn, argv, deadline, clock):
+    """窓を一つ出して、閉じるまで待つ。返り値 (種類, 標準出力)。種類は done・cancel・timeout・closed・unavailable（そのとき 2 つ目は理由）"""
+    if CLOSING.is_set():
+        return "closed", ""
+    if clock() >= deadline:
+        return "timeout", ""
+    try:
+        proc = spawn(argv)
+    except Exception as e:
+        return "unavailable", "窓を出せない（%s）" % (str(e) if isinstance(e, RuntimeError) else type(e).__name__)
+    _current["proc"] = proc
+    try:
+        while proc.poll() is None:
+            if CLOSING.is_set() or clock() >= deadline:
+                proc.kill()
+                proc.wait()
+                return ("closed" if CLOSING.is_set() else "timeout"), ""
+            time.sleep(POLL_SECONDS)
+        out, err = proc.communicate()
+    finally:
+        _current["proc"] = None
+    if CLOSING.is_set():
+        return "closed", ""
+    if proc.returncode == 0:
+        return "done", (out or "").rstrip("\n")
+    if _code(err) == "-128":  # 「やめる」・Esc
+        return "cancel", ""
+    return "unavailable", "窓が失敗した（番号 %s）" % (_code(err) or proc.returncode)
+
+
+def ask(title, prompt, rows, confirm_text, write_button, deadline, clock=None, spawn=None):
+    """一覧の窓で rows から一つを選んでもらい、確かめの窓で確かめる。deadline は clock の時刻（二つの窓を合わせた締め切り）。
+    confirm_text(番号) は、確かめの窓に出す文。None を返した行は選べない行で、確かめの窓を出さずに refused を返す。
+    返り値 {"kind": chosen｜declined｜refused｜timeout｜busy｜closed｜unavailable, "index"?, "reason"?}。"""
+    if not _OPEN.acquire(blocking=False):
+        return {"kind": "busy"}
+    try:
+        spawn, clock = spawn or _real, clock or now
+        lines = ["%d. %s" % (n, " ".join(str(r).split("\n"))) for n, r in enumerate(rows, start=1)]
+        kind, out = _show(spawn, [OSASCRIPT, "-e", LIST_SCRIPT, title, prompt, NEXT, NONE] + lines, deadline, clock)
+        if kind == "done":
+            if out == "CANCEL":
+                return {"kind": "declined"}
+            found = re.match(r"PICK:(\d+)\. ", out)  # 行の頭の番号で読む（文字の細かな違いに左右されない）
+            if not found or not 1 <= int(found.group(1)) <= len(lines):
+                return {"kind": "unavailable", "reason": "窓の返事を読めない"}
+            index = int(found.group(1)) - 1
+            text = confirm_text(index)
+            if text is None:
+                return {"kind": "refused", "index": index}
+            kind, out = _show(spawn, [OSASCRIPT, "-e", CONFIRM_SCRIPT, title, text, CANCEL, write_button], deadline, clock)
+            if kind == "done":
+                return {"kind": "chosen", "index": index} if out == "WRITE" else {"kind": "declined"}
+        if kind == "cancel":
+            return {"kind": "declined"}
+        if kind == "unavailable":
+            return {"kind": "unavailable", "reason": out}
+        return {"kind": kind}
+    finally:
+        _OPEN.release()

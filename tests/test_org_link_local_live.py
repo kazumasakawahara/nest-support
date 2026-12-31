@@ -59,7 +59,11 @@ def setup(drivers, monkeypatch, tmp_path):
     (tmp_path / "private" / code).mkdir(parents=True)
     (tmp_path / "private" / code / "table.json").write_text(
         json.dumps({"version": 1, "people": {}, "shared": [], "facilities": {NAME: LABEL}}, ensure_ascii=False), encoding="utf-8")
-    return {"code": code, "inv": choice["involvementId"], "gate_candidates": choice["candidates"], "admin": admin,
+    from nest.gate import org_link
+    assert "candidates" not in choice, "候補の中身は返さない。数と印だけ（2026-12-31：案 B）"
+    held = org_link.STORE[choice["choiceToken"]]["candidates"] if choice["choiceToken"] else []  # 窓に出る控え（受付の中だけにある）
+    assert len(held) == choice["candidateCount"]
+    return {"code": code, "inv": choice["involvementId"], "gate_candidates": held, "admin": admin,
             "run": lambda *args: tool.main(["org", "--code", code, *args], driver=personal, resource_driver=resource)}
 
 

@@ -82,13 +82,17 @@ def test_b3_goes_through_with_the_fictional_resource_db(driver, setup, fictional
     with resource_target.driver(driver) as r:
         out = mcp_gate._submit(driver, setup["code"], _b3(), _proposal(), resource_driver=r)
     assert not out["ok"] and out["stage"] == "choice" and _pending(driver) == before
-    candidates = out["providerChoice"]["candidates"]
+    from nest.gate import provider_choice
+    from tests.test_window import chosen_in_the_window, row_of
+    token = out["providerChoice"]["choiceToken"]
+    assert "candidates" not in out["providerChoice"] and out["providerChoice"]["candidateCount"] == 2, "候補の中身は返さない。数だけ"
+    candidates = provider_choice.STORE[token]["candidates"]  # 窓に出る控え（2026-12-31：案 B）
     assert len(candidates) == 2 and sum(1 for c in candidates if c["selectable"]) == 2
-    picked = [c for c in candidates if c["name"] == NAME]  # 人が番号で選んだことに当たる
+    picked = [c for c in candidates if c["name"] == NAME]
     assert len(picked) == 1
     c = picked[0]
-    done = mcp_gate._choose(driver, setup["code"], NAME, c["name"], c["location"], c["detail"], c["orgId"],
-                            out["providerChoice"]["choiceToken"])
+    with chosen_in_the_window(row=row_of(provider_choice.STORE, token, lambda x: x["name"] == NAME)):  # 職員が、偽の窓でその行を選ぶ
+        done = mcp_gate._choose(driver, setup["code"], token)
     assert done["ok"], done.get("errors")
     assert _pending(driver) > before
     linked = _q(driver, "MATCH (:Record)-[:PROVIDED_BY]->(o:Organization {orgId: $id}) RETURN count(*) AS n", id=c["orgId"])[0]["n"]

@@ -23,7 +23,8 @@ from nest.gate import proposal, provider_choice
 from nest.gate import validate as gv
 from nest.gate import write as gw
 from tests.test_document_twice import OWN, OWN_ORIGINAL, Personal
-from tests.test_provider_choice import C1, C2, CODE, NAME, ORG1, STAFF, _b3, _proposal
+from tests.test_provider_choice import C1, C2, CODE, STAFF, _b3, _proposal
+from tests.test_window import staff_chooses
 
 REPO = Path(__file__).resolve().parent.parent
 NOW = dt.datetime(2026, 12, 31, 9, 0, tzinfo=dt.timezone.utc)
@@ -188,12 +189,11 @@ def test_an_own_record_carries_the_gate_warning(gate):
     assert out["ok"] and _told(out["warnings"]) and REASON not in str(out)
 
 
-def test_a_document_carries_the_gate_warning(gate):
+def test_a_document_carries_the_gate_warning(gate, monkeypatch):
     store, d = provider_choice.Store(), Personal()
     out = provider_choice.offer(d, object(), STAFF, CODE, _b3(), _proposal(), store=store)
-    chosen = next(c for c in out["providerChoice"]["candidates"] if c["orgId"] == ORG1)
-    done = provider_choice.confirm(d, STAFF, CODE, out["providerChoice"]["choiceToken"], NAME, ORG1, chosen["name"],
-                                   chosen["location"], chosen["detail"], store=store)
+    staff_chooses(monkeypatch, row=1)  # 2026-12-31：職員が、受付の出す窓で一つ目（ORG1）を選ぶ（案 B。偽の窓）
+    done = provider_choice.confirm(d, STAFF, CODE, out["providerChoice"]["choiceToken"], store=store)
     assert done["ok"] and _told(done["warnings"]) and REASON not in str(done)
 
 

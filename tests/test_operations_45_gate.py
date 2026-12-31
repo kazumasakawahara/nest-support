@@ -93,10 +93,21 @@ def test_a_says_whose_staff_id_goes_into_gate_staff():
 
 
 def test_b_has_the_round_trip_to_link_the_org():
-    """2026-11-11：返事に機関の候補が出たら、番号で選ぶ（無ければ「無い」）。Claude は自分で選ばない。"""
+    """2026-11-11：返事に機関の候補が出たら、使う人が選ぶ（無ければ選ばない）。Claude は自分で選ばない。
+    2026-12-31：選ぶのは、受付が Mac に出す窓（案 B。台帳 G-148）。右下の設定（自動・手動）によらない"""
     b = _sub("### (b)")
-    for words in ("候補", "番号", "所在地", "サービスの種類", "「無い」", "機関未確定", "link_organization", "選びません"):
+    for words in ("候補", "窓", "所在地", "サービスの種類", "「選ばない」", "機関未確定", "link_organization", "選びません",
+                  "「やめる」", "110 秒", "Return", "未確定の一覧で確かめ", "Request timed out", "「自動」のままでも"):
         assert words in b, words
+    for words in ("番号で答えます", "「常に許可」にしません"):
+        assert words not in b, "案 A の手順を残さない：" + words
+
+
+def test_the_b3_walkthrough_checks_the_windows_in_auto():
+    text = TEXT[TEXT.index("### 事例 B-3"):]
+    text = text[:text.index("**7. 戻す**")]
+    for words in ("「自動」のまま", "窓が手前に出る", "Return", "「選ばない」", "時間切れ", "「やめる」", "この機関で書き込む", "未確定で 2 件"):
+        assert words in text, words
 
 
 def test_c_checks_the_org_with_show():
