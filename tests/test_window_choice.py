@@ -133,7 +133,7 @@ import json  # noqa: E402
 from mcp import Client  # noqa: E402
 
 from nest import connections, egress, mcp_gate, org_candidates  # noqa: E402
-from nest.gate import provider_choice, window  # noqa: E402
+from nest.gate import choice, provider_choice, window  # noqa: E402
 from tests.test_org_link import FACTS, INV  # noqa: E402
 from tests.test_provider_choice import C1, C2, CODE, LOC1, NAME, _b3, _proposal  # noqa: E402
 from tests.test_submit_resource_down import Personal, Resource  # noqa: E402
@@ -458,3 +458,49 @@ def test_the_terminal_route_still_links_without_a_window_or_a_time_limit(world):
     world["found"] = [I1, I2]
     out = mcp_gate.org_link.link(world["personal"], world["resource"], STAFF, CODE, INV, INV_NAME, I1["orgId"])
     assert out["ok"] and world["limits"] == [None] and world["screen"].calls == []
+
+
+# ---- 印が無いとき（2026-12-31 河原さん。台帳 G-152。受付が二組動いていると、印を出した組と別の組に届くことがある）----
+
+def test_a_token_this_gate_does_not_hold_says_two_gates_and_to_start_over(world):
+    """書面：印を出した組と別の組に届いたとき（その組の控えに印が無い）。窓を出さず、理由とやり直し方が届く"""
+    token, _, _ = document_token(world)
+    provider_choice.STORE.clear()  # 別の組の控えには、この印が無い
+    screen = world["set_screen"](pick(1), WRITE)
+    is_error, text, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert not is_error and not out["ok"] and out["stage"] == "choice"
+    assert world["sent"] == [] and screen.calls == [], "印が無いときは、窓を出さず、何も書かない"
+    assert choice.MISSING in text and choice.TWO_GATES in text and "submit_proposal からやり直す" in text
+    assert "何も入れていない" in out["summary"] and "submit_proposal からやり直す" in out["next"]
+    assert token not in text, "返事に印を写さない"
+
+
+def test_a_link_token_this_gate_does_not_hold_says_two_gates_and_to_pull_again(world):
+    """関わり：記録はもう未確定で入っているので、submit_proposal からではなく、候補を引き直す"""
+    token, _, _ = involvement_token(world)
+    mcp_gate.org_link.STORE.clear()
+    screen = world["set_screen"](pick(1), WRITE)
+    is_error, text, out = call("link_organization", {"code": CODE, "involvement_id": INV, "choice_token": token})
+    assert not is_error and not out["ok"] and world["sent"] == [] and screen.calls == []
+    assert choice.MISSING in text and choice.TWO_GATES in text and "organization_candidates で候補を引き直す" in text
+    assert "submit_proposal からやり直す" not in text, "記録はもう入っている。出し直させない"
+    assert "organization_candidates" in out["next"] and token not in text
+
+
+def test_a_used_token_gets_the_same_words(world):
+    """使い切った印と、別の組の印は、受付からは見分けられない。同じ文が届く"""
+    token, _, _ = document_token(world)
+    world["set_screen"](CANCEL_LIST)
+    call("choose_provider", {"code": CODE, "choice_token": token})
+    _, text, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert not out["ok"] and choice.MISSING in text and choice.TWO_GATES in text and world["sent"] == []
+
+
+def test_the_words_for_two_gates_say_what_to_do_and_name_no_one():
+    assert "二組" in choice.TWO_GATES and "管理者" in choice.TWO_GATES
+    store = choice.Store()
+    entry, reason = store.take("無い印", 0.0)
+    assert entry is None and reason == choice.MISSING + "。" + choice.TWO_GATES
+    token = store.issue({"code": CODE}, 0.0)
+    entry, reason = store.take(token, choice.VALID_SECONDS + 1.0)  # この組が出した印で、時間が過ぎただけ
+    assert entry is None and "有効な時間" in reason and choice.TWO_GATES not in reason, "時間切れは、二組のせいではない"
