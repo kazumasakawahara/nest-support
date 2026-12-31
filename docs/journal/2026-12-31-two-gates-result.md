@@ -67,3 +67,12 @@
 - `wamnet-provider-sync` の扱いは案だけ（推すのは、claude.ai から外す）
 - 表と案は `docs/proposals/2026-12-31-old-write-gate-skill.md` の 7・8。リポジトリのスキルの本文は変えていない
 - 確かめていない：保存した後の claude.ai の本文が main と同じか（届く写しが新しくなっていない）
+
+## 9. スキルの件の終わりと、E-2 の計画の見直し（2026-12-31 河原さん）
+
+- スキルの入れ替えはすべて済んだ（河原さん）。claude.ai の 10 本は SKILL.md が main（ab0a8d4）と違い 0 行。`ecomap-generator`・`inheritance-calculator` は zip で入れ替え。`wamnet-provider-sync` は「無効」。Mac の `support-db-write-gate` は 2.0 にそろえた。切れたリンクはゴミ箱へ。表は `docs/proposals/2026-12-31-old-write-gate-skill.md` の 9、台帳 G-153 の承認の欄
+- E-2（別の呼び名で候補を引き直す）の計画を、今の受付（窓）に合わせて書き直した：`docs/proposals/2026-12-31-e2-alias-plan-window.md`。作っていない。可否待ち
+  - 前の計画（`2026-12-31-b3-walkthrough-and-e2-plan.md`）は、可否の画面に呼び名を出す形で、今の受付では成り立たない
+  - 案は二つ：メモと呼び名を Claude が引数で渡す（前の決定 G-134 のまま）／職員が受付の窓に呼び名を打つ（呼び名が Claude を通らない。推す。G-134 を改めることになる）
+- 試験（クラウド）は報告のとおり。コードは変えていない
+

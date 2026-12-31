@@ -119,3 +119,18 @@ Claude Desktop で起動したのは、claude.ai のアカウントの側のも�
 あわせて：`~/.agents/skills` の切れたリンクは、河原さんが Mac で消す（Claude は触らない）。
 
 決めていただく点：ア・イ・ウ のどれにするか。消すのは河原さんの claude.ai の画面での操作になる（Claude から消す道具は、このスレッドには無い）。
+
+## 9. 終わり（2026-12-31 河原さん。台帳 G-153）
+
+スキルの入れ替えは、すべて済んだ。この件はこれで終わり。
+
+| スキル | 結果 |
+|---|---|
+| `narrative-extractor`・`neo4j-support-db`・`emergency-protocol`・`resilience-checker` | カードで保存。claude.ai の SKILL.md は main（ab0a8d4）と違い 0 行（`narrative-extractor` は、名前と説明の文が引用符で囲まれているだけ） |
+| `data-quality-agent`・`html-to-pdf`・`insight-agent`・`onboarding-wizard`・`provider-search`・`visit-prep` | 前から同じ。SKILL.md は main と違い 0 行 |
+| `ecomap-generator`・`inheritance-calculator` | 河原さんが、main のフォルダから作った zip で入れ替えた。画面で、直した行とプログラムのファイルがあることを確かめた（7 の「カードで出してよいか」「入れ直す案」は、これで済んだ） |
+| `support-db-write-gate` | カードで version 2.0 を保存。Mac の `~/.claude/skills/support-db-write-gate` も同じ文にそろえた（sha256 が一致） |
+| `wamnet-provider-sync` | 削除せず「無効」にした（8 の案 ア の目的＝起動しない、を満たし、戻せる）。Mac の `~/.agents/skills` の切れたリンクは、ゴミ箱に移した |
+
+これからの注意：リポジトリの `claude-skills/` の本文を変えたら、claude.ai の側にも入れ直す（自動では変わらない）。Mac の `~/.claude/skills` の 12 本は、リポジトリへのリンクなので、そのまま変わる。
+
