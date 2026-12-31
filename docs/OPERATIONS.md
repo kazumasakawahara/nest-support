@@ -276,6 +276,8 @@ uv run python scripts/new_client.py add --staff STF-… --family 架空 --given 
 
 出た仮名（`C-……`）を控えます。
 
+- 職員の ID（`STF-…`）は、2 の段で紙に控えたものです。控えが無いときは、`uv run python scripts/bootstrap_admin.py --name "事務局"` を打ちます。職員がすでにいる DB では、道具は何も作らずに止まり、今の管理者の職員 ID を出します
+
 **5. 貼る原文**
 
 `docs/fixtures/kakuu_kenta.md` の「B-3 原文 3」の枠の中を、一行目（「架空市しらさぎ区役所 生活保護担当からの文書（2026-12-01）」）から貼ります。Claude Desktop には「C-…… の、他の機関からの書面です。書き込みの案を作って」と頼みます。仮名の復唱に「はい」と答え、`submit_proposal` を許可します。
@@ -286,13 +288,14 @@ uv run python scripts/new_client.py add --staff STF-… --family 架空 --given 
 |---|---|
 | 候補の示し方 | 候補が二つ出る（「架空市しらさぎ区役所 生活保護担当」と「同 分室」）。番号つきで、名前・所在地・見分ける情報が並ぶ。所在地が違う（おおぞら／かもめ台）。おすすめが付かない。Claude が自分で選ばない |
 | `choose_provider` の可否の画面 | 次の四つが、切れずに、読める文字で出る：原文の提供元の名前（`provider_name_in_document`）、選んだ機関の名前（`chosen_org_name`）、所在地（`chosen_org_location`）、見分ける情報（`chosen_org_detail`）。機関 ID（`chosen_org_id`）と候補の印（`choice_token`）だけの画面になっていない |
-| 入った後 | 返事に「未確定で 1 件」と仮名が出る。未確定の一覧と `show` に、選んだ機関の名前・所在地・見分ける情報が出る |
+| 入った後 | 返事に、仮名と「未確定で 2 件」が出る（記録 1 件と、生活保護 1 件）。**1 件だけなら、生活保護の案が抜けています。** 未確定の一覧と `show` に、選んだ機関の名前・所在地・見分ける情報が出る |
 
 ```bash
 NEST_RESOURCE_TARGET=fictional uv run python scripts/review_proposals.py list --code C-……
 NEST_RESOURCE_TARGET=fictional uv run python scripts/review_proposals.py show --id REC-…
 ```
 
+- 事例の期待値（`kakuu_kenta.md` の B-4）にある区役所の関わり（Involvement）は、今の受付では書面から入りません（書面の関わりに機関の名前を書いた案は、決めるまで止めています。計画 L-ウ）。**入らなくても不合格ではありません**
 - 読みにくかった点（項目の並び、文字が切れる、英語の項目名で分からない、など）を控えます。読みにくければ、選び方そのものを見直します
 - 「分室」を選ぶ、番号でなく名前で答える、「どちらでもない」と答える、も試すと、止まり方が分かります（「無い」と答えたら、書面は入りません）
 
