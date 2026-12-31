@@ -2,6 +2,7 @@
 
 歯止めは nest/mcp_guard.py（読み取り以外・LOAD CSV・許可外の手続き・読めない計画を実行前に拒否。行は 500 行まで）。
 個人の側では、実名・かな・電話・住所（Residence.address）・生年月日と、記録の原文（text）を返さない。
+差し戻しの理由（AuditLog.reason。職員が自由に書く文）も返さない（2026-12-31 河原さん。台帳 G-150）。
 引用（quote）は read_quote で求めたときだけ、上限の字数まで返す（台帳 G-42 (1)）。
 どの道具も、NEXT-02 の歯止めがそろうか、架空の印のある DB のときだけ動く（台帳 G-54 (3)）。
 名前を受け取る道具は作らない。名前から仮名を引くのは Claude の外で行う（台帳 G-42 (2)）。
@@ -19,6 +20,7 @@ server = mcp_entry.Server("nest-personal")
 @server.tool()
 def read_personal_cypher(query: str, params: dict | None = None) -> dict:
     """個人の側に読み取りの Cypher を流す。読み取り以外は拒否する。実名・かな・電話・住所・生年月日は返さない。
+    差し戻しの理由（操作の記録の reason）も返さない。禁忌・保存の判断の理由は、ラベルを書いた照会で 変数.reason の形で読む。
     返すのは {"rows": 行の一覧, "truncated": 上限で切れたか, "maxRows": 上限（500）}。"""
     from nest import connections
     connections.probe("personal")

@@ -20,10 +20,22 @@ Community 版には DB の側の権限が無いので、ここで止める。手
   この歯止めは Claude へ送る経路（MCP の包み、caller="mcp"。既定）のため。外に送らない画面（field-ui・SOS、caller="screen"）は
   歯止めを通さず、伏せ字（run_read の personal=True）だけを当てる。知らない呼び出し元は拒否する（2026-11-06 河原さん。台帳 G-85）
   架空の DB に印を置くのは人の手（ゲートを通さない）：CREATE (:NestLiveProbe {fictional: true})
+- 差し戻しの理由（AuditLog.reason。職員が自由に書く文）を返さない（2026-12-31 河原さん。台帳 G-146・G-149・G-150）。三つで止める：
+  (1) 照会の文に 変数.reason があれば、NgAction か RetentionDecision のラベルが書かれ、AuditLog が書かれていないときだけ流す
+  (2) 変数.reason を、読む所で DB が種類を確かめる形（REASON_GUARD）に書き換えてから流す。禁忌・保存の判断のノードでなければ null。
+      値を比べないので、禁忌の理由は、差し戻しの理由と同じ文でも読める。変数.reason と読み切れない .reason は止める
+  (3) 返すノードが AuditLog なら reason を外す。同じ文字列かどうかでは伏せない
+  条件に書く形（{reason: '…'}・{text: '…'}・{quote: '…'}）は、推測した文と同じかを確かめられるので止める。
+  入れ物を作る形（{reason: 変数.reason}）だけを通す
+- 文字の並びを見る歯止めをすり抜ける書き方を止める（2026-12-31 河原さんが Mac の試験用の DB で確かめた穴）：
+  見えない文字（書式の文字・制御の文字。タブ・改行・復帰は除く。備え）、
+  項目の名前を、字の番号（バックスラッシュと u）で書く形（文字列の中でも）、.* を後ろに置く形（a{x: 1, .*}）、関数の名前を ` で囲む形（`properties`(a)）
 """
 import re
+import unicodedata
 
 from mcp.server.mcpserver.exceptions import ToolError
+from neo4j.exceptions import ClientError
 
 MAX_ROWS = 500
 MASK = "［伏せ字］"
@@ -36,7 +48,22 @@ RECORD_TEXT = ("text", "quote")
 TEXT_ACCESS = re.compile(r"\.\s*`?(text|quote)`?(?![\w$])")
 QUOTE_MAX = 200
 FICTIONAL_MARK = "MATCH (m:NestLiveProbe) RETURN count(m) > 0 AS marked"
-WHOLE_PROPERTIES = re.compile(r"\b(properties|keys)\s*\(|\{\s*\.\s*\*", re.I)
+# 置く位置によらず止める（a{x: 1, .*}）。関数の名前を ` で囲んでも止める（`properties`(a)）
+WHOLE_PROPERTIES = re.compile(r"\b(properties|keys)`?\s*\(|\.\s*\*", re.I)
+UNICODE_ESCAPE = re.compile(r"\\u", re.I)
+# 差し戻しの理由（AuditLog.reason）。読んでよいのは、禁忌と保存の判断の reason だけ
+REASON_LABELS = ("NgAction", "RetentionDecision")
+REASON_OWNER = "AuditLog"
+REASON_REFUSED = "差し戻しの理由は照会口では読めない（職員が自由に書く文のため）。端末の道具（review_proposals.py）で見る"
+REASON_HOW = REASON_REFUSED + "。禁忌・保存の判断の理由は、ラベル（NgAction・RetentionDecision）を書いた照会で、変数.reason の形で読む"
+REASON_GUARD = "CASE WHEN %(v)s:NgAction OR %(v)s:RetentionDecision THEN %(v)s.reason END"
+REASON_GUARDED = re.compile(r"CASE WHEN (\w+):NgAction OR \1:RetentionDecision THEN \1\.reason END")
+REASON_READ = re.compile(r"\.\s*`?reason`?(?![\w$])")
+REASON_LABEL = re.compile(r":\s*(?:%s)(?![\w$])" % "|".join(REASON_LABELS))
+SIMPLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# 条件に書けない項目（{reason: '…'} など）。入れ物を作る形（{reason: 変数.reason}）だけ別に通す
+FREE_TEXT_KEY = re.compile(r"(?<![\w$])`?(reason|text|quote)`?\s*:")
+REASON_VALUE = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\.reason\s*(?=[,}])")
 # 角かっこの前がこれらの語なら、一覧の書き方（[1, 2]）であって、項目の読みではない
 LIST_KEYWORDS = frozenset({"RETURN", "WITH", "IN", "WHERE", "AND", "OR", "NOT", "XOR", "UNWIND", "CASE", "WHEN", "THEN",
                            "ELSE", "YIELD", "DISTINCT", "BY", "CONTAINS", "IS", "SKIP"})
@@ -96,7 +123,95 @@ def _dynamic_access(text):
     return False
 
 
+def _without_strings(text):
+    """文字列（'…'・"…"）の中身を空白に替えた文。長さと位置は変えない。` で囲んだ名前はそのまま残す。"""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "`":  # ` で囲んだ名前。中の ' や " は文字列の始まりではない
+            j = text.find("`", i + 1)
+            j = n - 1 if j < 0 else j
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif ch in "'\"":
+            out.append(ch)
+            i += 1
+            while i < n and text[i] != ch:
+                step = 2 if text[i] == "\\" and i + 1 < n else 1
+                out.append(" " * step)
+                i += step
+            if i < n:
+                out.append(ch)
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _reason_reads(bare):
+    """bare（文字列を除いた文）の中の 変数.reason の場所 [(始め, 終わり, 変数)]。変数.reason と読み切れない .reason があれば止める。"""
+    found = []
+    for m in REASON_READ.finditer(bare):
+        if m.group(0) != ".reason" or bare[m.end():m.end() + 1] == ".":
+            raise NotReadOnly(REASON_HOW)
+        name = re.search(r"[\w$]+\Z", bare[:m.start()])
+        if not name or not SIMPLE_NAME.fullmatch(name.group(0)):
+            raise NotReadOnly(REASON_HOW)
+        before = bare[:name.start()].rstrip()
+        if before and before[-1] in ".`)]}":  # a.b.reason・`b c`.reason など。変数そのものでない
+            raise NotReadOnly(REASON_HOW)
+        found.append((name.start(), m.end(), name.group(0)))
+    return found
+
+
+def _check_free_text_keys(bare):
+    for m in FREE_TEXT_KEY.finditer(bare):
+        if bare[:m.start()].rstrip().endswith("."):
+            continue  # 項目の読み（n.reason など）。別の点検が見る
+        if m.group(1) == "reason" and REASON_VALUE.match(bare, m.end()):
+            continue  # 入れ物を作る形（{reason: 変数.reason}）
+        if m.group(1) == "reason":
+            raise NotReadOnly(REASON_REFUSED + "。reason を条件に書く形（{reason: …}）は使えない")
+        raise NotReadOnly("個人の側では %s を条件に書く形（{%s: …}）は使えない（記録の文を当てて確かめる読み方になるため）"
+                          % (m.group(1), m.group(1)))
+
+
+def guard_reason(text):
+    """個人の側の照会の文を、差し戻しの理由が読めない形にして返す。読めてしまう形・読み切れない形は止める。"""
+    bare = _without_strings(text)
+    _check_free_text_keys(bare)
+    reads = _reason_reads(bare)
+    if not reads:
+        return text
+    if REASON_OWNER.lower() in text.lower() or not REASON_LABEL.search(bare):
+        raise NotReadOnly(REASON_HOW)
+    for start, end, name in reversed(reads):
+        text = text[:start] + REASON_GUARD % {"v": name} + text[end:]
+    return text
+
+
+def written_name(column):
+    """列の名前の中の、書き換えた形を元の書き方（変数.reason）に戻す。"""
+    return REASON_GUARDED.sub(r"\1.reason", column)
+
+
+def _invisible(ch):
+    """見えない文字か。書式の文字（Cf。幅の無い空白など）と、制御の文字（Cc。タブ・改行・復帰は除く）。
+    neo4j 5.26.32 では、これらを挟んでも点検をすり抜けなかった（2026-12-31 河原さんが Mac で 166 種・11 通りを試した）。
+    版が変わったときの備えとして止める。"""
+    category = unicodedata.category(ch)
+    return category == "Cf" or (category == "Cc" and ch not in "\t\n\r")
+
+
 def check_personal_text(text):
+    """個人の側の照会の文を点検し、流す文（差し戻しの理由を読めない形に書き換えたもの）を返す。"""
+    for ch in text:
+        if _invisible(ch):
+            raise NotReadOnly("個人の側では見えない文字（U+%04X）を使わない（項目の名前の点検をすり抜ける形になりうるため）。"
+                              "文字列の中でも使わない" % ord(ch))
+    if UNICODE_ESCAPE.search(text):
+        raise NotReadOnly("個人の側では \\u（字を番号で書く書き方）を使わない（項目の名前の点検をすり抜ける形になるため）。文字列の中でも使わない")
     if "//" in text or "/*" in text:
         raise NotReadOnly("個人の側では注釈（// と /* */）を使わない（点検をすり抜ける形になるため）")
     low = text.lower()
@@ -109,6 +224,7 @@ def check_personal_text(text):
         raise NotReadOnly("個人の側では properties()・keys()・{.*} を使わない（返さない項目まで出るため）")
     if _dynamic_access(text):
         raise NotReadOnly("個人の側では項目を名前の文字で読まない（n[k] など）。n.項目名 で読む")
+    return guard_reason(text)
 
 
 def check_read_only(driver, query, params, personal=False, database="neo4j"):
@@ -117,9 +233,17 @@ def check_read_only(driver, query, params, personal=False, database="neo4j"):
         raise NotReadOnly("問い合わせが空")
     if text.upper().startswith(REFUSED_PREFIXES):
         raise NotReadOnly("EXPLAIN・PROFILE を付けずに渡す")
+    written = text
     if personal:
-        check_personal_text(text)
-    _, summary, _ = driver.execute_query("EXPLAIN " + text, params or {}, database_=database)
+        text = check_personal_text(text)
+    try:
+        _, summary, _ = driver.execute_query("EXPLAIN " + text, params or {}, database_=database)
+    except ClientError:
+        if text == written:
+            raise
+        # reason の読みを書き換えた文を、DB が受け付けなかった。DB の文（照会の文を含む）は出さない
+        raise NotReadOnly("reason を読む照会を DB が受け付けなかった。理由は、禁忌・保存の判断のノードから 変数.reason の形で直接読む"
+                          "（入れ物に入れた後で m.reason と読み直す形は使えない）") from None
     if summary.query_type != "r":
         raise NotReadOnly("読み取り以外の問い合わせ（種類 %s）は実行しない" % summary.query_type)
     check_plan(getattr(summary, "plan", None))
@@ -131,6 +255,8 @@ def to_plain(value, personal, sensitive_values=frozenset()):
     if hasattr(value, "labels") and hasattr(value, "items"):  # Node
         out = {"_labels": sorted(value.labels)}
         out.update(_props(value.items(), personal, sensitive_values))
+        if personal and REASON_OWNER in value.labels:  # 差し戻しの記録から来た値だけを外す
+            out.pop("reason", None)
         return out
     if hasattr(value, "type") and hasattr(value, "items") and hasattr(value, "start_node"):  # Relationship
         out = {"_type": value.type}
@@ -167,7 +293,7 @@ def stream(tx, text, params, personal, sensitive_values=frozenset()):
         if len(rows) >= MAX_ROWS:
             truncated = True
             break
-        rows.append({k: to_plain(v, personal, sensitive_values) for k, v in record.items()})
+        rows.append({(written_name(k) if personal else k): to_plain(v, personal, sensitive_values) for k, v in record.items()})
     return {"rows": rows, "truncated": truncated, "maxRows": MAX_ROWS}
 
 
