@@ -10,12 +10,10 @@
 """
 from pathlib import Path
 
-from mcp.server import MCPServer
-
-from nest import canon, mcp_guard
+from nest import canon, mcp_entry, mcp_guard
 
 REPO = Path(__file__).resolve().parents[1]
-server = MCPServer("nest-personal")
+server = mcp_entry.Server("nest-personal")
 
 
 @server.tool()
@@ -23,6 +21,7 @@ def read_personal_cypher(query: str, params: dict | None = None) -> dict:
     """個人の側に読み取りの Cypher を流す。読み取り以外は拒否する。実名・かな・電話・住所・生年月日は返さない。
     返すのは {"rows": 行の一覧, "truncated": 上限で切れたか, "maxRows": 上限（500）}。"""
     from nest import connections
+    connections.probe("personal")
     with connections.driver("personal") as d:
         mcp_guard.require_personal_allowed(d)
         return mcp_guard.run_read_meta(d, query, params, personal=True)
@@ -32,6 +31,7 @@ def read_personal_cypher(query: str, params: dict | None = None) -> dict:
 def read_quote(record_id: str) -> dict:
     """記録（Record）の引用を、上限の字数までで返す。原文全体（text）は返さない。実名と同じ文字列は伏せる。"""
     from nest import connections
+    connections.probe("personal")
     with connections.driver("personal") as d:
         mcp_guard.require_personal_allowed(d)
 

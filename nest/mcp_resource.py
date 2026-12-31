@@ -6,11 +6,9 @@
 
 起動（.mcp.json から）：uv run --quiet python -m nest.mcp_resource
 """
-from mcp.server import MCPServer
+from nest import mcp_entry, mcp_guard
 
-from nest import mcp_guard
-
-server = MCPServer("nest-resource")
+server = mcp_entry.Server("nest-resource")
 
 
 @server.tool()
