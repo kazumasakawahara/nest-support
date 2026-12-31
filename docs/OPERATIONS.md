@@ -238,6 +238,77 @@ docker ps
 - **向き先を公開に戻した後**、練習用の DB に残った架空の機関への結び付きは、一覧や `show` で「名前を引けない」と出ます。公開情報の資源の DB に架空の機関は無いので、これは正しい動きです
 - 架空の資源の DB を作り直すときは、止めてから、フォルダ `nest_neo4j_resource_fictional_data`・`nest_neo4j_resource_fictional_logs` を人が消し、起こして入れ直します（道具に消す処理はありません）
 
+### 事例 B-3（他の機関の書面）を Claude Desktop で通して、可否の画面を見る
+
+E-2（別の呼び名で候補を引き直す）を作る前に、今の選び方が画面で読めるかを確かめます（2026-12-31 河原さん。台帳 G-141）。使うのは架空の事例 B（`docs/fixtures/kakuu_kenta.md`）だけです。起動と戻し方の細かい注意は、一つ上の「架空の 3 事例を通すときだけ」のとおりです。
+
+**1. 起動**
+
+```bash
+docker ps
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-resource-fictional
+docker ps
+```
+
+**2. 架空の機関を入れる**（人が端末で流す。何度流しても同じ中身）
+
+```bash
+uv run python scripts/load_fictional_resource.py
+uv run python scripts/load_fictional_resource.py --write
+```
+
+**3. 向き先を架空に替える**
+
+```bash
+uv run python scripts/desktop_config.py fictional
+uv run python scripts/desktop_config.py check        # 「資源の側の向き先：架空」と出ること
+```
+
+Claude Desktop を ⌘Q で終了して、起動し直します。
+
+**4. 本人の登録**（事例の B-0 の値。Claude には渡さない）
+
+```bash
+uv run python scripts/new_client.py find --family 架空 --given けんた      # もう登録してあれば、仮名が出る
+uv run python scripts/new_client.py add --staff STF-… --family 架空 --given けんた --birth 1981-12-24 --address "架空県架空市しらさぎ区おおとり 架空グループホームかもめ" --address-certainty Confirmed --fictional
+```
+
+出た仮名（`C-……`）を控えます。
+
+**5. 貼る原文**
+
+`docs/fixtures/kakuu_kenta.md` の「B-3 原文 3」の枠の中を、一行目（「架空市しらさぎ区役所 生活保護担当からの文書（2026-12-01）」）から貼ります。Claude Desktop には「C-…… の、他の機関からの書面です。書き込みの案を作って」と頼みます。仮名の復唱に「はい」と答え、`submit_proposal` を許可します。
+
+**6. 見る点**
+
+| 見る所 | 合っている形 |
+|---|---|
+| 候補の示し方 | 候補が二つ出る（「架空市しらさぎ区役所 生活保護担当」と「同 分室」）。番号つきで、名前・所在地・見分ける情報が並ぶ。所在地が違う（おおぞら／かもめ台）。おすすめが付かない。Claude が自分で選ばない |
+| `choose_provider` の可否の画面 | 次の四つが、切れずに、読める文字で出る：原文の提供元の名前（`provider_name_in_document`）、選んだ機関の名前（`chosen_org_name`）、所在地（`chosen_org_location`）、見分ける情報（`chosen_org_detail`）。機関 ID（`chosen_org_id`）と候補の印（`choice_token`）だけの画面になっていない |
+| 入った後 | 返事に「未確定で 1 件」と仮名が出る。未確定の一覧と `show` に、選んだ機関の名前・所在地・見分ける情報が出る |
+
+```bash
+NEST_RESOURCE_TARGET=fictional uv run python scripts/review_proposals.py list --code C-……
+NEST_RESOURCE_TARGET=fictional uv run python scripts/review_proposals.py show --id REC-…
+```
+
+- 読みにくかった点（項目の並び、文字が切れる、英語の項目名で分からない、など）を控えます。読みにくければ、選び方そのものを見直します
+- 「分室」を選ぶ、番号でなく名前で答える、「どちらでもない」と答える、も試すと、止まり方が分かります（「無い」と答えたら、書面は入りません）
+
+**7. 戻す**
+
+```bash
+uv run python scripts/desktop_config.py public
+uv run python scripts/desktop_config.py check        # 「資源の側の向き先：公開」と出ること
+docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-resource-fictional
+docker ps
+```
+
+Claude Desktop を起動し直します。その日の作業が終わったら、10 の段のとおり DB を止めます。入った記録は未確定のままです。残すか、差し戻すかは、5 の段の後半（review_proposals）で決めます。
+
+点検：人が確かめる（上の表の三つ）
+
 ### MCP が使えないときの予備（submit_proposal）
 
 Claude Desktop で `nest-gate` が使えないとき（道具が見えない・設定が無いと言われる）だけ使います。Claude には (b) の 1〜3 のとおりに頼み、案（JSON）だけを返してもらいます。**河原さんが Claude Desktop で (a)〜(c) の一巡を確かめた後に、この予備の道具は外します**（台帳 G-94・G-96）。
