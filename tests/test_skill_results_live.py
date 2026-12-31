@@ -425,3 +425,30 @@ def test_other_skill_queries_run_with_the_fictional_code(driver, fictional, skil
         if side != "personal":
             continue
         mcp_guard.run_read(driver, q, {k: v for k, v in params.items() if "$" + k in q}, personal=True)
+
+
+def test_the_ng_action_reason_still_comes_back_under_the_same_column_names(driver, fictional):
+    """照会口の直し（2026-12-31。台帳 G-150）の後も、禁忌の理由を読む 4 か所の照会が、同じ列の名前で、同じ件数を返す。
+    包みを通した結果と、通さずに流した結果を比べる（件数と列の名前だけ。中身は出さない）"""
+    from nest import mcp_guard
+    params = dict(LIVE_PARAMS, code=fictional["code"])
+    seen = 0
+    for skill in SKILLS:
+        for where, side, q in _queries(skill):
+            if side != "personal" or ".reason" not in q:
+                continue
+            p = {k: v for k, v in params.items() if "$" + k in q}
+            guarded = mcp_guard.run_read(driver, q, p, personal=True)
+            records, _, keys = driver.execute_query(q, p, routing_="r", database_="neo4j")
+            assert len(guarded) == len(records), (skill, where)
+            assert all(list(row) == list(keys) for row in guarded), (skill, where)
+            seen += 1
+    assert seen == 4
+
+
+def test_q02_gives_the_reason_of_the_ng_action(driver, fictional):
+    """照会 2（禁忌）は、直しの後も、理由を reason の列で返す（理由のある禁忌 1 件・無い禁忌 1 件）"""
+    assert "n.reason AS reason" in Q[2]
+    rows = _run(driver, 2, code=fictional["code"])
+    assert sum(1 for r in rows if r["reason"] == "息が苦しくなる") == 1
+    assert sum(1 for r in rows if r["reason"] is None) == 1

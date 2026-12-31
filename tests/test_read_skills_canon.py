@@ -104,6 +104,25 @@ def test_queries_match_the_canon_and_only_read(skill):
     assert not bad, bad
 
 
+def test_no_skill_query_is_stopped_by_the_reason_guard_and_column_names_stay():
+    """照会口の直し（2026-12-31。台帳 G-150）：今あるスキルの照会は一つも止まらない。reason を読む所だけが書き換わり、
+    列の名前に出る書き方は、返す前に元に戻る。reason を読むのは、禁忌の理由の 4 か所"""
+    reads = 0
+    for skill in SKILLS:
+        for where, side, query in _queries(skill):
+            if side != "personal":
+                continue
+            sent = mcp_guard.check_personal_text(query)  # 止まれば、ここで落ちる
+            assert mcp_guard.written_name(sent) == query, (skill, where)
+            n = len(re.findall(r"\.reason\b", STRING.sub("''", query)))
+            assert sent.count("THEN") - query.count("THEN") == n, (skill, where)
+            assert (sent == query) == (n == 0), (skill, where)
+            if n:
+                assert ":NgAction" in query and "AuditLog" not in query, (skill, where)
+            reads += n
+    assert reads == 4
+
+
 @pytest.mark.parametrize("skill", SKILLS)
 def test_skill_uses_the_new_read_tools_and_no_old_setup(skill):
     text = (REPO / "claude-skills" / skill / "SKILL.md").read_text(encoding="utf-8")
