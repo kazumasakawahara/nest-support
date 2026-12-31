@@ -34,7 +34,7 @@ def _intake():
 
 def _fact(quote, certainty="Hearsay", provider="Confirmed", **over):
     f = {"quote": quote, "recordKind": "Document", "certainty": certainty, "providerCertainty": provider,
-         "informantKind": "Agency"}
+         "informantKind": "DocumentOnly"}  # 書面の事実の情報源（正典 v0.15。SEM-REC-07）
     f.update(over)
     return f
 

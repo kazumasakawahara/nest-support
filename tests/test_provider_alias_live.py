@@ -113,4 +113,28 @@ def test_the_written_name_finds_none_and_the_typed_alias_finds_two_and_the_write
     assert linked >= 1
     kept = _q(driver, "MATCH (n) WHERE any(k IN keys(n) WHERE toStringOrNull(n[k]) CONTAINS $alias AND NOT toStringOrNull(n[k]) CONTAINS $full) "
                       "RETURN count(n) AS n", alias=ALIAS, full=NAME)[0]["n"]
-    assert kept == 0, "呼び名は DB に残していない（%d 件）" % kept
+    assert kept == 0, "呼び名は、ノードの項目には入れない（%d 件）" % kept
+    # 正典 v0.15：提供元の線に、原文の名前と、職員が窓に打った呼び名が入る（書き込みが終わったところを数える）
+    on_line = _q(driver, "MATCH (:Record)-[p:PROVIDED_BY]->(:Organization {orgId: $id}) "
+                         "WHERE p.nameInDocument = $doc AND p.searchedName = $alias RETURN count(p) AS n",
+                 id=candidates[0]["orgId"], doc=DOC_NAME, alias=ALIAS)[0]["n"]
+    assert on_line >= 1, "線に、原文の名前と呼び名が入っていない（%d 件）" % on_line
+    # 照会口では返らない（線・道筋・入れ物のどれで返しても）。名前を書いた照会は、流す前に止まる
+    from nest import mcp_personal
+    from tests.test_mcp_reasons import call
+
+    def read(query):
+        return call(mcp_personal.server, "read_personal_cypher", {"query": query, "params": {"id": candidates[0]["orgId"]}})
+
+    for query in ("MATCH (:Record)-[p:PROVIDED_BY]->(:Organization {orgId: $id}) RETURN p",
+                  "MATCH path = (:Record)-[:PROVIDED_BY]->(:Organization {orgId: $id}) RETURN path",
+                  "MATCH (:Record)-[p:PROVIDED_BY]->(:Organization {orgId: $id}) RETURN collect(p) AS lines, [p] AS one, {line: p} AS box"):
+        is_error, body = read(query)
+        assert not is_error, "線をまるごと返す照会は流れる（止まった）"
+        assert body.count(ALIAS) == 0 and body.count(DOC_NAME) == 0 and body.count("searchedName") == 0 and body.count("nameInDocument") == 0, \
+            "照会口の返事に、線の項目が出ている"
+    for query in ("MATCH ()-[p:PROVIDED_BY]->() RETURN p.searchedName", "MATCH ()-[p:PROVIDED_BY]->() RETURN p.`nameInDocument`",
+                  "MATCH ()-[p:PROVIDED_BY]->() RETURN p.\\u0073earchedName", "MATCH ()-[p:PROVIDED_BY]->() RETURN p{x: 1, .*}",
+                  "MATCH ()-[p:PROVIDED_BY]->() RETURN `properties`(p)", "MATCH ()-[p:PROVIDED_BY {searchedName: 'x'}]->() RETURN count(p)"):
+        is_error, body = read(query)
+        assert is_error and body.count(ALIAS) == 0 and body.count(DOC_NAME) == 0, "名前を書いた照会・まるごと取り出す照会は止まる"

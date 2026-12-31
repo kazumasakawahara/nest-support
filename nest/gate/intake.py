@@ -586,9 +586,11 @@ def _check_support_log(p, original, errors):
         errors.append("supportLog: 原文に無い数字 %s がある（補わない）" % "・".join(extra))
 
 
-def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, estimate=None):
+def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, estimate=None, searched_name=None):
     """返り値 {"ok", "errors", "warnings", "request"}。止めるときは request が None。
-    provider_org_id は、職員が候補から選んだ提供元の機関 ID（情報提供の書面のとき）。選んでいなければ needsProviderChoice を返す。"""
+    provider_org_id は、職員が候補から選んだ提供元の機関 ID（情報提供の書面のとき）。選んでいなければ needsProviderChoice を返す。
+    searched_name は、職員が受付の窓に打って候補を引いた呼び名（あるときだけ。受付が渡す。案には書けない）。提供元の線
+    （PROVIDED_BY）に、原文の名前（nameInDocument。案の providerName のまま）と並べて残す（正典 v0.15。SEM-REC-07）。"""
     p = copy.deepcopy(proposal)
     errors, warnings = [], []
     if not isinstance(p, dict) or not isinstance(original, str) or not original.strip():
@@ -627,6 +629,8 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
             errors.append("職員が選んだ提供元は機関 ID（ORG-…）でなければならない（%r）" % (provider_org_id,))
     if kind == "OwnCaseRecord" and (name is not None or provider_org_id is not None):
         errors.append("自分の記録に提供元（providerName・provider_org_id）を書かない")
+    if searched_name is not None and (kind != "ProvisionDocument" or not isinstance(searched_name, str) or not searched_name.strip()):
+        errors.append("呼び名（searched_name）は、情報提供の書面で、職員が窓に打ったときだけ渡す")
     if not ids.is_valid_id(p.get("clientId"), "CLI"):
         errors.append("clientId は既にいる本人の ID（CLI-…）")
     facts = p.get("facts") or []
@@ -663,6 +667,9 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
                     errors.append("%s: 必須の %s が無い（%s のどれか）" % (where, key, "・".join(enums[enum])))
             elif f[key] not in enums[enum]:
                 errors.append("%s: %s %r は %s のどれか（読み替えない）" % (where, key, f[key], "・".join(enums[enum])))
+        if kind == "ProvisionDocument" and f.get("informantKind") in enums["informantKind"] and f["informantKind"] != "DocumentOnly":
+            errors.append("%s: 書面の事実の情報源は DocumentOnly（書面を読んだだけ。提供元の機関は、職員が選んで結ぶ）。%s は書けない"
+                          "（SEM-REC-07）" % (where, f["informantKind"]))
         marked = mark_of(quote, original)
         if marked is None:
             errors.append("%s: 原文の印を読めない（知らない印）。推測で読み替えない" % where)
@@ -700,7 +707,7 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
             out["needsProviderChoice"] = needs_choice
         return out
     return {"ok": True, "errors": [], "warnings": warnings, "notes": notes,
-            "request": _request(p, original, actor_staff_id, request_id, provider_org_id, estimate)}
+            "request": _request(p, original, actor_staff_id, request_id, provider_org_id, estimate, searched_name)}
 
 
 def document_hash(original):
@@ -708,7 +715,7 @@ def document_hash(original):
     return hashlib.sha256(original.encode("utf-8")).hexdigest()
 
 
-def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=None):
+def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=None, searched_name=None):
     doc_hash = document_hash(original)
     client = {"label": "Client", "id": p["clientId"]}
     staff = {"label": "Staff", "id": actor_staff_id}
@@ -729,7 +736,10 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
             props["providerCertainty"] = f.get("providerCertainty")
             if p.get("receivedOn"):
                 props["receivedOn"] = p["receivedOn"]
-            rels.append({"type": "PROVIDED_BY", "from": ref, "to": "provider"})
+            line = {"nameInDocument": p["providerName"]}  # 原文にあることを確かめた文字のまま（正典 v0.15）
+            if searched_name is not None:
+                line["searchedName"] = searched_name
+            rels.append({"type": "PROVIDED_BY", "from": ref, "to": "provider", "properties": line})
         nodes.append({"ref": ref, "label": "Record", "origin": "AiExtracted", "properties": props})
         rels.append({"type": "ABOUT", "from": ref, "to": client})
         rels.append({"type": "AUTHORED_BY", "from": ref, "to": staff})

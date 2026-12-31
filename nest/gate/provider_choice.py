@@ -22,8 +22,9 @@
 - 別の呼び名で引き直す（E-2 の案 2。2026-12-31 河原さん。台帳 G-154）：原文の名前で候補が無いとき・多すぎて全部を示せないときは、
   一段目が「引き直しの印」（providerAlias の aliasToken）も返す。alias が、文字を打つ窓を出し、職員が打った呼び名で候補を引き直して、
   候補の数と候補の印だけを返す。呼び名は Claude を通らない（道具の引数に無く、返事・理由・注意のどこにも入れない）。
-  呼び名は、候補の印の控え（このプロセスのメモリ）に、印が使われるか切れるまで置くだけで、DB にもファイルにも残さない
-  （正典に置き場所が無い。残す場所は L-正典 (i) で決める。実データの前に終える条件）。二段目の窓には、原文の名前と呼び名の両方を出す。
+  呼び名は、候補の印の控え（このプロセスのメモリ）に置き、職員が機関を選んで書き込むときに、提供元の線（PROVIDED_BY）の
+  searchedName に入れる（正典 v0.15。SEM-REC-07。台帳 G-155・G-156）。原文の名前は nameInDocument に入る。承認する人が、
+  どの名前で探して選んだかを確かめるため。照会口では返さない。二段目の窓には、原文の名前と呼び名の両方を出す。
   呼び名が空・短すぎる・長すぎる・見えない文字がある・原文の名前と同じ（空白と全角半角をそろえて比べる）ときは、引かずに止まり、
   どれで止まったかだけを返す
 """
@@ -164,7 +165,8 @@ def alias_problem(text, name):
 
 def _alias_prompt(code, name, why):
     return ("本人 %s の書面の提供元「%s」%s。\n\nこの機関の別の呼び名（登録されていそうな名前）を打って「%s」を押してください。"
-            "分からないときは「%s」を押してください。\n\n打った呼び名は、候補を探すためだけに使います。Claude には渡りません。記録にも残りません。"
+            "分からないときは「%s」を押してください。\n\n打った呼び名は、承認する人が確かめられるよう、記録に残ります。Claude には渡りません。"
+            "機関の名前だけを打ち、人の名前や事情は書かないでください。"
             % (code, name, ALIAS_WHY[why], SEARCH_BUTTON, window.CANCEL))
 
 
@@ -257,7 +259,7 @@ def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
     if twice:  # 窓を出している間に、同じ書面の同じ引用が入った
         return _stop("duplicate", twice, more)
     checked = intake.check(entry["proposal"], entry["original"], staff_id, "req-provider-" + uuid.uuid4().hex,
-                           provider_org_id=chosen["orgId"])
+                           provider_org_id=chosen["orgId"], **({"searched_name": typed} if typed else {}))
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"] + more)
     checked["warnings"] = list(checked["warnings"]) + more

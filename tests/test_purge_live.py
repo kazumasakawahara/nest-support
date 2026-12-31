@@ -93,7 +93,8 @@ def pair(driver, admin):
         {"type": "AUTHORED_BY", "from": "ra", "to": staff}, {"type": "AUTHORED_BY", "from": "rp", "to": staff},
         {"type": "AUTHORED_BY", "from": "rb", "to": staff},
         {"type": "TOLD_BY", "from": "ra", "to": {"label": "Person", "id": ids["p"]}},
-        {"type": "PROVIDED_BY", "from": "rp", "to": "org"},
+        {"type": "PROVIDED_BY", "from": "rp", "to": "org",
+         "properties": {"nameInDocument": "架空の窓口 %s" % mark, "searchedName": "架空の呼び名 %s" % mark}},  # 正典 v0.15
         {"type": "MUST_AVOID", "from": A, "to": "ng"}, {"type": "EVIDENCED_BY", "from": "ng", "to": "ra"},
         {"type": "ROLE_FOR", "from": "cr", "to": A}, {"type": "EVIDENCED_BY", "from": "cr", "to": "ra"},
         {"type": "PERFORMS", "from": {"label": "Person", "id": ids["s"]}, "to": "cr"},
@@ -167,8 +168,12 @@ def test_write_purges_only_this_client_and_leaves_one_purge_log(driver, admin, p
     from nest.gate import purge
     assert _decide(driver, admin, pair["a"], "Delete")["ok"]
     old_logs = _n(driver, "MATCH (a:AuditLog) RETURN count(a) AS n")
+    lines = "MATCH ()-[p:PROVIDED_BY]->() WHERE p.nameInDocument = $name OR p.searchedName = $alias RETURN count(p) AS n"
+    names = dict(name="架空の窓口 %s" % pair["mark"], alias="架空の呼び名 %s" % pair["mark"])
+    assert _n(driver, lines, **names) == 1, "廃棄の前：提供元の線に、原文の名前と呼び名がある（正典 v0.15）"
     out = purge.purge(driver, admin, pair["code"], write=True, confirm=pair["code"])
     assert out["ok"] and out["written"], out["errors"]
+    assert _n(driver, lines, **names) == 0, "廃棄で、提供元の線ごと（原文の名前と呼び名も）消える"
     for label, key in (("Client", pair["a"]), ("Person", pair["s"]), ("Record", pair["ra"]), ("Record", pair["rp"]),
                        ("NgAction", pair["ng"]), ("CareRole", pair["cr"]), ("Involvement", pair["i"])):
         prop = {"Client": "clientId", "Person": "personId", "Record": "recordId", "NgAction": "ngActionId",

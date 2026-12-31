@@ -612,7 +612,7 @@ def test_choosing_after_the_typed_name_writes_and_both_windows_show_both_names(w
     assert out["provider"]["providerName"] == DOC_NAME and "呼び名で探した" in out["summary"]
     assert ALIAS not in text.replace(C1["name"], ""), "選ばれた機関の名前（公開の情報）のほかに、呼び名は出ない"
     record = [n for n in world["sent"][0]["nodes"] if n["label"] == "Record"][0]
-    assert ALIAS not in json.dumps(record, ensure_ascii=False).replace(C1["name"], ""), "呼び名は DB に残さない（正典に置き場所が無い）"
+    assert ALIAS not in json.dumps(record, ensure_ascii=False).replace(C1["name"], ""), "呼び名は、記録（Record）の項目には入れない（入るのは、提供元の線の searchedName。正典 v0.15）"
 
 
 def test_a_document_found_by_its_own_name_shows_no_alias_line(world):
@@ -782,3 +782,48 @@ def test_the_skill_tells_claude_not_to_take_or_make_another_name():
     skill = (REPO / "claude-skills" / "narrative-extractor" / "SKILL.md").read_text(encoding="utf-8").replace("`", "")
     for word in ("provider_alias", "呼び名を尋ねない", "providerName を書き換えて出し直さない", "窓に打って"):
         assert word in skill, word
+
+
+# ---- 正典 v0.15：原文の名前と呼び名を、提供元の線に残す（2026-12-31 河原さん。台帳 G-155・G-156）----
+
+def _provided(world):
+    return [r for r in world["sent"][0]["relationships"] if r["type"] == "PROVIDED_BY"]
+
+
+def test_the_typed_name_is_kept_on_the_line_and_still_never_reaches_claude(world):
+    token, _, _ = alias_token(world)
+    world["set_screen"](typed("  %s　" % ALIAS))  # 前後に空白（半角・全角）
+    _, _, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    world["set_screen"](pick(1), WRITE)
+    is_error, text, out = call("choose_provider", {"code": CODE, "choice_token": out["providerChoice"]["choiceToken"]})
+    assert not is_error and out["ok"]
+    lines = _provided(world)
+    assert lines and all(r["properties"] == {"nameInDocument": DOC_NAME, "searchedName": ALIAS} for r in lines), \
+        "原文の名前は案のまま、呼び名は前後の空白を除いたもの"
+    assert ALIAS not in text.replace(C1["name"], ""), "記録には残すが、Claude への返事には入れない"
+    assert "searchedName" not in text and "nameInDocument" not in text
+    assert "記録に残した" in out["summary"] and "残していない" not in text
+
+
+def test_a_document_found_by_its_own_name_keeps_only_the_written_name(world):
+    token, _, _ = document_token(world)
+    world["set_screen"](pick(1), WRITE)
+    _, text, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert out["ok"] and all(r["properties"] == {"nameInDocument": NAME} for r in _provided(world))
+
+
+def test_the_typing_window_says_the_name_is_kept_and_what_not_to_type(world):
+    token, _, _ = alias_token(world)
+    screen = world["set_screen"](typed(ALIAS))
+    call("provider_alias", {"code": CODE, "alias_token": token})
+    prompt = screen.calls[0][4]
+    for word in ("記録に残ります", "承認する人が確かめられるよう", "Claude には渡りません", "機関の名前だけ", "人の名前や事情は書かないで"):
+        assert word in prompt, word
+    assert "残りません" not in prompt
+
+
+def test_nothing_in_the_gate_says_the_typed_name_is_not_kept():
+    for path in (REPO / "nest" / "mcp_gate.py", REPO / "nest" / "gate" / "provider_choice.py", REPO / "nest" / "gate" / "window.py"):
+        text = path.read_text(encoding="utf-8")
+        for word in ("記録にも残りません", "記録に残していない", "DB にもファイルにも残さない", "記録にも入れない"):
+            assert word not in text, "%s に「%s」が残っている" % (path.name, word)

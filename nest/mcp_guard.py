@@ -43,6 +43,12 @@ REFUSED_PREFIXES = ("EXPLAIN", "PROFILE")
 DENIED_OPERATORS = frozenset({"LoadCSV"})
 ALLOWED_PROCEDURES = frozenset({"db.labels", "db.relationshipTypes", "db.propertyKeys"})
 SENSITIVE = ("familyName", "givenName", "familyNameKana", "givenNameKana", "phone", "address", "birthDate")
+# 書面の提供元の線（PROVIDED_BY）の項目。原文に書かれた提供元の名前と、職員が受付の窓に打った呼び名（正典 v0.15。SEM-REC-07。
+# 2026-12-31 河原さん。台帳 G-155・G-156）。照会の文に名前があれば止め、線・道筋をまるごと返したときも外す。
+# 同じ値の文字列を伏せる一覧（SENSITIVE）には入れない（機関の名前まで伏せるため）
+PROVIDER_NAMES = ("nameInDocument", "searchedName")
+PROVIDER_NAMES_REFUSED = ("個人の側では %s を読まない（書面の提供元の、原文の名前と職員が打った呼び名は、照会口では返さない）。"
+                          "端末の道具（review_proposals.py の list・show）で見る")
 # 個人の側で、返さない（text）・専用の道具でだけ返す（quote）項目
 RECORD_TEXT = ("text", "quote")
 TEXT_ACCESS = re.compile(r"\.\s*`?(text|quote)`?(?![\w$])")
@@ -218,6 +224,9 @@ def check_personal_text(text):
     for name in SENSITIVE:
         if name.lower() in low:
             raise NotReadOnly("個人の側では %s を読まない（実名・かな・電話・住所・生年月日は返さない）" % name)
+    for name in PROVIDER_NAMES:  # 条件に書く形・文字列の中も含めて、名前があれば止める
+        if name.lower() in low:
+            raise NotReadOnly(PROVIDER_NAMES_REFUSED % name)
     if TEXT_ACCESS.search(text):
         raise NotReadOnly("個人の側では記録の原文（text）と引用（quote）を読まない。引用は read_quote で求める（台帳 G-42）")
     if WHOLE_PROPERTIES.search(text):
@@ -279,7 +288,7 @@ def to_plain(value, personal, sensitive_values=frozenset()):
 
 def _props(items, personal, sensitive_values):
     return {k: to_plain(v, personal, sensitive_values) for k, v in items
-            if not (personal and (k in SENSITIVE or k in RECORD_TEXT))}
+            if not (personal and (k in SENSITIVE or k in RECORD_TEXT or k in PROVIDER_NAMES))}
 
 
 SENSITIVE_VALUES = ("MATCH (n) UNWIND [k IN $names WHERE n[k] IS NOT NULL | n[k]] AS v "
