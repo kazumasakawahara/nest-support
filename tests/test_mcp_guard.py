@@ -225,7 +225,8 @@ def test_each_server_connects_to_its_own_side_only():
     personal = (REPO / "nest" / "mcp_personal.py").read_text(encoding="utf-8")
     resource = (REPO / "nest" / "mcp_resource.py").read_text(encoding="utf-8")
     assert 'driver("personal")' in personal and 'driver("resource")' not in personal
-    assert 'driver("resource")' in resource and 'driver("personal")' not in resource
+    # 2026-12-31（D-1）：資源の側は、印を確かめる所（nest/resource_target.py）を通して開く
+    assert 'resource_target.driver()' in resource and 'driver("personal")' not in resource
     assert "personal=True" in personal
 
 

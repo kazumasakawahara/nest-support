@@ -6,9 +6,15 @@
   設定が JSON として読めなければ、何も書かずに止める
 - check：3 つがあり、このフォルダと、在る uv を指しているかを確かめる。nest-gate の職員の ID は scripts/gate_staff.py で設定する
 
+- fictional・public：資源の側の向き先を、架空の機関だけの資源の DB にする・公開情報の資源の DB に戻す（D-1。2026-12-31 河原さん。
+  台帳 G-137）。nest-gate と nest-resource の env に NEST_RESOURCE_TARGET=fictional を足す・外す。ほかの設定は変えない。
+  架空の 3 事例の通しのときだけ使い、終わったら public で戻す。check は今の向き先も出す
+
 使い方:
   uv run python scripts/desktop_config.py add
   uv run python scripts/desktop_config.py check
+  uv run python scripts/desktop_config.py fictional
+  uv run python scripts/desktop_config.py public
 """
 import argparse
 import json
@@ -20,6 +26,8 @@ REPO = Path(__file__).resolve().parents[1]
 DEFAULT = Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
 MODULES = {"nest-personal": "nest.mcp_personal", "nest-resource": "nest.mcp_resource", "nest-gate": "nest.mcp_gate"}
 NAMES = "・".join(MODULES)
+TARGET_KEY = "NEST_RESOURCE_TARGET"
+TARGET_SERVERS = ("nest-gate", "nest-resource")  # 資源の側を読む二つ
 which = shutil.which
 
 
@@ -81,14 +89,62 @@ def check(path):
         print("足していない：" + "、".join(bad) + "。uv run python scripts/desktop_config.py add を打つ")
         return 1
     print("足してある：%s（%s）" % (NAMES, path))
+    targets = {name: (servers[name].get("env") or {}).get(TARGET_KEY, "public") for name in TARGET_SERVERS}
+    if len(set(targets.values())) > 1:
+        print("資源の側の向き先がそろっていない（%s）。uv run python scripts/desktop_config.py public を打って公開に戻す"
+              % "、".join("%s＝%s" % kv for kv in sorted(targets.items())))
+        return 1
+    if set(targets.values()) == {"fictional"}:
+        print("資源の側の向き先：架空（架空の機関だけの資源の DB。通しが終わったら uv run python scripts/desktop_config.py public で戻す）")
+    else:
+        print("資源の側の向き先：公開（公開情報の資源の DB）")
+    return 0
+
+
+def retarget(path, target):
+    """資源の側の向き先を変える。fictional：二つの env に足す。public：外す。ほかの設定は変えない。"""
+    try:
+        data = _read(path)
+    except ValueError as e:
+        print("止めた：Desktop の設定が読めない（%s）。何も書いていない。%s" % (e, path))
+        return 1
+    servers = data.get("mcpServers", {})
+    missing = [name for name in TARGET_SERVERS if name not in servers]
+    if missing:
+        if target == "public":
+            print("資源の側の向き先：公開（%s が設定に無いので、変えるものが無い）" % "・".join(missing))
+            return 0
+        print("止めた：%s が設定に無い。先に uv run python scripts/desktop_config.py add を打つ。何も書いていない" % "・".join(missing))
+        return 1
+    for name in TARGET_SERVERS:
+        env = dict(servers[name].get("env") or {})
+        if target == "fictional":
+            env[TARGET_KEY] = "fictional"
+        else:
+            env.pop(TARGET_KEY, None)
+        if env:
+            servers[name]["env"] = env
+        else:
+            servers[name].pop("env", None)
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    if path.read_text(encoding="utf-8") != text:
+        shutil.copyfile(path, path.with_name(path.name + ".bak"))
+        path.write_text(text, encoding="utf-8")
+    if target == "fictional":
+        print("資源の側の向き先を架空にした（%s）。Claude Desktop を ⌘Q で終了して起動し直す。"
+              "通しが終わったら uv run python scripts/desktop_config.py public で戻す" % "・".join(TARGET_SERVERS))
+    else:
+        print("資源の側の向き先を公開に戻した（%s）。Claude Desktop を ⌘Q で終了して起動し直す" % "・".join(TARGET_SERVERS))
     return 0
 
 
 def main(argv=None, path=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=["add", "check"])
+    ap.add_argument("action", choices=["add", "check", "fictional", "public"])
     a = ap.parse_args(argv)
     path = Path(path) if path else DEFAULT
+    if a.action in ("fictional", "public"):
+        return retarget(path, a.action)
     return add(path) if a.action == "add" else check(path)
 
 

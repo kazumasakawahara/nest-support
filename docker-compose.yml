@@ -20,6 +20,13 @@
 #   ポートは、この Mac で使われていない 36xxx（nest-support の 37xxx・38xxx、tsunagu-net の 17xxx・27xxx・47xxx・48xxx、
 #   バックアップの試験の使い捨ての 39687 を避けた）
 #
+# 架空の機関だけの資源の DB（neo4j-resource-fictional。2026-12-31 河原さん。D-1。台帳 G-137・G-138）。profile "fictional" なので、上の up -d・down では動かない:
+#   docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-resource-fictional    # 起動（127.0.0.1:34474・34687）
+#   docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-resource-fictional     # 停止
+#   架空の 3 事例の通し用。中身は架空の機関だけ（scripts/load_fictional_resource.py が入れる）。公開情報の資源の DB（38687）とは別
+#   パスワードは資源の側と同じ NEST_RESOURCE_PASSWORD（新しい設定を足さない）
+#   35474・35687 は実データの DB の番号（台帳 G-117）なので使わない
+#
 # 入れるデータは架空のフィクスチャだけ。実データの読み込みは、契約の確認の記録がそろうまでしない。
 # APOC は入れない。プラグインのフォルダもマウントしない（計画 N-18。台帳 G-35 の 3）。
 # 版は tsunagu-net と同じ 5.26.32（長期サポート版）を digest で固定。資源の側に tsunagu-net の書き出し（dump）を読み込むため、同じ版にそろえた。
@@ -87,5 +94,26 @@ services:
     volumes:
       - ./nest_neo4j_test_data:/data
       - ./nest_neo4j_test_logs:/logs
+    stop_grace_period: 60s
+    restart: "no"
+
+  neo4j-resource-fictional:
+    image: neo4j:5.26.32-community@sha256:adaa077a3ab023015143b8f73f7076a7d053f12985f5b06f4c6a128c3a2f7240
+    container_name: nest-redesign-resource-fictional
+    profiles: ["fictional"]
+    ports:
+      - "127.0.0.1:34474:7474"
+      - "127.0.0.1:34687:7687"
+    environment:
+      NEO4J_AUTH: "neo4j/${NEST_RESOURCE_PASSWORD:?set in ~/.config/nest/neo4j-redesign.env}"
+      NEO4J_server_memory_heap_initial__size: "512m"
+      NEO4J_server_memory_heap_max__size: "1G"
+      NEO4J_server_memory_pagecache_size: "512m"
+      NEO4J_dbms_security_allow__csv__import__from__file__urls: "false"
+      # 匿名の利用の情報を Neo4j 社に送らない（既定は送る。docs/external-api.md に無い送信。台帳 G-75）
+      NEO4J_dbms_usage__report_enabled: "false"
+    volumes:
+      - ./nest_neo4j_resource_fictional_data:/data
+      - ./nest_neo4j_resource_fictional_logs:/logs
     stop_grace_period: 60s
     restart: "no"

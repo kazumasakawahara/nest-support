@@ -191,6 +191,52 @@ uv run python scripts/review_proposals.py show --id INV-…    # 関わりのサ
 
 点検：[3]（`nest-gate.env` が 600）・[10]（Desktop の設定に nest-personal・nest-gate がある）。仮名を見比べて「はい」と答えたこと、案が未確定で並んだことは人が確かめる（`review_proposals.py list`）
 
+### 架空の 3 事例を通すときだけ：架空の機関だけの資源の DB
+
+架空の 3 事例（`docs/fixtures/kakuu_*.md`）に出てくる機関は、公開情報の資源の DB にはありません。通しのときだけ、架空の機関だけを入れた資源の DB（`nest-redesign-resource-fictional`。127.0.0.1:34687）を別に起こし、機関を引く道具の向き先をそちらに替えます。公開情報の資源の DB には、架空の機関を入れません（台帳 G-137・G-138）。
+
+- 道具は、個人の側と資源の側の**両方に架空の印があるときだけ**動きます。片方だけなら、資源の側を読む前に止まり、理由を言います。実データの DB と、架空の資源の DB は組み合わせられません
+- 架空の機関を入れるのは、**人が端末で流す道具だけ**です。Claude は流しません。書き込み受付にも照会口にも、入れる道具はありません
+- 入る機関は 4 つです：架空相談室あおば、架空市しらさぎ区役所 生活保護担当、同 分室、架空デザイン工房。医療機関は入れていません（資源の側には医療機関の種類が無く、本番でも候補は出ません）
+
+**通しの前（起こす・入れる・向き先を替える）**
+
+```bash
+docker ps
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-resource-fictional
+docker ps
+uv run python scripts/load_fictional_resource.py
+uv run python scripts/load_fictional_resource.py --write
+uv run python scripts/desktop_config.py fictional
+uv run python scripts/desktop_config.py check
+```
+
+- 一つ目の `docker ps` で、前の DB が動いていないことを確かめます。二つ目で、`nest-redesign-resource-fictional` が `127.0.0.1:34474`・`127.0.0.1:34687` だけで待ち受けていることを確かめます
+- `load_fictional_resource.py` は、`--write` を付けなければ、入れる中身を出すだけです。付けると「入れた：機関 4 件 …」と出ます。何度流しても同じ中身になります。「止めた：一覧に無い機関が … 件入っている」と出たら、何も書いていません
+- `desktop_config.py fictional` の後、Claude Desktop を ⌘Q で終了して起動し直します。`check` に「資源の側の向き先：架空」と出ます
+- 端末の道具（`review_proposals.py`・`pseudonymize.py org`）は、その一回だけ、頭に向き先を付けて流します。端末に設定は残りません
+
+```bash
+NEST_RESOURCE_TARGET=fictional uv run python scripts/review_proposals.py list
+```
+
+**通しの後（向き先を戻す・止める）**
+
+```bash
+uv run python scripts/desktop_config.py public
+uv run python scripts/desktop_config.py check
+docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-resource-fictional
+docker ps
+./scripts/doctor.sh
+```
+
+- `desktop_config.py public` の後、Claude Desktop を起動し直します。`check` に「資源の側の向き先：公開」と出ます
+- 架空の資源の DB は、ふだんの `down` では止まりません。`stop neo4j-resource-fictional` を打ちます
+- **資源の DB（38687）が起きていないとき**（向き先は公開のまま）：機関を引く道具は「資源の DB が起きていない。管理者が起動する」と言って止まります。`up -d neo4j-resource` で起こします。書き込み受付は、機関の名前の無い自分の記録なら資源の DB を使わないので、そのまま未確定で入ります。機関の名前のある自分の記録は、未確定で入り、候補の所に「候補を引けなかった」と出ます（資源の DB を起こした後に、候補を引き直します）。他の機関の書面は、何も書かずに止まります（台帳 G-139）
+- **戻し忘れると**：向き先が架空のまま DB を止めると、機関を引く道具は「架空の資源の DB に向いているが、起きていないか、つながらない」と言って止まります。公開の DB には黙って切り替わりません。doctor の [10] にも「資源の側の向き先が架空のまま」と WARN が出ます
+- **向き先を公開に戻した後**、練習用の DB に残った架空の機関への結び付きは、一覧や `show` で「名前を引けない」と出ます。公開情報の資源の DB に架空の機関は無いので、これは正しい動きです
+- 架空の資源の DB を作り直すときは、止めてから、フォルダ `nest_neo4j_resource_fictional_data`・`nest_neo4j_resource_fictional_logs` を人が消し、起こして入れ直します（道具に消す処理はありません）
+
 ### MCP が使えないときの予備（submit_proposal）
 
 Claude Desktop で `nest-gate` が使えないとき（道具が見えない・設定が無いと言われる）だけ使います。Claude には (b) の 1〜3 のとおりに頼み、案（JSON）だけを返してもらいます。**河原さんが Claude Desktop で (a)〜(c) の一巡を確かめた後に、この予備の道具は外します**（台帳 G-94・G-96）。
@@ -383,6 +429,19 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test    #
 - 資源の側（38687）は試走と共有します。試験は資源の側に書きません
 - 試験用の DB のパスワードは、個人の側と同じ（`neo4j-redesign.env` の `NEST_PERSONAL_PASSWORD`）です。新しい設定は要りません
 - Claude Desktop の道具と、端末で打つ道具（`review_proposals.py`・`new_client.py` など）は、今までどおり試走の DB に向きます
+
+架空の機関だけの資源の DB を使う試験（D-1）は、専用の印（`NEST_FICTIONAL_RESOURCE_DB=1`）を付けたときだけ流れます。付けなければ「省略」と出て、上の流し方は変わりません。個人の側は試験用の DB（36687）だけを使います。
+
+```bash
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-resource   # 資源の DB（38687）を止めていたら起こす。試走の DB（37687）は起こさない
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test neo4j-resource-fictional
+NEST_DB_TARGET=test NEST_LIVE_DB=1 NEST_FICTIONAL_RESOURCE_DB=1 uv run pytest -q
+docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test neo4j-resource-fictional
+```
+
+- 試験だけを流すときは、`up -d`（サービスの名前なし）を打ちません。試走の DB（37687）も起きるためです。試験に要るのは、資源の DB と試験用の DB だけです（2026-12-31 河原さん）
+
+- この試験は、架空の機関を架空の資源の DB に入れます（何度流しても同じ中身。消しません）。公開情報の資源の DB（38687）は読むだけです
 
 ### 止める
 

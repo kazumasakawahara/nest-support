@@ -14,6 +14,8 @@ def _fake(monkeypatch):
     def _driver(side):
         yield "fake-driver"
     monkeypatch.setattr(connections, "driver", _driver)
+    from nest import resource_target  # 印の確かめは tests/test_resource_target.py で見る（ここでは偽の接続なので通す）
+    monkeypatch.setattr(resource_target, "require", lambda *a, **kw: None)
     monkeypatch.setattr(mcp_guard, "require_personal_allowed", lambda d, caller="mcp": None)
     monkeypatch.setattr(mcp_guard, "run_read_meta", lambda d, q, p, personal: OUT)
 
