@@ -38,6 +38,40 @@ def same_document_count(driver, client_id, original):
     return int(records[0]["n"]) if records else 0
 
 
+
+# 同じ本人に入っている、書面から作った記録の引用（未確定・有効）。差し戻した記録は比べない。読むだけ
+HELD_QUOTES = """MATCH (:Client {clientId: $clientId})<-[:ABOUT]-(r:Record)
+WHERE r.documentHash IS NOT NULL AND r.status IN ['Pending', 'Active']
+RETURN r.documentHash = $hash AS same, r.quote AS quote, r.status AS status"""
+
+
+def _plain(quote):
+    """引用を比べる形にする：空白と改行（全角の空白も）を除く。保存する引用は変えない。"""
+    return "".join(quote.split()) if isinstance(quote, str) else ""
+
+
+def _same_quote(a, b):
+    return bool(a and b) and (a in b or b in a)
+
+
+def held_quotes(driver, client_id, original, quotes):
+    """案の引用を、同じ本人にすでに入っている記録の引用と比べる（2026-12-31 河原さん。台帳 G-144）。
+    返り値：held（同じ書面から入っている記録の数）、taken（同じ書面に、同じ引用の記録がある案の引用と、その状態の組）、
+    elsewhere（指紋の違う書面に、同じ引用の記録がある案の引用）。引用は空白と改行を除いて比べ、一方がもう一方を含めば同じとみる。"""
+    records, _, _ = driver.execute_query(HELD_QUOTES, {"clientId": client_id, "hash": intake.document_hash(original)},
+                                         database_="neo4j")
+    rows = [(bool(r["same"]), _plain(r["quote"]), r["status"]) for r in records]
+    out = {"held": sum(1 for same, _, _ in rows if same), "taken": [], "elsewhere": []}
+    for quote in dict.fromkeys(q for q in quotes if isinstance(q, str)):
+        plain = _plain(quote)
+        statuses = sorted({status for same, held, status in rows if same and _same_quote(plain, held)})
+        if statuses:
+            out["taken"].append((quote, statuses))
+        elif any(not same and _same_quote(plain, held) for same, held, _ in rows):
+            out["elsewhere"].append(quote)
+    return out
+
+
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
     """orgName のある関わりごとに、職員に見せる候補（所在地は住所。見分けられない候補は選べない）と候補の印を返す。"""
     out = []
