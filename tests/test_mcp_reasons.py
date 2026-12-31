@@ -128,10 +128,38 @@ def test_a_malformed_staff_id_is_told_without_its_value(world, monkeypatch):
     stopped(mcp_gate.server, "choose_provider", CHOOSE, "職員の ID（STF-…）でなければならない")
 
 
+# ---- provider_alias（E-2。2026-12-31 河原さん。台帳 G-154）：止まる場面。どれも、文字を打つ窓を出す前に止まる ----
+
+ALIAS = {"code": CODE, "alias_token": "x" * 32}
+
+
+def test_provider_alias_tells_that_the_fictional_resource_db_is_down_with_the_way_back(world, monkeypatch):
+    monkeypatch.setenv("NEST_RESOURCE_TARGET", "fictional")
+    world["down"] = {"resource"}
+    stopped(mcp_gate.server, "provider_alias", ALIAS, "架空の資源の DB", "起きていない", "公開に戻すには")
+    assert world["opened"]["resource"] == 0, "つながらなければ、開かずにすぐ止まる"
+
+
+def test_provider_alias_tells_that_the_resource_db_is_down(world):
+    world["down"] = {"resource"}
+    text = stopped(mcp_gate.server, "provider_alias", ALIAS, "資源の DB が起きていない", "管理者が起動する")
+    assert "公開に戻すには" not in text and world["opened"]["resource"] == 0
+
+
+def test_provider_alias_tells_that_the_marks_do_not_match(world):
+    world["resource"] = Db(marked=True)  # 向き先は公開なのに、資源の側に架空の印
+    stopped(mcp_gate.server, "provider_alias", ALIAS, "架空の印", "管理者が資源の DB を確かめる")
+
+
+def test_provider_alias_tells_that_the_staff_id_is_not_set(world, monkeypatch):
+    monkeypatch.delenv("NEST_GATE_STAFF_ID")
+    stopped(mcp_gate.server, "provider_alias", ALIAS, "NEST_GATE_STAFF_ID が設定されていない", "管理者が設定する")
+
+
 @pytest.mark.parametrize("name, args", [
     ("submit_proposal", {"code": CODE, "original": "架空", "proposal": {"documentKind": "OwnCaseRecord"}}),
     ("organization_candidates", {"code": CODE, "involvement_id": INV, "org_name_in_document": "つばさ"}),
-    ("link_organization", LINK), ("choose_provider", CHOOSE)])
+    ("link_organization", LINK), ("choose_provider", CHOOSE), ("provider_alias", ALIAS)])
 def test_every_gate_tool_tells_that_the_personal_db_is_down_without_opening_it(world, name, args):
     world["down"] = {"personal"}
     stopped(mcp_gate.server, name, args, "個人の DB が起きていない", "管理者が起動する")
@@ -253,7 +281,7 @@ def test_an_unknown_exception_in_the_resource_side_is_not_told(world):
 
 # ---- 全部の道具に場面がある・入口がそろっている ----
 
-SCENES = {"nest-gate": {"submit_proposal", "organization_candidates", "link_organization", "choose_provider"},
+SCENES = {"nest-gate": {"submit_proposal", "organization_candidates", "link_organization", "choose_provider", "provider_alias"},
           "nest-personal": {"read_personal_cypher", "read_quote", "personal_schema"},
           "nest-resource": {"read_resource_cypher", "resource_version"}}
 
