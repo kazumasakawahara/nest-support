@@ -36,7 +36,7 @@ def _driver(providers=(ORG,), rows=()):
 ADDRESS = "架空市しらさぎ区架空町 1-1（架空）"
 PLACES = {ORG: ("架空市しらさぎ区役所 生活保護担当（架空）", ["架空市しらさぎ区"], ADDRESS)}
 LINE = "提供元（職員が選んだ機関）：架空市しらさぎ区役所 生活保護担当（架空）・所在地 %s（%s）" % (ADDRESS, ORG)
-NOT_HELD = "原文の提供元の名前：DB に持っていない。原文で確かめる"
+NOT_HELD = "原文の提供元の名前：原文の名前の記録なし"  # 項目の無い線（正典 v0.15 より前に入ったもの）
 
 
 def test_show_puts_the_chosen_provider_before_the_quote(capsys):
@@ -93,7 +93,7 @@ def test_review_items_carry_the_provider_of_a_document_record():
     from nest.gate import approve as ap
     assert ap.provider_content([ORG], {ORG: {"name": "架空の役所（架空）", "location": "架空市しらさぎ区"}}) == {
         "organizations": [{"orgId": ORG, "name": "架空の役所（架空）", "location": "架空市しらさぎ区", "detail": None}],
-        "nameInDocument": None, "nameInDocumentNote": "DB に持っていない。原文で確かめる"}
+        "nameInDocument": None, "nameInDocumentNote": "原文の名前の記録なし", "searchedName": None}
     assert ap.provider_content([ORG], {})["organizations"] == [{"orgId": ORG, "name": None, "location": None, "detail": None}]
 
 

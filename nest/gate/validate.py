@@ -334,6 +334,20 @@ def _check_concerns_person(ck, nodes, rels):
         n["status"] = "Pending"
 
 
+SEARCHED_NAME_MAX = 60  # 職員が窓に打つ呼び名の上限（nest/gate/provider_choice.py の ALIAS_MAX と同じ）
+
+
+def _check_provider_names(ck, ref, props):
+    name, searched = props.get("nameInDocument"), props.get("searchedName")
+    if "nameInDocument" in props and not (isinstance(name, str) and name.strip()):
+        ck.errors.append("ノード %s: 提供元の線の nameInDocument は、空でない文字列（原文に書かれた提供元の名前）" % ref)
+    if "searchedName" in props:
+        if "nameInDocument" not in props:
+            ck.errors.append("ノード %s: 提供元の線に searchedName を書くときは、原文の名前（nameInDocument）も要る" % ref)
+        if not (isinstance(searched, str) and searched.strip() and searched == searched.strip() and len(searched) <= SEARCHED_NAME_MAX):
+            ck.errors.append("ノード %s: 提供元の線の searchedName は、前後に空白の無い、%d 字までの文字列（文字は出さない）" % (ref, SEARCHED_NAME_MAX))
+
+
 def _check_provided(ck, nodes, rels):
     for n in nodes:
         if n["label"] != "Record":
@@ -342,6 +356,8 @@ def _check_provided(ck, nodes, rels):
         provided = [r for r in rels if r["type"] == "PROVIDED_BY" and r["from"] == ref]
         if len(provided) > 1:
             ck.errors.append("ノード %s: 提供元（PROVIDED_BY）は一つだけ（%d）" % (ref, len(provided)))
+        for line in provided:  # 線の項目（正典 v0.15。SEM-REC-07）。原文の名前と、職員が窓に打った呼び名
+            _check_provider_names(ck, ref, line.get("properties") or {})
         if provided:
             if "providerCertainty" not in p:
                 ck.errors.append("ノード %s: 情報提供の書面の記録は、提供元の確度（providerCertainty）を持つ" % ref)

@@ -240,8 +240,8 @@ RETURN o.orgId AS orgId ORDER BY orgId"""
 ORG_NAMES = "MATCH (o:Organization) WHERE o.orgId IN $ids RETURN o.orgId AS orgId, o.name AS name"
 
 
-RECORD_PROVIDERS = """MATCH (:Record {recordId: $id})-[:PROVIDED_BY]->(o:Organization)
-RETURN o.orgId AS orgId ORDER BY orgId"""
+RECORD_PROVIDERS = """MATCH (:Record {recordId: $id})-[p:PROVIDED_BY]->(o:Organization)
+RETURN o.orgId AS orgId, p.nameInDocument AS nameInDocument, p.searchedName AS searchedName ORDER BY orgId"""
 ORG_PLACES = """MATCH (o:Organization) WHERE o.orgId IN $ids
 OPTIONAL MATCH (o)-[:LOCATED_IN]->(a:Area)
 WITH o, collect(DISTINCT a.name) AS areas
@@ -249,7 +249,7 @@ OPTIONAL MATCH (o)-[:PROVIDES]->(s:Service {status: 'Active'})
 RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, o.address AS address, areas,
        collect(DISTINCT s.serviceTypeName) AS services, collect(DISTINCT s.siteAddress) AS sites,
        o.wamnetOfficeNo AS wamnet, o.kaigoOfficeNo AS kaigo"""
-NAME_NOT_HELD = "DB に持っていない。原文で確かめる"
+NAME_NOT_HELD = "原文の名前の記録なし"  # 項目の無い線（正典 v0.15 より前に入ったもの）。止めない。原文で確かめる
 
 
 def _org_places(resource_driver, org_ids):
@@ -262,14 +262,24 @@ def _org_places(resource_driver, org_ids):
     return {o: {"name": name, "location": org_candidates.place(c), "detail": org_candidates.detail(c)} for o, (name, c) in places.items()}
 
 
-def provider_content(org_ids, places):
+def provider_names(tx, record_id):
+    """記録の提供元の線の項目（正典 v0.15）。{"nameInDocument", "searchedName"}。項目の無い線・線の無い記録は、どちらも None。"""
+    rows = list(tx.run(RECORD_PROVIDERS, id=record_id))
+    first = rows[0] if rows else {}
+    return {"nameInDocument": first.get("nameInDocument"), "searchedName": first.get("searchedName")}
+
+
+def provider_content(org_ids, places, names=None):
     """承認の前に見せる、書面の提供元（L-ウ。2026-12-30 河原さん）。職員が選んだ機関の名前と所在地は資源の側から引いたもの。
-    原文の提供元の名前は、正典に置き場所が無いので持っていない（計画 L-正典 (i)）。"""
-    places = places or {}
+    names は線の項目（provider_names）。原文の名前・職員が打った呼び名・選んだ機関を並べる（正典 v0.15。SEM-REC-07）。
+    項目の無い古い線は、nameInDocumentNote に「原文の名前の記録なし」。"""
+    places, names = places or {}, names or {}
     return {"organizations": [{"orgId": o, "name": (places.get(o) or {}).get("name"),
                                "location": (places.get(o) or {}).get("location"),
                                "detail": (places.get(o) or {}).get("detail")} for o in org_ids],
-            "nameInDocument": None, "nameInDocumentNote": NAME_NOT_HELD}
+            "nameInDocument": names.get("nameInDocument"),
+            "nameInDocumentNote": None if names.get("nameInDocument") else NAME_NOT_HELD,
+            "searchedName": names.get("searchedName")}
 
 
 def evidence_providers(providers, places):
@@ -324,7 +334,8 @@ def review_items(driver, client_id, database="neo4j", resource_driver=None):
             if label == "Record":  # 他の機関の書面の記録には、提供元を添える
                 orgs = [r["orgId"] for r in s.execute_read(lambda tx: list(tx.run(RECORD_PROVIDERS, id=node[key])))]
                 if orgs:
-                    item["provider"] = provider_content(orgs, _org_places(resource_driver, orgs))
+                    item["provider"] = provider_content(orgs, _org_places(resource_driver, orgs),
+                                                        s.execute_read(provider_names, node[key]))
             else:  # 事実には、根拠の記録ごとの提供元を添える（書面から入った事実が、どの機関の書面かを見るため）
                 by_record = s.execute_read(record_providers, [q["recordId"] for q in quotes])
                 found = evidence_providers(by_record, _org_places(resource_driver, sorted({o for v in by_record.values() for o in v})))

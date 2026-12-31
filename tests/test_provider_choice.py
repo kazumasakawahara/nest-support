@@ -205,7 +205,8 @@ def test_b3_goes_in_as_pending_with_two_step_certainty(env):
     assert pa["status"] == "Pending"
     (org,) = [n for n in req["nodes"] if n["label"] == "Organization"]
     assert org["properties"] == {"orgId": ORG1}
-    assert {"type": "PROVIDED_BY", "from": "fact-1", "to": org["ref"]} in req["relationships"]
+    assert {"type": "PROVIDED_BY", "from": "fact-1", "to": org["ref"],
+            "properties": {"nameInDocument": NAME}} in req["relationships"], "線に、原文の名前を残す（正典 v0.15）"
     assert out["pending"] == 2 and out["counts"] == {"Record": 1, "PublicAssistance": 1}
     assert out["provider"] == {"providerName": NAME, "name": C1["name"], "location": LOC1, "detail": "種類 Government"}, \
         "選んだ機関 ID は返さない"

@@ -44,7 +44,7 @@ def _section(text, head):
 
 
 def test_schema_is_v014_and_the_machine_version_stays():
-    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.14"
+    assert SCHEMA.splitlines()[0].startswith("# nest-support スキーマ正典 — v0.1")  # 2026-12-31 に v0.15（台帳 G-156）。v0.14 の記載は履歴に残る
     assert canon.load(ROOT / "docs" / "SCHEMA.md")["version"] == "0.5"
     history = [l for l in SCHEMA.splitlines() if l.startswith("- v0.14（2026-11-12）")]
     assert len(history) == 1 and "G-102" in history[0] and "v0.15" in history[0]

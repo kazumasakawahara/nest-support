@@ -103,7 +103,7 @@ def test_same_org_as_the_provider_is_not_created_twice():
     original = OWN + "- 架空区高齢者・障害者相談コーナーからの連絡票【確認済み】\n"
     p = _proposal()
     p.update(documentKind="ProvisionDocument", providerName="架空区高齢者・障害者相談コーナー")
-    p["facts"][0].update(certainty="Hearsay", providerCertainty="Hearsay", informantKind="Agency", recordKind="Document")
+    p["facts"][0].update(certainty="Hearsay", providerCertainty="Hearsay", informantKind="DocumentOnly", recordKind="Document")
     rep = intake.check(p, original, actor_staff_id=ACTOR, request_id="req-inv2", provider_org_id=ORG, estimate=ESTIMATE)
     assert rep["ok"], rep["errors"]
     assert [n["properties"]["orgId"] for n in _nodes(rep, "Organization")] == [ORG]

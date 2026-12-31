@@ -49,6 +49,8 @@ WITH n, [x IN collect(DISTINCT c.displayCode) + collect(DISTINCT t.displayCode) 
      collect(DISTINCT CASE WHEN r IS NULL THEN NULL ELSE {kind: r.kind, status: r.status, code: rc.displayCode} END) AS relations
 RETURN labels(n)[0] AS label, n.origin AS origin, n.registeredAt AS at, codes, relations, n AS node,
        COLLECT { MATCH (n)-[:PROVIDED_BY]->(po:Organization) RETURN po.orgId ORDER BY po.orgId } AS providerOrgs,
+       COLLECT { MATCH (n)-[p:PROVIDED_BY]->(po:Organization)
+                 RETURN {nameInDocument: p.nameInDocument, searchedName: p.searchedName} ORDER BY po.orgId } AS providerNames,
        COLLECT { MATCH (n)-[:EVIDENCED_BY]->(ev:Record) RETURN ev.quote ORDER BY ev.recordId } AS evidenceQuotes,
        COLLECT { MATCH (n)-[rr:RELATED_TO]->(:Client) MATCH (re:Record) WHERE re.recordId IN rr.evidenceRecordIds
                  RETURN re.quote ORDER BY re.recordId } AS relationQuotes
@@ -149,7 +151,10 @@ def _provider_lines(s, target_id, resource_driver, open_resource=None):
     if not orgs:
         return []
     places = _places(resource_driver, orgs, open_resource)
-    lines = ["  原文の提供元の名前：%s" % ap.NAME_NOT_HELD]
+    names = s.execute_read(ap.provider_names, target_id)
+    lines = ["  原文の提供元の名前：%s" % (names["nameInDocument"] or ap.NAME_NOT_HELD)]
+    if names["searchedName"]:  # 原文の名前では候補を示せず、職員が窓に打った呼び名で探した（正典 v0.15）
+        lines.append("  職員が打った呼び名：%s" % names["searchedName"])
     for o in orgs:
         lines.append("  提供元（職員が選んだ機関）：%s（%s）" % (_place(places, o), o))
         lines += _detail_line(places, o, "見分ける情報")
@@ -173,9 +178,14 @@ def _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resourc
     if not by_record:
         return {}
     places = _places(resource_driver, sorted({o for orgs in by_record.values() for o in orgs}), open_resource)
-    return {rid: ["  根拠 %s の提供元（職員が選んだ機関）：%s（%s）%s" % (
-        rid, _place(places, o), o, "／見分ける情報：%s" % places[o]["detail"] if o in places else "") for o in orgs]
-        for rid, orgs in by_record.items()}
+    out = {}
+    for rid, orgs in by_record.items():
+        out[rid] = ["  根拠 %s の提供元（職員が選んだ機関）：%s（%s）%s" % (
+            rid, _place(places, o), o, "／見分ける情報：%s" % places[o]["detail"] if o in places else "") for o in orgs]
+        names = s.execute_read(ap.provider_names, rid)  # 原文の名前と、職員が打った呼び名（正典 v0.15）
+        out[rid].append("  根拠 %s の書面に書かれた名前：%s%s" % (rid, names["nameInDocument"] or ap.NAME_NOT_HELD,
+                                                         "／職員が打った呼び名：%s" % names["searchedName"] if names["searchedName"] else ""))
+    return out
 
 
 def _list(d, code=None, resource_driver=None, open_resource=None):
@@ -193,6 +203,11 @@ def _list(d, code=None, resource_driver=None, open_resource=None):
             line += "  続柄 %s" % ("、".join("%s・%s" % (_relation_name(x["kind"]), x["status"]) for x in r.get("relations") or []) or "無い")
         for o in r.get("providerOrgs") or []:  # 他の機関の書面の記録：職員が選んだ提供元
             line += "  提供元 %s" % ("%s・%s" % (_place(places, o), places[o]["detail"]) if o in places else "名前を引けない（%s）" % o)
+        if r.get("providerOrgs"):  # 原文の名前と、職員が打った呼び名（正典 v0.15）。項目の無い古い線は「記録なし」
+            names = (r.get("providerNames") or [{}])[0]
+            line += "  原文の名前「%s」" % names["nameInDocument"] if names.get("nameInDocument") else "  %s" % ap.NAME_NOT_HELD
+            if names.get("searchedName"):
+                line += "  呼び名「%s」" % names["searchedName"]
         print(line + "  " + _snippet(r))
     if not code and any(not r["codes"] for r in rows):
         print(DASH)

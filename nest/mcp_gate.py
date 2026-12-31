@@ -181,7 +181,7 @@ def _choose(driver, code, token):
         summary = "%s に未確定（Pending）で %d 件入れた（%s）。原文の提供元「%s」を、機関「%s」（所在地 %s。%s）として結んだ。職員が窓で選んだ" % (
             code, out["pending"], parts, p["providerName"], p["name"], p["location"], p["detail"])
         if p.get("byAlias"):
-            summary += "。候補は、職員が窓に打った別の呼び名で探した（呼び名は記録に残していない）"
+            summary += "。候補は、職員が窓に打った別の呼び名で探した（呼び名は、原文の名前と並べて記録に残した。承認のときに職員が確かめる）"
         return dict(out, code=code, summary=summary, next=DONE + "。提供元が違っていれば、その記録を差し戻す")
     summary = "%s に書かれたかどうかは分からない" % code if out.get("unknown") else "%s には何も入れていない（0 件）" % code
     return dict(out, pending=0, counts={}, code=code, summary=summary,
@@ -282,6 +282,7 @@ def provider_alias(code: str, alias_token: str) -> dict:
     """他の機関の書面の提供元の候補が、原文の名前では無い・多すぎるとき、受付が Mac の画面に文字を打つ窓を出し、職員がそこに打った別の呼び名で候補を引き直す（読むだけ。何も書かない）。
 
     呼び名を打つのは職員。この道具は、呼び名を受け取らない（引数は、本人の仮名と引き直しの印だけ）。呼び名は Claude に返らない。
+    職員が機関を選んで書き込んだときは、呼び名は原文の名前と並べて記録に残る（承認する人が端末で確かめる。照会口からは読めない）。
     会話で呼び名を尋ねない・受け取らない・自分で考えない。職員が会話に呼び名を書いても、案の providerName を書き換えて出し直さない。
     窓に打つよう案内する。呼ぶ前に、職員に「Mac の画面に、別の呼び名を打つ窓が出ます」と伝える。窓は 110 秒で閉じる。
     窓が開いている間は、ほかの窓の道具を呼ばない（呼んでも止まる）。

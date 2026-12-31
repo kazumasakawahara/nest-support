@@ -22,7 +22,7 @@ QUOTE = "ハナの右上腕に、指の形に見えるあざ（2か所）を送�
 def _proposal(**over):
     p = {"documentKind": "ProvisionDocument", "providerName": "デイサービス事業所", "clientId": CLIENT,
          "facts": [{"quote": QUOTE, "recordKind": "Document", "certainty": "Hearsay", "providerCertainty": "Confirmed",
-                    "informantKind": "Agency"}]}
+                    "informantKind": "DocumentOnly"}]}
     p.update(over)
     return p
 
