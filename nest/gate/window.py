@@ -9,6 +9,9 @@
 - 窓が開いている間は、二つ目の窓を出さない（busy）。受付が終わるとき（shutdown）は、開いている窓を閉じ、その後は出さない
 - 窓を出せないとき（Mac でない・osascript が無い・失敗した）は、理由を返す。理由に、窓に出した文字を入れない
 - 試験の中（pytest）では、本物の窓を出さない。偽の窓（spawn）を渡す
+- 文字を打つ窓（ask_text。E-2。2026-12-31 河原さん。台帳 G-154）：職員が一行を打つ。既定のボタンを指定しない
+  （日本語の変換を確定した後の Return で、打った文字ごと閉じるのを防ぐ）。「やめる」は cancel button。打たれた文字は、
+  呼んだ側に返すだけで、理由の文にも記録にも入れない。同じ鍵（同時に一つ）・同じ締め切り・同じ部品（_real）を通す
 """
 import os
 import re
@@ -44,6 +47,15 @@ activate
 end try
 set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 3 of argv, item 4 of argv} default button 1 cancel button 1 with icon caution
 if button returned of answer is (item 4 of argv) then return "WRITE"
+return "CANCEL"
+end run"""
+
+INPUT_SCRIPT = """on run argv
+try
+activate
+end try
+set answer to display dialog (item 2 of argv) with title (item 1 of argv) default answer "" buttons {item 3 of argv, item 4 of argv} cancel button 1
+if button returned of answer is (item 4 of argv) then return "TEXT:" & (text returned of answer)
 return "CANCEL"
 end run"""
 
@@ -159,6 +171,29 @@ def ask(title, prompt, rows, confirm_text, write_button, deadline, clock=None, s
             kind, out = _show(spawn, [OSASCRIPT, "-e", CONFIRM_SCRIPT, title, text, CANCEL, write_button], deadline, clock)
             if kind == "done":
                 return {"kind": "chosen", "index": index} if out == "WRITE" else {"kind": "declined"}
+        if kind == "cancel":
+            return {"kind": "declined"}
+        if kind == "unavailable":
+            return {"kind": "unavailable", "reason": out}
+        return {"kind": kind}
+    finally:
+        _OPEN.release()
+
+
+def ask_text(title, prompt, button, deadline, clock=None, spawn=None):
+    """文字を打つ窓を一つ出し、職員が打った一行を受ける。deadline は clock の時刻。
+    返り値 {"kind": typed｜declined｜timeout｜busy｜closed｜unavailable, "text"?, "reason"?}。理由に、打たれた文字を入れない。"""
+    if not _OPEN.acquire(blocking=False):
+        return {"kind": "busy"}
+    try:
+        spawn, clock = spawn or _real, clock or now
+        kind, out = _show(spawn, [OSASCRIPT, "-e", INPUT_SCRIPT, title, prompt, CANCEL, button], deadline, clock)
+        if kind == "done":
+            if out == "CANCEL":
+                return {"kind": "declined"}
+            if not out.startswith("TEXT:"):
+                return {"kind": "unavailable", "reason": "窓の返事を読めない"}
+            return {"kind": "typed", "text": out[len("TEXT:"):]}
         if kind == "cancel":
             return {"kind": "declined"}
         if kind == "unavailable":

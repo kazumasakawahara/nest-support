@@ -1,7 +1,9 @@
 """書き込み受付の MCP（ADR-002 D1・D2・D6。段階 L の L-1 の最初の一つ）。新しい個人の側（127.0.0.1:37687）にだけつなぐ。
 
 - 照会口（nest/mcp_personal.py）とは別のプロセス。照会口に書く道具を足さない
-- 道具は submit_proposal・link_organization・organization_candidates・choose_provider（承認・差し戻しは L-2 で足す。それまでは scripts/review_proposals.py）
+- provider_alias（E-2。2026-12-31 河原さん。台帳 G-154）：書面の提供元の候補が、原文の名前では無い・多すぎるとき、受付が Mac に
+  文字を打つ窓を出し、職員がそこに別の呼び名を打つ。道具は呼び名を引数で受けず、返事・理由・注意・次にすることのどこにも呼び名を入れない
+- 道具は submit_proposal・link_organization・organization_candidates・choose_provider・provider_alias（承認・差し戻しは L-2 で足す。それまでは scripts/review_proposals.py）
 - choose_provider・link_organization：機関を選ぶのは職員で、受付が Mac の画面に出す窓で行う（案 B。2026-12-31 河原さん。台帳 G-142・G-148。
   nest/gate/window.py）。道具は、選んだ機関を引数で受けない（候補の印だけ）。submit_proposal・organization_candidates は、候補の数と
   候補の印を返し、候補の中身を Claude に返さない。窓は、一覧と確かめを合わせて 110 秒で閉じ、書き込みは 10 秒まで。
@@ -42,6 +44,20 @@ CHOOSE_PROVIDER = ("書面は何も書いていない。候補の数（candidate
                    "職員に「Mac の画面に、提供元の機関を選ぶ窓が出ます」と伝えてから、choose_provider を呼ぶ。"
                    "選ぶのは職員で、受付が出す窓で行う。自分で選ばない・候補を言い当てようとしない。"
                    + WINDOW + "。印は一度だけ、%d 秒だけ有効。" % provider_choice.VALID_SECONDS + CUT_OFF)
+ALIAS = ("書面は何も書いていない。原文の提供元の名前では、候補を示せなかった。引き直しの印（providerAlias の aliasToken）が返る。"
+         "職員に、理由（errors）と、「Mac の画面に、別の呼び名を打つ窓が出ます。別の呼び名を知っていれば、そこに打ってください」と伝えてから、"
+         "provider_alias を呼ぶ。呼び名は、職員が窓に打つ。会話では呼び名を尋ねない・受け取らない・自分で考えない。"
+         "職員が会話に呼び名を書いても、案の providerName を書き換えて出し直さない（providerName は、原文に書かれた名前のまま）。"
+         "窓に打つよう案内する。職員が別の呼び名を知らないと言ったら、provider_alias を呼ばず、資源の側にその機関があるかを管理者に確かめてもらう。"
+         "窓は %d 秒で閉じる。印は一度だけ、%d 秒だけ有効" % (window.WINDOW_SECONDS, provider_choice.VALID_SECONDS))
+ALIAS_FOUND = ("書面は何も書いていない。職員が窓に打った呼び名で、候補が見つかった。候補の数（candidateCount）と候補の印（choiceToken）だけが返る。"
+               "呼び名も候補の中身も返らない（尋ねない・言い当てようとしない）。"
+               "職員に「Mac の画面に、提供元の機関を選ぶ窓が出ます」と伝えてから、choose_provider を呼ぶ。選ぶのは職員で、受付が出す窓で行う。"
+               + WINDOW + "。印は一度だけ、%d 秒だけ有効。" % provider_choice.VALID_SECONDS + CUT_OFF)
+ALIAS_AGAIN = ("何も書いていない。引き直しの印は使い切った。職員に理由（errors）をそのまま伝える。職員がもう一度試すと言ったら、"
+               "submit_proposal からやり直す（案の providerName は原文の名前のまま。書き換えて出し直さない。会話で呼び名を尋ねない）")
+ALIAS_NO_WINDOW = ("何も書いていない。この Mac では窓を出せない。会話で呼び名を受ける形に戻さない。"
+                   "職員に理由（errors）を伝え、管理者に確かめてもらう")
 NO_PROVIDER = "何も書いていない。候補を作らない・似た名前で代えない。職員に伝え、資源の側にその機関があるかを管理者に確かめてもらう"
 TWINS = ("何も書いていない。候補は、名前も所在地も見分ける情報も同じで見分けられない。見分けられないことを職員に伝える。"
          "どれかに決めない。管理者に資源の側を確かめてもらう")
@@ -86,7 +102,7 @@ def _submit(driver, code, original, proposal_, resource_driver=None):
     if isinstance(proposal_, dict) and proposal_.get("documentKind") == "ProvisionDocument":  # 書面：候補と印を返すだけ（L-ウ）
         out = provider_choice.offer(driver, resource_driver, staff_id(), code, original, proposal_)
         choice = out.get("providerChoice")
-        nxt = (CHOOSE_PROVIDER if choice and choice["choiceToken"] else TWINS if choice
+        nxt = (CHOOSE_PROVIDER if choice and choice["choiceToken"] else TWINS if choice else ALIAS if out.get("providerAlias")
                else NO_PROVIDER if out["stage"] == "choice" else DUPLICATE if out["stage"] == "duplicate" else AGAIN)
         return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=nxt)
     out = proposal.submit(driver, staff_id(), code, original, proposal_, resource_driver=resource_driver)
@@ -141,6 +157,21 @@ def _link(driver, resource_driver, code, involvement_id, token):
     return dict(out, code=code, summary=summary, next=_after_window(out, LINK_AGAIN))
 
 
+def _alias(driver, resource_driver, code, token):
+    mcp_guard.require_personal_allowed(driver)
+    out = provider_choice.alias(driver, resource_driver, staff_id(), code, token)
+    found = out.get("providerChoice")
+    if found and found["choiceToken"]:
+        nxt = ALIAS_FOUND
+    elif found:
+        nxt = TWINS
+    elif out.get("stage") == "duplicate":
+        nxt = DUPLICATE
+    else:
+        nxt = {"busy": BUSY, "unavailable": ALIAS_NO_WINDOW}.get(out.get("window"), ALIAS_AGAIN)
+    return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=nxt)
+
+
 def _choose(driver, code, token):
     mcp_guard.require_personal_allowed(driver)
     out = provider_choice.confirm(driver, staff_id(), code, token)
@@ -149,6 +180,8 @@ def _choose(driver, code, token):
         p = out["provider"]
         summary = "%s に未確定（Pending）で %d 件入れた（%s）。原文の提供元「%s」を、機関「%s」（所在地 %s。%s）として結んだ。職員が窓で選んだ" % (
             code, out["pending"], parts, p["providerName"], p["name"], p["location"], p["detail"])
+        if p.get("byAlias"):
+            summary += "。候補は、職員が窓に打った別の呼び名で探した（呼び名は記録に残していない）"
         return dict(out, code=code, summary=summary, next=DONE + "。提供元が違っていれば、その記録を差し戻す")
     summary = "%s に書かれたかどうかは分からない" % code if out.get("unknown") else "%s には何も入れていない（0 件）" % code
     return dict(out, pending=0, counts={}, code=code, summary=summary,
@@ -170,6 +203,9 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     他の機関の書面（documentKind が ProvisionDocument）は、ここでは書かない。providerChoice（原文の提供元の名前・候補の数・
     候補の印）が返る。候補の中身は返らない。next のとおりに、窓が出ることを職員に伝えてから choose_provider を呼ぶ。
     選ぶのは職員で、受付が Mac に出す窓で行う。候補が無いときは、書かずに止まる。
+    候補が無いとき・多すぎて全部を示せないときは、providerAlias（原文の提供元の名前・引き直しの印）が返る。next のとおりに、
+    別の呼び名を打つ窓が出ることを職員に伝えてから provider_alias を呼ぶ。呼び名は職員が窓に打つ。会話で呼び名を尋ねない・受け取らない。
+    職員が会話に呼び名を書いても、案の providerName を書き換えて出し直さない（providerName は原文に書かれた名前のまま）。
     関わりの機関（orgChoices）も同じで、候補の数と印だけが返る。link_organization を呼ぶと、窓が出る。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
@@ -239,6 +275,25 @@ def choose_provider(code: str, choice_token: str) -> dict:
     connections.probe("personal")
     with connections.driver("personal") as d:
         return _choose(d, code, choice_token)
+
+
+@server.tool()
+def provider_alias(code: str, alias_token: str) -> dict:
+    """他の機関の書面の提供元の候補が、原文の名前では無い・多すぎるとき、受付が Mac の画面に文字を打つ窓を出し、職員がそこに打った別の呼び名で候補を引き直す（読むだけ。何も書かない）。
+
+    呼び名を打つのは職員。この道具は、呼び名を受け取らない（引数は、本人の仮名と引き直しの印だけ）。呼び名は Claude に返らない。
+    会話で呼び名を尋ねない・受け取らない・自分で考えない。職員が会話に呼び名を書いても、案の providerName を書き換えて出し直さない。
+    窓に打つよう案内する。呼ぶ前に、職員に「Mac の画面に、別の呼び名を打つ窓が出ます」と伝える。窓は 110 秒で閉じる。
+    窓が開いている間は、ほかの窓の道具を呼ばない（呼んでも止まる）。
+    alias_token は submit_proposal が返した引き直しの印（providerAlias の aliasToken。一度だけ、短い時間だけ有効）。
+    候補が見つかれば、providerChoice（原文の提供元の名前・候補の数・候補の印）が返る。候補の中身は返らない。next のとおりに、
+    窓が出ることを職員に伝えてから choose_provider を呼ぶ。窓には、原文の名前と職員が打った呼び名の両方が出る。
+    呼び名が使えないとき（空・短すぎる・長すぎる・見えない文字・原文の名前と同じ）は、候補を引かずに止まり、どれで止まったか（alias）だけが返る。
+    「やめる」・時間切れ・窓を出せないとき・呼び名でも候補が無いときも、何も書かない。errors をそのまま職員に伝え、next のとおりにする。"""
+    from nest import connections, resource_target
+    connections.probe("personal")
+    with connections.driver("personal") as d, resource_target.driver(d) as r:
+        return _alias(d, r, code, alias_token)
 
 
 def _run():

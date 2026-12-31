@@ -12,6 +12,7 @@
 
 """
 import threading
+from pathlib import Path
 
 import pytest
 from neo4j.exceptions import ServiceUnavailable
@@ -20,6 +21,7 @@ from nest.gate import org_link
 from nest.gate import write as gw
 
 STAFF = "STF-01AAAAAAAAAAAAAAAAAAAAAAAA"
+REPO = Path(__file__).resolve().parent.parent
 REQ = org_link.link_request(STAFF, "INV-01DDDDDDDDDDDDDDDDDDDDDDDD", "ORG-01HPPPPPPPPPPPPPPPPPPPPPP1", "req-test-time-limit")
 
 
@@ -168,7 +170,8 @@ def pick(n):
 def world(monkeypatch):
     """偽の接続・偽のゲート・偽の窓。sent はゲートに届いた依頼、screen は窓、t は窓の時計"""
     state = {"sent": [], "limits": [], "personal": Personal(), "resource": Resource(), "found": [C1, C2], "truncated": False,
-             "facts": dict(FACTS, quotes=["通っている「つばさ」の生活支援員から電話で聞き取った。"]), "t": 0.0, "gate": None}
+             "facts": dict(FACTS, quotes=["通っている「つばさ」の生活支援員から電話で聞き取った。"]), "t": 0.0, "gate": None,
+             "asked": [], "by_name": None, "truncated_names": set(), "search_error": None}
 
     def fake_submit(req, driver, **kw):
         state["limits"].append(kw.get("time_limit"))
@@ -185,8 +188,14 @@ def world(monkeypatch):
     screen()
     monkeypatch.setattr(connections, "driver", lambda side: state[side])
     monkeypatch.setattr(gw, "submit", fake_submit)
-    monkeypatch.setattr(org_candidates, "for_involvement",
-                        lambda driver, name, **kw: {"query": name, "candidates": list(state["found"]), "truncated": state["truncated"]})
+    def fake_candidates(driver, name, **kw):  # by_name があれば、名前ごとの候補（E-2）。asked は、引いた名前の並び
+        state["asked"].append(name)
+        if state["search_error"]:
+            raise state["search_error"]
+        found = state["by_name"].get(name, state["found"]) if state["by_name"] is not None else state["found"]
+        cut = state["truncated_names"]
+        return {"query": name, "candidates": list(found), "truncated": state["truncated"] or name in cut}
+    monkeypatch.setattr(org_candidates, "for_involvement", fake_candidates)
     monkeypatch.setattr(mcp_gate.org_link, "_facts", lambda driver, code, inv: state["facts"])
     monkeypatch.setattr(window, "now", lambda: state["t"])
     monkeypatch.setattr(window, "POLL_SECONDS", 0)
@@ -194,6 +203,7 @@ def world(monkeypatch):
     monkeypatch.delenv("NEST_RESOURCE_TARGET", raising=False)
     monkeypatch.setattr(egress, "authorize", lambda row: (_ for _ in ()).throw(egress.EgressDenied("記録が無い（試験）")))
     provider_choice.STORE.clear()
+    provider_choice.ALIAS_STORE.clear()
     mcp_gate.org_link.STORE.clear()
     return state
 
@@ -217,8 +227,8 @@ def test_the_tools_do_not_take_the_chosen_organization():
     assert list(inspect.signature(mcp_gate.choose_provider).parameters) == ["code", "choice_token"]
     assert list(inspect.signature(mcp_gate.link_organization).parameters) == ["code", "involvement_id", "choice_token"]
     tools = [n for n, f in inspect.getmembers(mcp_gate, inspect.isfunction) if f.__module__ == mcp_gate.__name__ and not n.startswith("_")]
-    assert sorted(tools) == ["choose_provider", "link_organization", "organization_candidates", "staff_id", "submit_proposal"], \
-        "道具は増やさない（choice_result は作らない）"
+    assert sorted(tools) == ["choose_provider", "link_organization", "organization_candidates", "provider_alias", "staff_id",
+                             "submit_proposal"], "choice_result は作らない。足したのは provider_alias だけ（E-2。台帳 G-154）"
 
 
 @pytest.mark.parametrize("tool", ["choose_provider", "link_organization"])
@@ -504,3 +514,271 @@ def test_the_words_for_two_gates_say_what_to_do_and_name_no_one():
     token = store.issue({"code": CODE}, 0.0)
     entry, reason = store.take(token, choice.VALID_SECONDS + 1.0)  # この組が出した印で、時間が過ぎただけ
     assert entry is None and "有効な時間" in reason and choice.TWO_GATES not in reason, "時間切れは、二組のせいではない"
+
+
+# ---- E-2：別の呼び名を、職員が受付の窓に打って候補を引き直す（2026-12-31 河原さん。台帳 G-154）----
+# 呼び名は Claude を通らない。道具の引数に呼び名は無く、返事・理由・注意・次にすることのどこにも出ない
+
+ALIAS = "しらさぎ区役所 生活保護担当"
+DOC_NAME = "架空市しらさぎ区 保護課"
+
+
+def typed(text):
+    return (0, "TEXT:%s\n" % text, "")
+
+
+def _doc(name=DOC_NAME):
+    """B-3 の書面の、提供元の名前だけを替えたもの（架空）"""
+    return _b3().replace(NAME, name)
+
+
+def alias_token(world, names=None, cut=()):
+    """原文の名前では候補が無い（cut にあれば、多すぎる）書面を出し、引き直しの印を受ける"""
+    world["by_name"] = {DOC_NAME: [], ALIAS: [C1, C2]} if names is None else names
+    world["truncated_names"] = set(cut)
+    is_error, text, out = call("submit_proposal", {"code": CODE, "original": _doc(), "proposal": _proposal(providerName=DOC_NAME)})
+    assert not is_error and not out["ok"] and out["stage"] == "choice" and world["sent"] == []
+    return (out.get("providerAlias") or {}).get("aliasToken"), text, out
+
+
+def no_alias(text):
+    for word in (ALIAS, "しらさぎ区役所", "生活保護担当"):
+        assert word not in text, "打たれた呼び名を、Claude への返事に入れない：" + word
+
+
+def test_the_alias_tool_takes_only_the_code_and_the_token():
+    assert list(inspect.signature(mcp_gate.provider_alias).parameters) == ["code", "alias_token"], "呼び名を受ける引数が無い"
+    assert list(inspect.signature(mcp_gate.submit_proposal).parameters) == ["code", "original", "proposal"], "メモや呼び名の引数を足さない"
+    doc = mcp_gate.provider_alias.__doc__
+    for word in ("窓", "職員", "110 秒", "呼び名を尋ねない", "受け取らない", "考えない", "providerName を書き換えて出し直さない", "返らない"):
+        assert word in doc, word
+    assert "providerName を書き換えて出し直さない" in mcp_gate.submit_proposal.__doc__
+
+
+def test_no_candidates_gives_a_token_for_typing_another_name(world):
+    token, text, out = alias_token(world)
+    assert isinstance(token, str) and len(token) >= 20 and "providerChoice" not in out
+    assert out["providerAlias"] == {"providerName": DOC_NAME, "aliasToken": token, "validSeconds": out["providerAlias"]["validSeconds"]}
+    assert 0 < out["providerAlias"]["validSeconds"] <= 600
+    assert any("候補が無い" in e for e in out["errors"]) and "何も入れていない" in out["summary"]
+    for word in ("provider_alias", "窓", "尋ねない", "書き換えて出し直さない"):
+        assert word in out["next"], word
+    assert world["screen"].calls == [] and world["asked"] == [DOC_NAME], "案を出しただけでは窓を出さない"
+
+
+def test_too_many_candidates_also_gives_the_token(world):
+    token, text, out = alias_token(world, names={DOC_NAME: [C1, C2], ALIAS: [C1, C2]}, cut=(DOC_NAME,))
+    assert token and "providerChoice" not in out and any("候補が多く" in e for e in out["errors"])
+    assert "provider_alias" in out["next"]
+
+
+def test_candidates_that_can_be_shown_give_no_alias_token(world):
+    _, _, out = document_token(world)
+    assert "providerAlias" not in out, "候補が出ているときは、今のまま窓で選ぶ"
+    world["found"] = [C1, dict(C1, orgId=C2["orgId"])]
+    is_error, text, out = call("submit_proposal", {"code": CODE, "original": _b3(), "proposal": _proposal()})
+    assert out["providerChoice"]["choiceToken"] is None and "providerAlias" not in out, "どれも見分けられないときも、今のまま"
+
+
+def test_the_typed_name_finds_the_candidates_and_never_reaches_claude(world):
+    token, _, _ = alias_token(world)
+    screen = world["set_screen"](typed(ALIAS))
+    is_error, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert not is_error and not out["ok"] and out["stage"] == "choice" and world["sent"] == []
+    assert world["asked"] == [DOC_NAME, ALIAS], "打たれた呼び名で引いた"
+    ch = out["providerChoice"]
+    assert ch["providerName"] == DOC_NAME and ch["candidateCount"] == 2 and ch["byAlias"] is True
+    assert isinstance(ch["choiceToken"], str) and ch["choiceToken"] != token and "candidates" not in ch
+    no_alias(text)
+    for word in SECRET_WORDS + (C1["name"], LOC1):
+        assert word not in text
+    assert "choose_provider" in out["next"] and "窓" in out["next"]
+    (argv,) = screen.calls
+    assert argv[:3] == [window.OSASCRIPT, "-e", window.INPUT_SCRIPT] and argv[5:] == [window.CANCEL, provider_choice.SEARCH_BUTTON]
+    assert CODE in argv[4] and DOC_NAME in argv[4] and "呼び名" in argv[4]
+
+
+def test_choosing_after_the_typed_name_writes_and_both_windows_show_both_names(world):
+    token, _, _ = alias_token(world)
+    world["set_screen"](typed(ALIAS))
+    _, _, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    screen = world["set_screen"](pick(1), WRITE)
+    is_error, text, out = call("choose_provider", {"code": CODE, "choice_token": out["providerChoice"]["choiceToken"]})
+    assert not is_error and out["ok"] and out["pending"] == 2 and len(world["sent"]) == 1, "書き込みが終わるところまで"
+    assert world["limits"] == [window.WRITE_SECONDS]
+    assert DOC_NAME in screen.calls[0][4] and ALIAS in screen.calls[0][4], "一覧の窓に、原文の名前と呼び名"
+    assert DOC_NAME in screen.calls[1][4] and ALIAS in screen.calls[1][4], "確かめの窓にも、両方"
+    assert "職員が打った呼び名" in screen.calls[1][4]
+    assert out["provider"]["providerName"] == DOC_NAME and "呼び名で探した" in out["summary"]
+    assert ALIAS not in text.replace(C1["name"], ""), "選ばれた機関の名前（公開の情報）のほかに、呼び名は出ない"
+    record = [n for n in world["sent"][0]["nodes"] if n["label"] == "Record"][0]
+    assert ALIAS not in json.dumps(record, ensure_ascii=False).replace(C1["name"], ""), "呼び名は DB に残さない（正典に置き場所が無い）"
+
+
+def test_a_document_found_by_its_own_name_shows_no_alias_line(world):
+    token, _, _ = document_token(world)
+    screen = world["set_screen"](pick(1), WRITE)
+    _, _, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert out["ok"] and "呼び名" not in screen.calls[0][4] and "呼び名" not in screen.calls[1][4] and "呼び名で探した" not in out["summary"]
+
+
+SAME = "架空市　しらさぎ区　保護課"  # 空白と全角半角だけが違う
+BAD = [("", "empty"), ("   ", "empty"), ("γ", "short"), (DOC_NAME, "same"), (SAME, "same"), ("ｶｸｳ" * 30, "long"),
+       ("呼び\u200b名のなまえ", "chars"), ("呼び\x07名のなまえ", "chars")]
+
+
+@pytest.mark.parametrize("text_in,kind", BAD, ids=[k + str(n) for n, (_, k) in enumerate(BAD)])
+def test_a_name_that_cannot_be_used_is_not_searched_and_is_not_returned(world, text_in, kind):
+    token, _, _ = alias_token(world)
+    world["set_screen"](typed(text_in))
+    is_error, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert not is_error and not out["ok"] and out["stage"] == "alias" and out["alias"] == kind
+    assert world["asked"] == [DOC_NAME] and world["sent"] == [], "引かずに止まる"
+    assert "providerChoice" not in out and "何も入れていない" in out["summary"] and "submit_proposal" in out["next"]
+    if text_in.strip() and kind != "same":
+        assert text_in not in text, "打たれた字は返さない"
+    assert text.count(DOC_NAME) <= 3 and SAME not in text
+    _, _, again = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert not again["ok"] and world["asked"] == [DOC_NAME], "引き直しの印は一度だけ"
+
+
+@pytest.mark.parametrize("names,cut,word", [({DOC_NAME: [], ALIAS: []}, (), "候補が無い"),
+                                            ({DOC_NAME: [], ALIAS: [C1, C2]}, (ALIAS,), "候補が多く"),
+                                            ({DOC_NAME: [], ALIAS: [C1, dict(C1, orgId=C2["orgId"])]}, (), "見分けられない")],
+                         ids=["呼び名でも無い", "呼び名でも多すぎる", "どれも見分けられない"])
+def test_a_typed_name_that_gives_nothing_to_choose_stops_without_a_choice_token(world, names, cut, word):
+    token, _, _ = alias_token(world, names=names)
+    world["truncated_names"] = set(cut)
+    world["set_screen"](typed(ALIAS))
+    is_error, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert not is_error and not out["ok"] and world["sent"] == [] and word in text
+    assert not (out.get("providerChoice") or {}).get("choiceToken") and "providerAlias" not in out
+    no_alias(text)
+    assert provider_choice.STORE == {} and "choose_provider" not in out["next"]
+
+
+@pytest.mark.parametrize("reply,kind", [(CANCEL_DIALOG, "declined"), (None, "timeout"), (FileNotFoundError("osascript"), "unavailable")],
+                         ids=["やめる", "時間切れ", "窓を出せない"])
+def test_not_typing_searches_nothing_and_writes_nothing(world, reply, kind):
+    token, _, _ = alias_token(world)
+    screen = world["set_screen"](reply)
+    ticks = {"n": 0}
+
+    def clock():
+        ticks["n"] += 1
+        return 0.0 if ticks["n"] < 4 else 200.0
+    if kind == "timeout":
+        window.now = clock  # world の monkeypatch が元に戻す
+    is_error, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert not is_error and not out["ok"] and out["stage"] == "window" and out["window"] == kind
+    assert world["asked"] == [DOC_NAME] and world["sent"] == [] and "何も書いていない" in text
+    if kind == "timeout":
+        assert screen.procs[-1].killed
+    if kind == "unavailable":
+        assert "会話で" in out["next"] and "管理者" in text
+
+
+def test_the_alias_window_is_refused_while_one_is_open_and_the_token_is_kept(world):
+    token, _, _ = alias_token(world)
+    world["set_screen"](typed(ALIAS))
+    assert window._OPEN.acquire(blocking=False)
+    try:
+        _, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+        assert not out["ok"] and out["window"] == "busy" and world["screen"].calls == [] and "別の窓が開いている" in text
+    finally:
+        window._OPEN.release()
+    _, _, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert out["providerChoice"]["choiceToken"], "一つ目が閉じた後は、同じ印で出せる"
+
+
+def test_the_two_kinds_of_token_do_not_stand_in_for_each_other(world):
+    choice_token, _, _ = document_token(world)
+    screen = world["set_screen"](typed(ALIAS), pick(1), WRITE)
+    _, text, out = call("provider_alias", {"code": CODE, "alias_token": choice_token})
+    assert not out["ok"] and screen.calls == [] and choice.MISSING in text and choice.TWO_GATES in text
+    token, _, _ = alias_token(world)
+    _, text, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert not out["ok"] and screen.calls == [] and world["sent"] == [] and choice.MISSING in text
+    _, _, out = call("provider_alias", {"code": "C-YYYYYY", "alias_token": token})
+    assert not out["ok"] and screen.calls == [], "別の本人の印では、窓を出さない"
+
+
+@pytest.mark.parametrize("error", [RuntimeError("知らない誤り：%s" % ALIAS), ValueError("名前「%s」は引けない" % ALIAS),
+                                   KeyError(ALIAS)], ids=["知らない例外", "引けない名前", "別の例外"])
+def test_an_error_while_searching_does_not_carry_the_typed_name(world, error):
+    token, _, _ = alias_token(world)
+    world["set_screen"](typed(ALIAS))
+    world["search_error"] = error
+    is_error, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    no_alias(text)
+    assert world["sent"] == []
+    if isinstance(error, ValueError):
+        assert not is_error and not out["ok"] and out["alias"] == "unusable"
+    else:
+        assert is_error and text.strip() == "Error executing tool provider_alias", "知らない例外の文は、外に出さない"
+
+
+def _by_alias(world):
+    token, _, _ = alias_token(world)
+    world["set_screen"](typed(ALIAS))
+    _, _, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    return out["providerChoice"]["choiceToken"]
+
+
+def test_a_choice_by_alias_made_after_the_time_is_not_written(world):
+    token = _by_alias(world)
+    world["set_screen"](pick(1), WRITE)
+    ticks = {"n": 0}
+
+    def clock():
+        ticks["n"] += 1
+        return 0.0 if ticks["n"] == 1 else 100.0 if len(world["screen"].replies) else 111.0
+    window.now = clock
+    _, text, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert not out["ok"] and out["window"] == "timeout" and world["sent"] == [] and "時間切れ" in text
+    no_alias(text)
+
+
+def test_a_choice_by_alias_is_refused_while_a_window_is_open_and_the_token_is_kept(world):
+    token = _by_alias(world)
+    world["set_screen"](pick(1), WRITE)
+    assert window._OPEN.acquire(blocking=False)
+    try:
+        _, _, out = call("choose_provider", {"code": CODE, "choice_token": token})
+        assert not out["ok"] and out["window"] == "busy" and world["sent"] == []
+    finally:
+        window._OPEN.release()
+    _, _, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert out["ok"] and len(world["sent"]) == 1
+
+
+@pytest.mark.parametrize("when", ["窓の前", "窓の間"])
+def test_a_choice_by_alias_stops_when_the_same_quote_is_already_in(world, monkeypatch, when):
+    """書く直前の点検（同じ書面の同じ引用）は、呼び名で引いた印でも同じように働く"""
+    token = _by_alias(world)
+    screen = world["set_screen"](pick(1), WRITE)
+    seen = {"n": 0}
+
+    def same(driver, client_id, original, proposal):
+        seen["n"] += 1
+        hit = when == "窓の前" or seen["n"] >= 2
+        return (["同じ書面の、同じ引用の記録がすでに入っている。何も書いていない"], []) if hit else ([], [])
+    monkeypatch.setattr(provider_choice, "same_document", same)
+    _, text, out = call("choose_provider", {"code": CODE, "choice_token": token})
+    assert not out["ok"] and out["stage"] == "duplicate" and world["sent"] == []
+    assert len(screen.calls) == (0 if when == "窓の前" else 2)
+    no_alias(text)
+
+
+def test_the_alias_step_also_stops_when_the_same_quote_is_already_in(world, monkeypatch):
+    token, _, _ = alias_token(world)
+    screen = world["set_screen"](typed(ALIAS))
+    monkeypatch.setattr(provider_choice, "same_document", lambda *a: (["同じ書面の、同じ引用の記録がすでに入っている。何も書いていない"], []))
+    _, text, out = call("provider_alias", {"code": CODE, "alias_token": token})
+    assert not out["ok"] and out["stage"] == "duplicate" and screen.calls == [] and world["asked"] == [DOC_NAME]
+
+
+def test_the_skill_tells_claude_not_to_take_or_make_another_name():
+    skill = (REPO / "claude-skills" / "narrative-extractor" / "SKILL.md").read_text(encoding="utf-8").replace("`", "")
+    for word in ("provider_alias", "呼び名を尋ねない", "providerName を書き換えて出し直さない", "窓に打って"):
+        assert word in skill, word

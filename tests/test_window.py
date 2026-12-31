@@ -279,3 +279,80 @@ def test_a_row_that_cannot_be_chosen_is_refused_without_the_confirm_window():
     screen = Screen(_pick(2))
     out = _ask(screen, confirm=lambda i: None if i == 1 else "確かめ")
     assert out == {"kind": "refused", "index": 1} and len(screen.calls) == 1
+
+
+# ---- 文字を打つ窓（E-2。2026-12-31 河原さん。台帳 G-154）----
+
+def _typed(text):
+    return (0, "TEXT:%s\n" % text, "")
+
+
+def _ask_text(screen, clock=lambda: 0.0, deadline=110.0, prompt="本人 C-ABCDEF"):
+    return window.ask_text("題", prompt, "この呼び名で探す", deadline, clock=clock, spawn=screen)
+
+
+def test_typing_and_pressing_the_search_button_gives_the_text():
+    screen = Screen(_typed("しらさぎ区役所 生活保護担当"))
+    assert _ask_text(screen) == {"kind": "typed", "text": "しらさぎ区役所 生活保護担当"}
+    assert len(screen.calls) == 1
+
+
+def test_the_text_window_takes_its_words_from_the_arguments_only():
+    screen = Screen(_typed("呼び名"))
+    _ask_text(screen, prompt=NASTY[2])
+    assert screen.calls[0] == [window.OSASCRIPT, "-e", window.INPUT_SCRIPT, "題", NASTY[2], window.CANCEL, "この呼び名で探す"]
+    script = window.INPUT_SCRIPT
+    assert script.startswith("on run argv") and "do shell script" not in script and "run script" not in script
+    assert "%" not in script and "{}" not in script.replace("{item", "").replace("argv}", ""), "文を組み立てる穴が無い"
+    for word in NASTY:
+        assert word not in script
+
+
+def test_the_text_window_has_no_default_button():
+    """日本語の変換を確定した後の Return で、打った文字ごと閉じるのを防ぐ（2026-12-31 河原さん）。既定のボタンを指定しない"""
+    assert "default button" not in window.INPUT_SCRIPT
+    assert "cancel button 1" in window.INPUT_SCRIPT and 'default answer ""' in window.INPUT_SCRIPT
+    assert "default button 1" in window.CONFIRM_SCRIPT, "確かめの窓の既定は、今のまま「やめる」"
+
+
+@pytest.mark.parametrize("reply", [CANCEL_DIALOG, (0, "CANCEL\n", "")])
+def test_stopping_at_the_text_window_gives_declined(reply):
+    assert _ask_text(Screen(reply)) == {"kind": "declined"}
+
+
+def test_the_text_window_closes_at_the_deadline():
+    now = {"t": 0.0}
+
+    def clock():
+        now["t"] += 30.0
+        return now["t"]
+    screen = Screen(None)
+    assert _ask_text(screen, clock=clock)["kind"] == "timeout" and screen.procs[-1].killed
+    late = Screen(_typed("呼び名"))
+    assert _ask_text(late, clock=lambda: 200.0)["kind"] == "timeout" and late.calls == []
+
+
+def test_the_text_window_is_not_opened_while_another_window_is_open():
+    inner = {}
+
+    class Nested(Screen):
+        def __call__(self, argv):
+            if not self.calls:
+                inner["out"] = _ask_text(Screen(_typed("呼び名")))
+            return super().__call__(argv)
+    assert _ask(Nested(_pick(1), WRITE))["kind"] == "chosen"
+    assert inner["out"] == {"kind": "busy"}
+
+
+@pytest.mark.parametrize("reply", [FileNotFoundError("osascript"), (1, "", "execution error: (-1743)\n"), (0, "読めない返事\n", "")])
+def test_a_text_window_that_cannot_be_shown_or_read_gives_unavailable(reply):
+    out = _ask_text(Screen(reply), prompt="架空の問い")
+    assert out["kind"] == "unavailable" and out["reason"] and "架空" not in out["reason"]
+    assert "読めない返事" not in out["reason"], "理由に、窓から返った文字を入れない"
+
+
+def test_the_text_window_goes_through_the_same_guard(_no_real_window):
+    """文字を打つ窓も、同じ部品（window._real）を通す。試験の見張り（tests/conftest.py）がそのまま効く"""
+    out = window.ask_text("題", "問い", "この呼び名で探す", 110.0, clock=lambda: 0.0)
+    assert out["kind"] == "unavailable" and "試験" in out["reason"] and _no_real_window.called == 1
+    _no_real_window.called = 0
