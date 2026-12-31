@@ -270,6 +270,8 @@ def test_the_mcp_tool_cannot_look_up_by_a_name_that_is_not_in_the_quote(monkeypa
     out = mcp_gate._link(None, None, CODE, INV, "印では無い文字")  # 2026-12-31：選んだ機関は引数で受けない（案 B）
     assert not out["ok"] and not sent, "印が無ければ結べない"
     assert screen.calls == [], "正しい印が無いときは、窓を一度も出さない"
+    from nest.gate import choice  # 2026-12-31 河原さん（台帳 G-152）：受付が二組動いていると起こりうることと、やり直し方を返す
+    assert any(choice.TWO_GATES in e and "organization_candidates で候補を引き直す" in e for e in out["errors"])
 
 
 def test_only_the_local_tool_reads_the_table():

@@ -10,6 +10,11 @@ import secrets
 from nest.gate import window
 
 VALID_SECONDS = 300
+MISSING = "候補の印が無いか、使用済み（印は一度だけ使える）"
+# 2026-12-31 河原さん（台帳 G-152）：Claude Desktop は受付を二組動かすことがある。控えは組ごとなので、印を出した組と別の組に
+# 届くと、その組には印が無い。使い切った印とは見分けられないので、同じ文で、起こりうることとやり直し方を伝える
+TWO_GATES = ("受付が二組動いていると、印を出した組と別の組に届いて、印が無いと出ることがある。何も書いていない。"
+             "やり直しても同じなら、管理者に知らせる")
 
 
 class Store(dict):
@@ -30,7 +35,7 @@ class Store(dict):
         entry = self.pop(token, None) if isinstance(token, str) else None
         self.sweep(now)
         if entry is None:
-            return None, "候補の印が無いか、使用済み（印は一度だけ使える）"
+            return None, MISSING + "。" + TWO_GATES
         if entry["expires"] < now:
             return None, "候補の印の有効な時間（%d 秒）を過ぎた" % VALID_SECONDS
         return entry, None
