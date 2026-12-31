@@ -156,6 +156,15 @@ def _provider_lines(s, target_id, resource_driver, open_resource=None):
     return lines + ["  原文の提供元と、選んだ機関が違っていれば差し戻す（reject）"]
 
 
+def _twin_lines(s, label, target_id):
+    """記録と同じ内容で、前に差し戻した記録の ID・日付・理由（2026-12-31 河原さん。台帳 G-146）。
+    理由の文は、受付（Claude Desktop）には返さず、承認する人がここ（端末）で見る。"""
+    if label != "Record":
+        return []
+    return ["  前に差し戻した同じ内容の記録：%s（差し戻した日 %s）理由：%s" % (t["id"], gw.day(t["at"]), t["reason"] or "―（書いていない）")
+            for t in s.execute_read(gw.rejected_twins, target_id)]
+
+
 def _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource=None):
     """事実の根拠の記録ごとに、提供元（職員が選んだ機関）の一行（2026-12-31 河原さん。台帳 G-143）。{recordId: [行]}。
     提供元の無い記録（自分の記録）と、対象の記録そのものには、何も足さない。"""
@@ -274,6 +283,7 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
             orgs += _relation_lines(s.execute_read(ap.relations, target_id))
         if label == "Record":
             orgs += _provider_lines(s, target_id, resource_driver, open_resource)
+        twins = _twin_lines(s, label, target_id)
         providers = _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource)
     node = dict(rows[0]["node"])
     print("%s  %s  状態 %s  由来 %s" % (target_id, label, node.get("status"), node.get("origin")))
@@ -285,6 +295,8 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
     for line in orgs:
         print(line)
     _print_quotes(quotes, target_id, providers)
+    for line in twins:
+        print(line)
     for r in rejected:
         _print_rejected(r)
     return 0
@@ -333,7 +345,10 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             print(line)
     with d.session(database="neo4j") as s:
         providers = _evidence_provider_lines(s, out["shown"], a.id, resource_driver, open_resource)
+        twins = _twin_lines(s, label, a.id)
     _print_quotes(out["shown"], a.id, providers)
+    for line in twins:
+        print(line)
     return 0
 
 

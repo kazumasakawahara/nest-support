@@ -37,7 +37,17 @@ AUDIT_QUERY = ("MATCH (t:%s {%s: $id}) MATCH (s:Staff {staffId: $actor}) "
 COMPARED = ("Pending", "Active")
 SAME_CONTENT = """MATCH (r:Record) WHERE r.sourceHash IN $hashes
 OPTIONAL MATCH (a:AuditLog {action: 'Reject'})-[:AUDIT_FOR]->(r)
-RETURN r.sourceHash AS h, r.recordId AS id, r.status AS status, a.at AS at, a.reason AS reason ORDER BY id, at"""
+RETURN r.sourceHash AS h, r.recordId AS id, r.status AS status, a.at AS at, a.reason IS NOT NULL AS hasReason ORDER BY id, at"""
+# 新しい記録と同じ内容で、前に差し戻した記録（ID・日時・理由の文）。読むだけ。理由の文は、承認する人が端末で見る（show と承認の出力）。
+# 受付（nest-gate）の返事には載せない（2026-12-31 河原さん。台帳 G-146）
+REJECTED_TWINS = """MATCH (n:Record {recordId: $id})
+MATCH (old:Record {sourceHash: n.sourceHash}) WHERE old <> n
+MATCH (a:AuditLog {action: 'Reject'})-[:AUDIT_FOR]->(old)
+RETURN old.recordId AS id, a.at AS at, a.reason AS reason ORDER BY at, id"""
+
+
+def rejected_twins(tx, record_id):
+    return [{"id": r["id"], "at": r["at"], "reason": r["reason"]} for r in tx.run(REJECTED_TWINS, id=record_id)]
 
 
 def _day(at):
@@ -48,11 +58,15 @@ def _day(at):
     return native.date().isoformat() if hasattr(native, "date") else str(native)[:10]
 
 
+day = _day
+
+
 def _inactive_twin(row):
     if row["at"] is None:  # 差し戻しの記録が無い（失効など）
         return ("無効の記録 %s と同じ内容。未確定で入れた。無効になった理由と、入れ直してよいかを、職員が確かめる" % row["id"])
-    return ("差し戻した記録 %s（差し戻した日 %s、理由：%s）と同じ内容。未確定で入れた。差し戻した理由がそのまま当てはまらないかを、職員が確かめる"
-            % (row["id"], _day(row["at"]), row["reason"] or "理由の記入なし"))
+    return ("差し戻した記録 %s（差し戻した日 %s、%s）と同じ内容。未確定で入れた。理由は承認する人が端末で見る"
+            "（uv run python scripts/review_proposals.py show --id に、新しい記録の ID）"
+            % (row["id"], _day(row["at"]), "理由の記入あり" if row["hasReason"] else "理由の記入なし"))
 
 
 class Rejected(Exception):
