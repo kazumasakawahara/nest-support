@@ -316,6 +316,11 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             print("自己承認（自分で登録したもの）として記録した（selfApproval）")
     else:
         print("差し戻した：%s %s → Inactive（理由：%s）" % (label, a.id, a.reason or "―（書いていない）"))
+    dependents = out.get("dependents") or []
+    if dependents:  # 自動では差し戻さない（2026-12-31 河原さん。台帳 G-145）
+        print("この記録を根拠にしている未確定の事実が %d 件ある。自動では差し戻していない。残りも差し戻すか、確かめる：" % len(dependents))
+        for dep in dependents:
+            print("  %s  %s" % (dep["id"], dep["label"]))
     for r in out.get("relations") or []:
         print("続柄も %s にした：本人 %s の%s" % (r["status"], r["code"], _relation_name(r["kind"])))
     if label == "Involvement":

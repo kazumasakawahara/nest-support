@@ -130,6 +130,7 @@ def confirm(driver, staff_id, code, token, provider_name, org_id, org_name, org_
     out = gw.submit(checked["request"], driver)
     if not out["ok"]:
         return _stop("gate", out["errors"], checked["warnings"])
+    checked["warnings"] = checked["warnings"] + list(out.get("warnings") or [])  # ゲートの注意（台帳 G-145）
     made = [n for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted"]
     return {"ok": True, "pending": len(made), "counts": dict(Counter(n["label"] for n in made)), "ids": out.get("ids", {}),
             "warnings": checked["warnings"],

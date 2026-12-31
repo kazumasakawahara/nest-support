@@ -91,13 +91,13 @@ def test_a_new_quote_goes_into_an_approved_document(driver, setup, candidates): 
 
 
 def test_a_corrected_proposal_goes_in_after_a_reject(driver, setup, candidates):  # noqa: F811
-    """行き止まりの二つ目のうち、直した案。差し戻した記録とまったく同じ案は、ゲートの二重登録で止まる（台帳 G-144。直す案は可否待ち）"""
+    """行き止まりの二つ目のうち、直した案。まったく同じ案の出し直しは tests/test_resubmit_after_reject_live.py"""
     from nest.gate import approve as ap
     assert _put_in(driver, setup, _first())["ok"]
     (record,) = _records(driver, setup, "Pending")
     rejected = ap.reject(driver, setup["admin"], {"label": "Record", "id": record["id"]}, "req-" + uuid.uuid4().hex, reason="出し直す")
     assert rejected["ok"], rejected["errors"]
-    done = _put_in(driver, setup, _first(text="2026-12-01 付で生活保護を開始する旨の文書（直した要約）"))
+    done = _put_in(driver, setup, _first(text="生活保護を開始する旨の文書（直した要約）"))  # 要約には、原文に無い数字を書かない
     assert done["ok"], done["errors"]
     assert (len(_records(driver, setup, "Inactive")), len(_records(driver, setup, "Pending"))) == (1, 1), "書き込みが終わっている"
 

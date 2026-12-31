@@ -122,6 +122,19 @@ def _change(tx, action, actor, label, key, target_id, request_id, now, new_id, r
     return self_approval, changed
 
 
+DEPENDENTS = """MATCH (t)-[:EVIDENCED_BY]->(:Record {recordId: $id}) WHERE t.status = 'Pending'
+RETURN labels(t)[0] AS label, coalesce(%s) AS id ORDER BY label, id"""
+
+
+def pending_dependents(tx, label, target_id):
+    """記録を根拠にしている、未確定の事実（ラベルと ID）。読むだけで、何も変えない（2026-12-31 河原さん。台帳 G-145）。
+    記録を差し戻した人に、残りも差し戻すかを確かめてもらうために出す。"""
+    if label != "Record":
+        return []
+    keys = ", ".join("t.%s" % k for k in sorted({gw.key_of(l) for l in DECIDABLE if l != "Record"}))
+    return [{"label": r["label"], "id": r["id"]} for r in tx.run(DEPENDENTS % keys, id=target_id)]
+
+
 def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None):
     """全件を先に確かめ、一件でもだめなら何も変えない。"""
     errors = []
@@ -144,7 +157,8 @@ def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None
         self_approval, changed = _change(tx, action, actor, label, key, target_id, request_id, now, new_id, reason)
         selfs.append(self_approval)
         related.extend(changed)
-    return shown, selfs, related
+    dependents = [d for label, _, target_id in targets for d in pending_dependents(tx, label, target_id)] if action == "Reject" else []
+    return shown, selfs, related, dependents
 
 
 def _targets(raw, out):
@@ -178,12 +192,14 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
         return out
     try:
         with driver.session(database=database) as s:
-            shown, selfs, related = s.execute_write(_decide_all, action, actor, targets, request_id,
+            shown, selfs, related, dependents = s.execute_write(_decide_all, action, actor, targets, request_id,
                                                     now or datetime.now(timezone.utc), new_id, reason)
     except gw.Rejected as e:
         out["errors"] = e.errors
         return out
     out.update(ok=True, shown=shown, count=len(targets), relations=related)
+    if action == "Reject":
+        out["dependents"] = dependents
     if action == "Approve":
         out["selfApproval"] = selfs[0] if len(selfs) == 1 else selfs
     return out

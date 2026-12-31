@@ -118,6 +118,7 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     out = gw.submit(checked["request"], driver)
     if not out["ok"]:
         return _stop("gate", out["errors"], warnings)
+    warnings += out.get("warnings") or []  # ゲートの注意（差し戻した記録と同じ内容など。台帳 G-145）
     made = [n for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted"]
     return {"ok": True, "pending": len(made), "counts": dict(Counter(n["label"] for n in made)),
             "ids": out.get("ids", {}), "warnings": warnings,

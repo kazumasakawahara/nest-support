@@ -32,6 +32,29 @@ AUDIT_QUERY = ("MATCH (t:%s {%s: $id}) MATCH (s:Staff {staffId: $actor}) "
                "CREATE (a:AuditLog) SET a = $props CREATE (a)-[:AUDIT_FOR]->(t), (a)-[:ACTED_BY]->(s)")
 
 
+# 二重登録の比べる相手は、未確定と有効の記録だけ（2026-12-31 河原さん。台帳 G-145）。絞るのは、この一か所だけ。
+# 無効の記録と同じ内容は、止めずに注意を出す。「差し戻した」と書くのは、AuditLog の Reject がある記録だけ（失効と取り違えない）
+COMPARED = ("Pending", "Active")
+SAME_CONTENT = """MATCH (r:Record) WHERE r.sourceHash IN $hashes
+OPTIONAL MATCH (a:AuditLog {action: 'Reject'})-[:AUDIT_FOR]->(r)
+RETURN r.sourceHash AS h, r.recordId AS id, r.status AS status, a.at AS at, a.reason AS reason ORDER BY id, at"""
+
+
+def _day(at):
+    """AuditLog の日時を、この Mac の時刻の日付にする。"""
+    native = at.to_native() if hasattr(at, "to_native") else at
+    if getattr(native, "tzinfo", None) is not None:
+        native = native.astimezone()
+    return native.date().isoformat() if hasattr(native, "date") else str(native)[:10]
+
+
+def _inactive_twin(row):
+    if row["at"] is None:  # 差し戻しの記録が無い（失効など）
+        return ("無効の記録 %s と同じ内容。未確定で入れた。無効になった理由と、入れ直してよいかを、職員が確かめる" % row["id"])
+    return ("差し戻した記録 %s（差し戻した日 %s、理由：%s）と同じ内容。未確定で入れた。差し戻した理由がそのまま当てはまらないかを、職員が確かめる"
+            % (row["id"], _day(row["at"]), row["reason"] or "理由の記入なし"))
+
+
 class Rejected(Exception):
     def __init__(self, errors):
         super().__init__("; ".join(errors))
@@ -170,11 +193,16 @@ def _apply(tx, plan):
         if not exists(tx, label, oid):
             errors.append("既にあるはずの %s %s が無い" % (label, oid))
     skip = {n["ref"] for n in plan["nodes"] if n["label"] in gv.EXTERNAL_ID_PROP and exists(tx, n["label"], n["props"][n["key"]])}
+    warnings = []
     if plan["hashes"]:
-        for row in tx.run("MATCH (r:Record) WHERE r.sourceHash IN $hashes RETURN r.sourceHash AS h, r.recordId AS id",
-                          hashes=sorted(plan["hashes"])):
-            errors.append("二重登録：依頼の記録 %s は既にある記録 %s と同じ内容（sourceHash %s…）"
-                          % (plan["hashes"][row["h"]], row["id"], row["h"][:12]))
+        seen = set()
+        for row in tx.run(SAME_CONTENT, hashes=sorted(plan["hashes"])):
+            if row["status"] in COMPARED:
+                errors.append("二重登録：依頼の記録 %s は既にある記録 %s と同じ内容（sourceHash %s…）"
+                              % (plan["hashes"][row["h"]], row["id"], row["h"][:12]))
+            elif row["id"] not in seen:
+                seen.add(row["id"])
+                warnings.append(_inactive_twin(row))
     if errors:
         raise Rejected(errors)
     for node in plan["nodes"]:
@@ -185,7 +213,7 @@ def _apply(tx, plan):
     for row in plan["audits"]:
         if row["ref"] not in skip:
             tx.run(AUDIT_QUERY % (row["label"], row["key"]), id=row["id"], actor=row["actor"], props=row["props"])
-    return {}
+    return {"warnings": warnings}
 
 
 def _create_rel(tx, rtype, frm, to, props):
@@ -199,7 +227,7 @@ def _create_rel(tx, rtype, frm, to, props):
 def submit(req, driver, now=None, new_id=ids.new_id, new_code=new_display_code, database="neo4j"):
     """依頼を検証し、通れば一つのトランザクションで書く。返り値の ok が偽なら何も書いていない。"""
     rep = gv.validate(req)
-    out = {"ok": False, "errors": list(rep["errors"]), "corrections": rep["corrections"],
+    out = {"ok": False, "errors": list(rep["errors"]), "warnings": [], "corrections": rep["corrections"],
            "requestId": req.get("requestId"), "ids": {}}
     if rep["errors"]:
         return out
@@ -209,11 +237,11 @@ def submit(req, driver, now=None, new_id=ids.new_id, new_code=new_display_code, 
         return out
     try:
         with driver.session(database=database) as s:
-            s.execute_write(_apply, plan)
+            done = s.execute_write(_apply, plan)
     except Rejected as e:
         out["errors"] = e.errors
         return out
-    out.update(ok=True, ids=plan["ids"])
+    out.update(ok=True, ids=plan["ids"], warnings=list((done or {}).get("warnings") or []))
     return out
 
 
