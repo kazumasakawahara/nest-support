@@ -100,7 +100,7 @@ def require(personal_driver, resource_driver, target=None, quick=False):
     return None
 
 
-FICTIONAL_DOWN = "架空の資源の DB に向いているが、起きていないか、つながらない（%sの DB）を開けない（%s）。%s"
+FICTIONAL_DOWN = "架空の資源の DB に向いているが、起きていないか、つながらない（%s。%s）。%s"
 
 
 def _open(side, target, quick=False):
