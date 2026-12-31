@@ -79,7 +79,9 @@ def watch(fd, on_end=shutdown, every=0.5):
     def loop():
         try:
             poller = select.poll()
-            poller.register(fd, 0)  # 読める・書けるは見ない。閉じたこと（POLLHUP など）だけが返る
+            # 読める・書けるは見ない。閉じたこと（POLLHUP）だけを頼む。0 だと Mac では返らない（Linux では返る。
+            # 2026-12-31 河原さんの Mac・Python 3.12 で、pipe と socketpair の両方で確かめた）
+            poller.register(fd, select.POLLHUP)
             while not CLOSING.is_set():
                 if any(event & (select.POLLHUP | select.POLLERR | select.POLLNVAL) for _, event in poller.poll(int(every * 1000))):
                     on_end()

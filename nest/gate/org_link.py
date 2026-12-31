@@ -183,7 +183,7 @@ def _confirm_text(code, involvement_id, name, candidate):
 
 def confirm(driver, resource_driver, staff_id, code, involvement_id, token, now=time.time, store=STORE):
     """受付が Mac に窓を出し、職員がそこで選んだ機関を結ぶ（案 B。2026-12-31 河原さん。台帳 G-148）。選んだ機関 ID は Claude を通らない。
-    印はここで捨てる（一度だけ。別の窓が開いているときを除く）。止まれば {"ok": False, "errors"}。窓で止まったときは window に止まり方。
+    印はここで捨てる（一度だけ）。別の窓が開いていて止まったとき（busy）だけは、必ず印が残る。止まれば {"ok": False, "errors"}。窓で止まったときは window に止まり方。
     書かれたかどうかが分からないときは unknown が真。"""
     deadline = window.now() + window.WINDOW_SECONDS
     if window.is_open():
@@ -197,6 +197,8 @@ def confirm(driver, resource_driver, staff_id, code, involvement_id, token, now=
     chosen, stopped = choice.pick(_prompt(code, involvement_id, name, entry.get("truncated")), entry["candidates"],
                                   lambda c: _confirm_text(code, involvement_id, name, c), WRITE_BUTTON, deadline)
     if stopped:
+        if stopped["kind"] == "busy":  # ほぼ同時に始まった別の道具が、先に窓を出した。印を戻す（期限は延ばさない）
+            store[token] = entry
         return {"ok": False, "errors": stopped["errors"], "window": stopped["kind"]}
     out = link(driver, resource_driver, staff_id, code, involvement_id, name, chosen["orgId"],
                time_limit=window.WRITE_SECONDS, late=lambda: window.now() >= deadline)

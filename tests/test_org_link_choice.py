@@ -227,3 +227,22 @@ def test_same_name_and_location_with_different_office_numbers_can_be_linked(env)
     assert [c["selectable"] for c in env.shown(out)] == [True, True]
     assert "事業所番号 4010000001" in env.shown(out)[0]["detail"]
     assert env.confirm(out["choiceToken"], org=b)["ok"]
+
+
+def test_a_second_tool_that_starts_at_the_same_moment_keeps_its_token(env, monkeypatch):
+    """二つの道具がほぼ同時に始まると、後の方は「窓が開いていない」と見た後で、窓の鍵を取れずに止まる。
+    そのときも印は残り、期限は延びず、何も書かれず、同じ印でもう一度呼べる（2026-12-31 河原さん）"""
+    token = env.offer()["choiceToken"]
+    expires = env.store[token]["expires"]
+    monkeypatch.setattr(window, "is_open", lambda: False)  # 見たときは、まだ開いていなかった
+    assert window._OPEN.acquire(blocking=False)  # その直後に、先の道具が窓を出した
+    try:
+        out = env.confirm(token)
+    finally:
+        window._OPEN.release()
+    assert not out["ok"] and out["window"] == "busy" and env.sent == []
+    assert env.screen.calls == [], "窓は出していない"
+    assert token in env.store and env.store[token]["expires"] == expires, "印は残る。期限は延ばさない"
+    again = env.confirm(token)
+    assert again["ok"] and len(env.sent) == 1, "同じ印で、もう一度呼べる"
+    assert token not in env.store

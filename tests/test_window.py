@@ -240,6 +240,41 @@ def test_the_window_closes_when_the_line_from_claude_desktop_closes():
         os.close(read_end)
 
 
+def test_the_window_closes_when_a_socket_line_closes():
+    """線が socket のときも同じ（Mac では、見るものを 0 にすると閉じたことが返らない。2026-12-31 河原さんの Mac の結果）"""
+    import socket
+    ours, theirs = socket.socketpair()
+    ended = threading.Event()
+    worker = window.watch(ours.fileno(), on_end=ended.set, every=0.05)
+    try:
+        theirs.sendall(b"unread")
+        assert not ended.wait(0.3), "線が開いている間は、閉じない（読まれていない中身があっても）"
+        theirs.close()
+        assert ended.wait(3), "線が閉じたら、窓を閉じる"
+    finally:
+        window.CLOSING.set()
+        worker.join(3)
+        window.CLOSING.clear()
+        ours.close()
+
+
+def test_the_watch_asks_for_the_hang_up_by_name(monkeypatch):
+    """見張りは、閉じたこと（POLLHUP）を名指しで頼む。0 だと Mac では返らない（Linux では返るので、Linux の試験だけでは気付けない）"""
+    asked = []
+
+    class Poller:
+        def register(self, fd, mask):
+            asked.append(mask)
+
+        def poll(self, ms):
+            return [(0, window.select.POLLHUP)]
+
+    monkeypatch.setattr(window.select, "poll", Poller)
+    ended = threading.Event()
+    window.watch(0, on_end=ended.set, every=0.05).join(3)
+    assert ended.is_set() and asked == [window.select.POLLHUP]
+
+
 def test_a_row_that_cannot_be_chosen_is_refused_without_the_confirm_window():
     screen = Screen(_pick(2))
     out = _ask(screen, confirm=lambda i: None if i == 1 else "確かめ")

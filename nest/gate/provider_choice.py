@@ -124,7 +124,7 @@ def _confirm_text(code, name, candidate):
 def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
     """二段目。受付が Mac に窓を出し、職員がそこで選ぶ。返り値：通れば {"ok": True, "pending", "counts", "ids", "warnings", "provider"}、
     止まれば {"ok": False, "stage", "errors"}。stage が window のときは window に止まり方（declined・timeout など）。
-    書かれたかどうかが分からないときは unknown が真。印は、通っても止まっても、ここで捨てる（一度だけ。別の窓が開いているときを除く）。"""
+    書かれたかどうかが分からないときは unknown が真。印は、通っても止まっても、ここで捨てる（一度だけ）。別の窓が開いていて止まったとき（busy）だけは、必ず印が残る。"""
     deadline = window.now() + window.WINDOW_SECONDS  # 始めからの時間。窓も、書く直前の確かめも、これで見る
     if window.is_open():
         return dict(_stop("window", choice.stop("busy")["errors"]), window="busy")
@@ -139,6 +139,8 @@ def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
         return _stop("duplicate", twice, more)
     chosen, stopped = choice.pick(_prompt(code, name), entry["candidates"], lambda c: _confirm_text(code, name, c), WRITE_BUTTON, deadline)
     if stopped:
+        if stopped["kind"] == "busy":  # ほぼ同時に始まった別の道具が、先に窓を出した。印を戻す（期限は延ばさない）
+            store[token] = entry
         return dict(_stop("window", stopped["errors"]), window=stopped["kind"])
     twice, more = same_document(driver, entry["proposal"]["clientId"], entry["original"], entry["proposal"])
     if twice:  # 窓を出している間に、同じ書面の同じ引用が入った

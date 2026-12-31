@@ -442,3 +442,22 @@ def test_a_twin_beyond_the_cut_makes_the_shown_one_unselectable(env):
     assert [c["selectable"] for c in env.shown(ch)] == [False, True]
     assert "見分けられない" in env.shown(ch)[0]["note"]
     assert not env.confirm(ch["choiceToken"])["ok"] and env.sent == []
+
+
+def test_a_second_tool_that_starts_at_the_same_moment_keeps_its_token(env, monkeypatch):
+    """二つの道具がほぼ同時に始まると、後の方は「窓が開いていない」と見た後で、窓の鍵を取れずに止まる。
+    そのときも印は残り、期限は延びず、何も書かれず、同じ印でもう一度呼べる（2026-12-31 河原さん）"""
+    token = env.offer()["providerChoice"]["choiceToken"]
+    expires = env.store[token]["expires"]
+    monkeypatch.setattr(window, "is_open", lambda: False)  # 見たときは、まだ開いていなかった
+    assert window._OPEN.acquire(blocking=False)  # その直後に、先の道具が窓を出した
+    try:
+        out = env.confirm(token)
+    finally:
+        window._OPEN.release()
+    assert not out["ok"] and out["stage"] == "window" and out["window"] == "busy" and env.sent == []
+    assert env.screen.calls == [], "窓は出していない"
+    assert token in env.store and env.store[token]["expires"] == expires, "印は残る。期限は延ばさない"
+    again = env.confirm(token)
+    assert again["ok"] and len(env.sent) == 1, "同じ印で、もう一度呼べる"
+    assert token not in env.store
