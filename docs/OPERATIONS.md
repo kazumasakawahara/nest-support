@@ -302,11 +302,10 @@ NEST_RESOURCE_TARGET=fictional uv run python scripts/review_proposals.py show --
 uv run python scripts/desktop_config.py public
 uv run python scripts/desktop_config.py check        # 「資源の側の向き先：公開」と出ること
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-resource-fictional
-docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 docker ps
 ```
 
-Claude Desktop を起動し直します。入った記録は未確定のままです。残すか、差し戻すかは、5 の段の後半（review_proposals）で決めます。
+Claude Desktop を起動し直します。その日の作業が終わったら、10 の段のとおり DB を止めます。入った記録は未確定のままです。残すか、差し戻すかは、5 の段の後半（review_proposals）で決めます。
 
 点検：人が確かめる（上の表の三つ）
 
