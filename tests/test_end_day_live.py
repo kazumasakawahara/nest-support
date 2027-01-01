@@ -3,7 +3,7 @@
 
 - 終わりの日が今日の続柄・関わり・年金と手当は、まだ続いている（終了予定あり）。昨日のものは終了
 - 前の人（今日まで）と次の人（明日から）が、どちらも有効で順位 1 でも、順位の重なりに出ない。一日でも重なれば出る
-- 取り消しの窓の「残り」の数（approve.W_COUNTS）は、終わった人を数えない
+- 取り消しの窓の「残り」の数（approve.W_COUNTS）は、終わった人も、始まりの日が先の人も数えない（今日のものだけ。台帳 G-177）
 - 確認の後に終わったキーパーソンがいて今 0 人なら、確認済みと言わない。最後の終わりの日より後の日の確認があれば、確認済み
 
     NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q tests/test_end_day_live.py
@@ -90,7 +90,11 @@ def test_the_withdraw_window_does_not_count_those_who_ended(driver, lastday):
     from nest.gate import approve as ap
     with driver.session(database="neo4j") as s:
         (row,) = [r.data() for r in s.run(ap.W_COUNTS, client=lastday["client"])]
-    assert (row["KeyPerson"], row["Guardianship"]) == (2, 0), "昨日で終わった人（有効のまま）は、残りに数えない"
+    # 2027-01-02 河原さん（台帳 G-177）：残りは「今日のもの」だけ。明日から始まる人（b）も数えない（前は 2）。先の人は W_LATER で別に読む
+    assert (row["KeyPerson"], row["Guardianship"]) == (1, 0), "昨日で終わった人（有効のまま）も、明日から始まる人も、残りに数えない"
+    with driver.session(database="neo4j") as s:
+        later = [r.data() for r in s.run(ap.W_LATER, client=lastday["client"])]
+    assert later == [{"domain": "KeyPerson", "day": DAY(1)}]
 
 
 def _confirm(driver, skill, code):

@@ -135,9 +135,18 @@ WITH c, domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
      CASE WHEN itemsAt IS NULL THEN peopleAt WHEN peopleAt IS NULL OR peopleAt < itemsAt THEN itemsAt ELSE peopleAt END AS lastWithdrawnAt
 OPTIONAL MATCH (:Person)-[et:RELATED_TO]->(c)
   WHERE domain = 'KeyPerson' AND et.kind = 'KeyPerson' AND et.status = 'Active' AND et.until < date({timezone: 'Asia/Tokyo'})
-WITH domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, count(et) AS ended, max(et.until) AS lastEndedOn
-RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, ended, lastEndedOn,
+WITH c, domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, count(et) AS kpEnded, max(et.until) AS kpEndedOn
+OPTIONAL MATCH (eg:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c)
+  WHERE domain = 'Guardianship' AND eg.status = 'Active'
+    AND (NOT eg.howEnded IN ['Ongoing', 'Unknown'] OR eg.endDate < date({timezone: 'Asia/Tokyo'}))
+WITH domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, kpEnded, kpEndedOn,
+     count(eg) AS gdEnded, max(eg.endDate) AS gdEndedOn,
+     sum(CASE WHEN eg IS NOT NULL AND eg.endDate IS NULL THEN 1 ELSE 0 END) AS endedUndated
+WITH domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, endedUndated, kpEnded + gdEnded AS ended,
+     CASE WHEN domain = 'KeyPerson' THEN kpEndedOn ELSE gdEndedOn END AS lastEndedOn
+RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, ended, lastEndedOn, endedUndated,
        lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt)
+       AND endedUndated = 0
        AND CASE WHEN lastReviewedAt IS NULL OR lastEndedOn IS NULL THEN true
                 ELSE date({date: datetime({datetime: lastReviewedAt, timezone: 'Asia/Tokyo'})}) > lastEndedOn END AS confirmed
 ```
@@ -150,6 +159,7 @@ RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, ended
 - 取り消しがあった領域（`withdrawn` が 1 以上）で有効なものが 0 件のときは、取り消しより後の確認（`reviewedAt` が `lastWithdrawnAt` より後）が無ければ「未確認（取り消した禁忌が n 件）」と出す。同じ時刻・前の確認は数えない
 - `withdrawn` が 0 でも、`confirmed` が偽なら「未確認」（確認の記録が取り消されて、残っていないことがある）
 - `ended` は、終わったキーパーソン（`until` が昨日以前）の数。**確認の後に終わった人がいて、今のキーパーソンが 0 人のときは、「確認済み（0 件）」と言わず「未確認（終わった人が n 人）」と出す**（`confirmed` が偽になる。最後の終わりの日 `lastEndedOn` より後の日の確認だけを数える。同じ日の確認は数えない。正典 v0.18。SEMANTICS SEM-HND-01）。ほかの領域では `ended` は 0
+- 後見も同じ形で読む（2027-01-02 河原さん。台帳 G-177）。領域 `Guardianship` の `ended` は、終わった後見（状態は有効で、終わり方が終了か、終わりの日 `endDate` が昨日以前）の数。**確認の後に終わった後見があって、今の後見が 0 件のときは、「確認済み（0 件）」と言わず「未確認（終わった後見が n 件）」と出す**（最後の終わりの日より後の日の確認だけを数える）。`endedUndated` は、そのうち終わりの日が書かれていないものの数。1 以上なら、いつ終わったかを確認の日と比べられないので、確認があっても `confirmed` は偽になる。「未確認（終わった後見が n 件。終わりの日の記入なし）」と出す
 - この照会は、禁忌の理由（`reason`）を読む照会と分けて流す（照会口は、操作の記録と `reason` が同じ文にあると止める）
 - 取り消した・差し戻した記録は、根拠に数えない（照会 1 は、有効か未確定の記録だけを読む）
 

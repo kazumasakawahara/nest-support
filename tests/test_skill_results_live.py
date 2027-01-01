@@ -286,7 +286,8 @@ def household(driver, admin):
     roles = {"meal": "食事の用意", "medicine": "服薬", "money": "金銭の管理", "ride": "送迎", "bath": "入浴",
              "watch": "見守り", "calm": "パニックのときの対応", "daily": "身の回り", "laundry": "洗濯", "shopping": "買い物",
              "clinic": "通院の付き添い"}
-    people = ("mother", "father", "exparent", "nodate", "sibling", "exhelper", "untied", "aunt", "stepparent", "future", "voided")
+    people = ("mother", "father", "exparent", "nodate", "sibling", "exhelper", "untied", "aunt", "stepparent", "future", "voided",
+              "endstoday")
     nodes = [h("rec", "Record", _rec("架空の話 %s：母によると、家のことは母がしている" % mark))]
     nodes += [h(p, "Person", {}) for p in people]
     nodes += [h(ref, "CareRole", {"name": name, "priority": "High" if ref == "meal" else "Medium"}) for ref, name in roles.items()]
@@ -301,7 +302,8 @@ def household(driver, admin):
     rels = [{"type": "ABOUT", "from": "rec", "to": client}, {"type": "AUTHORED_BY", "from": "rec", "to": staff},
             {"type": "TOLD_BY", "from": "rec", "to": "untied"},
             rel("mother", "Parent"), rel("father", "Parent", until=day(1)),
-            rel("exparent", "Parent", status="Inactive", until=day(0)), rel("nodate", "Parent", status="Inactive"),
+            rel("exparent", "Parent", status="Inactive", until=day(-1)), rel("nodate", "Parent", status="Inactive"),
+            rel("endstoday", "Parent", status="Inactive", until=day(0)),  # 終わりの日が今日：その日までは続く（SEM-HND-01）
             rel("sibling", "Sibling"), rel("sibling", "KeyPerson", rank=1),
             rel("exhelper", "Helper", status="Inactive", until=day(-1)),
             rel("aunt", "OtherRelative", status="Inactive", until=day(-1)),
@@ -351,13 +353,15 @@ def _resilience(driver, household, needle):
 
 
 def test_resilience_parents_show_ended_relations_and_count_rejected_ones(driver, household):
-    # 2026-12-22 河原さん：終わった親の関係を落とさない。until が今日以前は終了、明日以降は続いている（終了予定あり）、
+    # 2026-12-22 河原さん：終わった親の関係を落とさない。until が昨日以前は終了、今日以降は続いている（終了予定あり。
+    # 2027-01-02 に数え方をそろえた。SEM-HND-01。無効で until が今日のものは InactiveFutureEnd）、
     # 続柄だけ無効で日付が無ければ終了（日付の記入なし）。人も続柄も無効で日付が無いもの（却下とみられる）は件数だけ
     [row] = _resilience(driver, household, "kind: 'Parent'")
     states = {p.get("personId"): p.get("state") for p in row.get("parents") or []}
     assert states == {household["mother"]: "Continuing", household["father"]: "ContinuingUntil",
                       household["exparent"]: "Ended", household["nodate"]: "EndedNoDate",
-                      household["stepparent"]: "Ended", household["voided"]: "InactiveFutureEnd"}
+                      household["stepparent"]: "Ended", household["voided"]: "InactiveFutureEnd",
+                      household["endstoday"]: "InactiveFutureEnd"}
     assert row.get("rejectedParents") == 1
     assert (row.get("roles"), row.get("pendingRoles"), row.get("inactiveRoles")) == (11, 0, 0)
 

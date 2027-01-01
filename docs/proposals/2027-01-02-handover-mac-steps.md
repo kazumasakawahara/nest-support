@@ -50,3 +50,18 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 ## 4. 合流の後
 
 - claude.ai に入れ直すスキルは 9 本：emergency-protocol・neo4j-support-db・visit-prep・ecomap-generator・onboarding-wizard・resilience-checker・data-quality-agent・provider-search・narrative-extractor
+
+## 5. 直し（台帳 G-177。計画の 21〜27）を確かめる
+
+0〜1 と同じ命令で、もう一度流します（`git pull` の後）。クラウドでは 3308 合格・309 省略・ずれ 0 でした。**人が本物の窓で見るものは、今回もありません。**
+
+- 前に落ちた一本（`tests/test_skill_results_live.py` の `test_resilience_parents_show_ended_relations_and_count_rejected_ones`）が通ること
+- 足した DB を使う試験は `tests/test_handover_one_fixes_live.py`（4 本。まだ一度も流していない）。直したのは `tests/test_end_day_live.py` の `test_the_withdraw_window_does_not_count_those_who_ended`
+- **本物の DB で初めて流す書き方が四つあります。** 落ちたら、試験の名前と、`E` で始まる行を教えてください
+  - 終わった後見を選ぶ条件（スキル 5 本と data-quality-agent の照会 2）：`WHERE … AND (NOT eg.howEnded IN ['Ongoing', 'Unknown'] OR eg.endDate < date({timezone: 'Asia/Tokyo'}))`
+  - 数えた後で、もう一段で足す書き方（スキル 5 本）：`WITH …, kpEnded, kpEndedOn, count(eg) AS gdEnded, max(eg.endDate) AS gdEndedOn, …` の次に `WITH …, kpEnded + gdEnded AS ended, CASE WHEN domain = 'KeyPerson' THEN kpEndedOn ELSE gdEndedOn END AS lastEndedOn`
+  - 始まりの日が先の人と後見を一度に読む照会（`nest/gate/approve.py` の `W_LATER`）：二つの `MATCH … RETURN` を `UNION ALL` でつなぐ
+  - 残りの数の条件（`W_COUNTS`）：`WHERE (r.since IS NULL OR r.since <= today) AND (r.until IS NULL OR r.until >= today)`
+- 練習用の DB を通すとき（3 と同じ）、「確認の状況」の照会が返す列に `endedUndated` が、data-quality-agent の照会 2 に `gdEnded`・`gdUndated` が増えています。見るのは、例外なく流れることです
+- 正典の版は変えていません（v0.18 のまま。`apply_schema.py --write` は、流し直さなくてよい見立てです）
+

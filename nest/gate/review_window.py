@@ -380,6 +380,19 @@ def _domain_name(domain):
     return semantics.enum_names().get("reviewDomain", {}).get(domain, "この領域")
 
 
+def _emptied_line(domain, later):
+    """取り消しの後、今日のものが 0 件になる領域の一行。始まりの日が先のものが残るときは、いちばん早い始まりの日と数を添える
+    （2027-01-02 河原さん。台帳 G-177）。人の名前・ID は出さない。"""
+    name = _domain_name(domain)
+    if not later:
+        return "  この後、有効な%sは 0 件になる。%sは「未確認」と出る。" % (name, name)
+    what, unit = ("後見", "件") if domain == "Guardianship" else ("人", "人")
+    first = len([d for d in later if d == later[0]])
+    rest = "。その後から始まる%sが %d %s" % (what, len(later) - first, unit) if len(later) > first else ""
+    return "  この後、今の%sは 0 件になる（%s から始まる%sが %d %s%s）。それまで、%sは「未確認」と出る。" % (
+        name, later[0], what, first, unit, rest, name)
+
+
 def _compose_withdraw(raw, places):
     """取り消しの案：何を取り消すか → 取り消しと失効の違い → 一緒に取り消すもの（一つずつ。数だけにしない） → 残すもの → 承認するとどう出るか。
     対象の ID・英語の値は出さない。止まる理由があるとき（plan の errors）は、承認のボタンを出さない（_found の blocked）。"""
@@ -458,7 +471,7 @@ def _compose_withdraw(raw, places):
     if kept:
         out += ["残すもの"] + kept
     out.append(done)
-    out += ["  この後、有効な%sは 0 件になる。%sは「未確認」と出る。" % (_domain_name(d), _domain_name(d)) for d in plan["emptied"]]
+    out += [_emptied_line(d, (plan.get("later") or {}).get(d)) for d in plan["emptied"]]
     return "\n".join(out)
 
 

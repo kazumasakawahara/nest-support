@@ -121,8 +121,8 @@ def test_the_rank_check_looks_at_whether_the_periods_overlap():
 @pytest.mark.parametrize("skill", STATUS)
 def test_a_review_before_the_last_end_does_not_make_zero_confirmed(skill):
     (q,) = [q for q in _personal(skill) if "UNWIND" in q and "'KeyPerson'" in q and "AS confirmed" in q]
-    for word in ("et.kind = 'KeyPerson'", "et.status = 'Active'", "et.until < date({timezone: 'Asia/Tokyo'})", "count(et) AS ended",
-                 "max(et.until) AS lastEndedOn", "> lastEndedOn", "timezone: 'Asia/Tokyo'})})"):
+    for word in ("et.kind = 'KeyPerson'", "et.status = 'Active'", "et.until < date({timezone: 'Asia/Tokyo'})", "count(et) AS kpEnded",
+                 "max(et.until) AS kpEndedOn", "AS ended", "AS lastEndedOn", "> lastEndedOn", "timezone: 'Asia/Tokyo'})})"):
         assert word in q, (skill, word)
     assert ">= lastEndedOn" not in q, "終わりの日と同じ日の確認は数えない（その日は、まだ続いていた）"
     assert re.search(r"RETURN [^;]*\bended\b[^;]*\blastEndedOn\b", q), "終わった人の数と、最後の終わりの日を返す"

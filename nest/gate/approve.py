@@ -207,6 +207,7 @@ WHERE $id IN r.evidenceRecordIds AND r.status IN ['Active', 'Pending']
 OPTIONAL MATCH (e:Record) WHERE e.recordId IN r.evidenceRecordIds
 WITH p, r, collect(e {id: e.recordId, status: e.status}) AS evidence
 RETURN p.personId AS personId, r.kind AS kind, r.status AS status, r.rank AS rank,
+       toString(r.since) AS since, toString(r.until) AS until,
        p.familyName AS familyName, p.givenName AS givenName, evidence ORDER BY personId, kind"""
 W_REVIEWS = """MATCH (v:Review {status: 'Active'})-[:CONFIRMS]->(:Record {recordId: $id})
 OPTIONAL MATCH (v)-[:CONFIRMS]->(e:Record)
@@ -226,16 +227,26 @@ WHERE p.changeProposalId <> $change
 RETURN p.changeProposalId AS id, p.kind AS kind ORDER BY id"""
 # 続柄と関わりは、状態だけで数えない（2027-01-02 河原さん。台帳 G-176。正典 v0.18）：終えた続柄は有効のまま、終わりの日（until）を持つ。
 # 終わりの日までは続き、翌日から終了。「今日」は日本の日付。後見は、終わり方が終了のものも数えない（スキルの数え方と同じ）
+# 残りの数は「今日のもの」だけ（2027-01-02 河原さん。台帳 G-177）：始まりの日が空か今日以前で、終わりの日が空か今日以降。
+# 始まりの日が先のものは W_LATER で別に読み、窓に「YYYY-MM-DD から始まる人が n 人」と出す。外す数（withdraw_plan）も同じ数え方
 W_COUNTS = """MATCH (c:Client {clientId: $client})
 WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 RETURN COUNT { (c)-[:MUST_AVOID]->(:NgAction {status: 'Active'}) } AS NgAction,
        COUNT { (c)-[:REQUIRES]->(:CarePreference {status: 'Active'}) } AS CarePreference,
        COUNT { (:Person)-[r:RELATED_TO {kind: 'KeyPerson', status: 'Active'}]->(c)
-               WHERE r.until IS NULL OR r.until >= today } AS KeyPerson,
+               WHERE (r.since IS NULL OR r.since <= today) AND (r.until IS NULL OR r.until >= today) } AS KeyPerson,
        COUNT { (i:Involvement {kind: 'Guardianship', status: 'Active'})-[:CONCERNS]->(c)
-               WHERE i.howEnded IN ['Ongoing', 'Unknown'] AND (i.endDate IS NULL OR i.endDate >= today) } AS Guardianship,
+               WHERE i.howEnded IN ['Ongoing', 'Unknown'] AND (i.startDate IS NULL OR i.startDate <= today)
+                 AND (i.endDate IS NULL OR i.endDate >= today) } AS Guardianship,
        COUNT { (c)-[:HAS_CERTIFICATE]->(:Certificate {status: 'Active'}) } AS Certificate,
        COUNT { (:CareRole {status: 'Active'})-[:ROLE_FOR]->(c) } AS CareRole"""
+W_LATER = """MATCH (:Person)-[r:RELATED_TO {kind: 'KeyPerson', status: 'Active'}]->(:Client {clientId: $client})
+WHERE r.since > date({timezone: 'Asia/Tokyo'})
+RETURN 'KeyPerson' AS domain, toString(r.since) AS day
+UNION ALL
+MATCH (i:Involvement {kind: 'Guardianship', status: 'Active'})-[:CONCERNS]->(:Client {clientId: $client})
+WHERE i.startDate > date({timezone: 'Asia/Tokyo'}) AND i.howEnded IN ['Ongoing', 'Unknown']
+RETURN 'Guardianship' AS domain, toString(i.startDate) AS day"""
 W_REVIEW_COUNTS = """MATCH (v:Review {status: 'Active'})-[:ABOUT]->(:Client {clientId: $client})
 RETURN v.domain AS domain, count(v) AS n"""
 SET_INACTIVE = "MATCH (t:%s {%s: $id}) WHERE t.status = 'Active' SET t.status = 'Inactive' RETURN count(t) AS n"
@@ -275,7 +286,7 @@ def withdraw_world(tx, change_id, row=None):
     world = {"change": {"id": change_id, "kind": c["kind"], "status": c["status"], "targetLabel": label, "targetId": target_id,
                         "payload": c["payload"], "client": client, "code": c["code"]},
              "target": None, "dependents": [], "relations": [], "reviews": [], "siblings": [], "expires": {}, "pendingChanges": [],
-             "counts": {}, "reviewCounts": {}, "today": semantics.today().isoformat()}
+             "counts": {}, "reviewCounts": {}, "later": {}, "today": semantics.today().isoformat()}
     if label not in gv.WITHDRAW_TARGETS:
         return world
     got = _rows(tx.run(W_TARGET % (label, gw.key_of(label), gw.WITHDRAW_MINE[label]), id=target_id, client=client))
@@ -308,6 +319,9 @@ def withdraw_world(tx, change_id, row=None):
     counts = _rows(tx.run(W_COUNTS, client=client))
     world["counts"] = {k: (counts[0].get(k) or 0) for k in DOMAINS} if counts else {}
     world["reviewCounts"] = {r["domain"]: r["n"] for r in _rows(tx.run(W_REVIEW_COUNTS, client=client))}
+    for r in _rows(tx.run(W_LATER, client=client)):   # 始まりの日が先の、有効なキーパーソンと後見（領域ごとに、始まりの日の一覧）
+        world["later"].setdefault(r["domain"], []).append(semantics.iso_day(r["day"]))
+    world["later"] = {d: sorted(days) for d, days in world["later"].items()}
     return world
 
 
@@ -323,6 +337,19 @@ def _domain(label, node=None, kind=None):
     return label if label in DOMAINS else None
 
 
+def _when(today, start=None, end=None, how_ended=None):
+    """今日のものか（"now"）、始まりの日が先か（"later"）、終わっているか（"ended"）。残りの数（W_COUNTS）と同じ数え方：
+    終わりの日までは続き、翌日から終了。後見は、終わり方が続いている（Ongoing・Unknown）ものだけ。日付が無ければ、今日のもの。"""
+    start, end = semantics.iso_day(start), semantics.iso_day(end)
+    if how_ended is not None and how_ended not in ("Ongoing", "Unknown"):
+        return "ended"
+    if today and end and end < today:
+        return "ended"
+    if today and start and start > today:
+        return "later"
+    return "now"
+
+
 def _expire_stays(item, record_id):
     """承認済みの失効の案が、残る有効な根拠だけで出せるか（禁忌は見立てだけでない。終わりの日が、残る根拠の引用か日付と合う）。"""
     rest = _active_others(item.get("evidence"), record_id)
@@ -336,11 +363,12 @@ def _expire_stays(item, record_id):
 def withdraw_plan(world):
     """取り消しの案を承認したときに、外すもの・決め直す終わりの日・残すものを決める（DB を使わない）。
     返り値 {"errors", "stops", "items"（対象が先頭）, "relations", "validTo", "unchanged", "restored", "expired", "kept", "emptied",
-    "unconfirmed"}。restored は失効から有効に戻るもの、expired は有効から失効に変わるもの（後の失効の案を取り消して、過ぎた日に戻るとき）。
+    "unconfirmed", "later"}。emptied は、今日のものが 0 件になる領域（外す数も残りの数も、今日のものだけで数える。2027-01-02 河原さん。
+    台帳 G-177）。later は、その領域で、この後も残る「始まりの日が先」のものの始まりの日の一覧。restored は失効から有効に戻るもの、expired は有効から失効に変わるもの（後の失効の案を取り消して、過ぎた日に戻るとき）。
     止める理由に、事実の文・引用を入れない（ID だけ）。stops は、止める理由の種類（errors と同じ順。窓が日本語の文にするのに使う）。"""
     plan = {"errors": [], "stops": [], "items": [], "relations": [], "validTo": [], "unchanged": [], "restored": [], "expired": [],
             "kept": {"facts": 0, "pending": [], "pendingChanges": [], "siblings": {"active": [], "pending": []}},
-            "emptied": [], "unconfirmed": []}
+            "emptied": [], "unconfirmed": [], "later": {}}
     change = (world or {}).get("change") or {}
     where = "ChangeProposal %s" % change.get("id")
     label, target_id = change.get("targetLabel"), change.get("targetId")
@@ -369,13 +397,17 @@ def withdraw_plan(world):
     if errors:
         return plan
     items = [{"label": label, "id": target_id}]
-    removed = {}     # 領域ごとの、外す有効なものの数
+    removed = {}     # 領域ごとの、外す有効なもののうち、今日のものの数（終わったもの・始まりの日が先のものは数えない）
+    later_out = {}   # 領域ごとの、外すもののうち、始まりの日が先のものの始まりの日
+    today = world.get("today")
     gone = {}        # 失効の案が外れる対象 {対象の ID: (対象, {外れる失効の案の ID})}
     facts_out = set()
 
-    def count(domain):
-        if domain:
+    def count(domain, when="now", start=None):
+        if domain and when == "now":
             removed[domain] = removed.get(domain, 0) + 1
+        elif domain and when == "later":
+            later_out.setdefault(domain, []).append(semantics.iso_day(start))
     if label in ("NgAction", "CarePreference"):
         count(label)
         plan["kept"]["pendingChanges"] = [p["id"] for p in world.get("pendingChanges") or []]
@@ -395,7 +427,12 @@ def withdraw_plan(world):
             else:
                 items.append({"label": d["label"], "id": d["id"]})
                 facts_out.add(d["id"])
-                count(_domain(d["label"], d.get("node")))
+                node = d.get("node") or {}
+                if d["label"] == "Involvement":
+                    count(_domain(d["label"], node), _when(today, node.get("startDate"), node.get("endDate"), node.get("howEnded") or ""),
+                          node.get("startDate"))
+                else:
+                    count(_domain(d["label"], node))
         for d in expires:
             subject = d.get("subject") or {}
             if subject.get("id") in facts_out or subject.get("status") != "Active":
@@ -412,7 +449,7 @@ def withdraw_plan(world):
                 plan["kept"]["facts"] += 1
             else:
                 plan["relations"].append({"personId": r["personId"], "kind": r["kind"]})
-                count(_domain("RELATED_TO", kind=r["kind"]))
+                count(_domain("RELATED_TO", kind=r["kind"]), _when(today, r.get("since"), r.get("until")), r.get("since"))
         for s in world.get("siblings") or []:
             if s.get("status") in ("Active", "Pending"):
                 plan["kept"]["siblings"]["active" if s["status"] == "Active" else "pending"].append(s["id"])
@@ -422,7 +459,6 @@ def withdraw_plan(world):
             if v.get("status") == "Active" and not _active_others(v.get("confirms"), target_id):
                 items.append({"label": "Review", "id": v["id"]})
                 reviews_out[v["domain"]] = reviews_out.get(v["domain"], 0) + 1
-    today = world.get("today")
     for sid, (subject, out_ids) in sorted(gone.items()):
         rows = sorted((world.get("expires") or {}).get(sid) or [], key=lambda r: (r.get("at") or "", r["id"]))
         before = semantics.iso_day(subject.get("validTo"))
@@ -445,6 +481,13 @@ def withdraw_plan(world):
     plan["items"] = items
     counts = world.get("counts") or {}
     plan["emptied"] = [d for d in DOMAINS if removed.get(d) and counts.get(d, 0) - removed[d] <= 0]
+    for d in plan["emptied"]:   # 今日は 0 件になるが、始まりの日が先のものが残る領域（一緒に外れる先のものは除く）
+        days = sorted(x for x in ((world.get("later") or {}).get(d) or []) if x)
+        for x in later_out.get(d) or []:
+            if x in days:
+                days.remove(x)
+        if days:
+            plan["later"][d] = days
     review_counts = world.get("reviewCounts") or {}
     plan["unconfirmed"] = [d for d in DOMAINS if reviews_out.get(d) and d not in plan["emptied"]
                            and counts.get(d, 0) - removed.get(d, 0) <= 0 and review_counts.get(d, 0) - reviews_out[d] <= 0]
