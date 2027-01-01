@@ -348,7 +348,7 @@ def test_an_involvement_and_a_document_with_an_old_provider_line_go_through_the_
     shown = screen.calls[0][4]
     assert shown.count("原文の名前の記録なし") == 1 and text.count("原文の名前の記録なし") == 0
     assert shown.count("出どころ：他の機関の書面") == 1 and shown.count(name) == 1 and text.count(name) == 0
-    assert shown.count(ORG) == 0 and shown.count("確度/情報源") == 1 and shown.count("Agency") == 0, "機関の番号と英語の値を出さない"
+    assert shown.count(ORG) == 0 and shown.count("確度／情報源") == 1 and shown.count("Agency") == 0, "機関の番号と英語の値を出さない"
     with windows(APPROVE):
         _, a = call("review_item", {"code": setup["code"], "target_id": ids["ra"]})
     with windows(REJECT):  # 関わりは差し戻す

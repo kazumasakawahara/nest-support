@@ -915,9 +915,9 @@ def test_certainty_and_informant_are_shown_side_by_side_in_japanese_for_every_va
     assert len(names["certainty"]) == 5 and len(names["informantKind"]) == 5
     for c, c_name in names["certainty"].items():
         for i, i_name in names["informantKind"].items():
-            assert semantics.marks(c, i) == "%s/%s" % (c_name, i_name)
-    assert semantics.marks("Hearsay", "Family") == "伝聞/家族・親族"
-    assert semantics.marks("Xx", "Yy") == "Xx/Yy", "表示名の無い値は、値のまま出す（黙って落とさない）"
+            assert semantics.marks(c, i) == "%s／%s" % (c_name, i_name)
+    assert semantics.marks("Hearsay", "Family") == "伝聞／家族・親族"
+    assert semantics.marks("Xx", "Yy") == "Xx／Yy", "表示名の無い値は、値のまま出す（黙って落とさない）"
 
 
 @pytest.mark.parametrize("informant, provided, told, kind, shown", [
@@ -968,8 +968,8 @@ def test_the_skill_queries_return_the_informant_and_pass_the_read_tool(skill, co
 def test_the_terminal_list_shows_certainty_and_informant_and_stops_as_before():
     term = rw._terminal()
     row = {"label": "NgAction", "node": {}, "evidenceMarks": [["Hearsay", "Family"]], "relationMarks": []}
-    assert term._marks(row) == "確度/情報源 伝聞/家族・親族"
+    assert term._marks(row) == "確度／情報源 伝聞／家族・親族"
     assert term._marks({"label": "Record", "node": {"certainty": "Confirmed", "informantKind": "DocumentOnly"}}) \
-        == "確度/情報源 確認済み/記録を見ただけ"
-    assert term._marks({"label": "Person", "node": {}}) == "確度/情報源 無い"
+        == "確度／情報源 確認済み／記録を見ただけ"
+    assert term._marks({"label": "Person", "node": {}}) == "確度／情報源 無い"
     assert term.main(["show", "--id", "XYZ-1"]) == 1 and term.main(["list", "--code", "C-1"]) == 1, "止まり方と終わりの番号は前と同じ"

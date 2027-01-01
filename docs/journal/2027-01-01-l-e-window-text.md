@@ -13,15 +13,15 @@ Mac の結果（河原さん）：DB を含む全試験 2803 合格・失敗 0�
 - 窓の文は端末の show の写しにしない。計画の 4 の形で別に組み立てる。英語の値・由来・機関の番号を出さない
 - 何枚かのとき、どの枚にも本人の仮名と対象の ID。最後の一枚には事実の文も
 - 一枚の上限に行数（20 行）を入れる
-- 確度と情報源の区切りは「/」（「伝聞/家族・親族」）
+- 確度と情報源の区切りは「／」（「伝聞／家族・親族」）
 - 計画と違えた所は、「違えた所」として報告の初めに並べる。試験は先に書き、落ちるのを見てから直す
 
 ## 直したもの
 
 - `nest/gate/review_window.py`：窓の文を組み立てる所（`compose`）、個人の側から読む所（`_read`）、資源の側を引いて止める所（`load`）、枚ごとに頭の行・末尾の ID の行・最後の枚の繰り返しの行を付ける所（`sheets`）、行数の上限（`PAGE_LINES`）。端末の show の出力を受ける作りは外した
 - `nest/gate/approve.py`：根拠の記録の日付（聞いた日・出来事の日・書面を受けた日）を読む列を足した。承認・差し戻しの動きは変えていない
-- `nest/semantics.py`・`scripts/review_proposals.py`：区切りを「/」に。端末の止まり方と引数は変えていない
-- スキル 3 本（neo4j-support-db・visit-prep・emergency-protocol）と `docs/SEMANTICS.md` の例を「伝聞/家族・親族」に
+- `nest/semantics.py`・`scripts/review_proposals.py`：区切りを「／」に。端末の止まり方と引数は変えていない
+- スキル 3 本（neo4j-support-db・visit-prep・emergency-protocol）と `docs/SEMANTICS.md` の例を「伝聞／家族・親族」に
 - 文書：計画の 14、手順書 4.5 の (d)、台帳 G-164、HANDOVER
 
 ## 試験

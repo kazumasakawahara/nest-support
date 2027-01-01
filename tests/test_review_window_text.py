@@ -2,14 +2,14 @@
 
 656fbee を河原さんが Mac で確かめた後の直し：
 - 窓の文は、端末の show の写しにしない。計画の 4 の形で別に組み立てる（読む元は共通）。順は、本人の仮名 → 種類と危険度など →
-  事実の文 → 引用 → 確度/情報源 → 出どころと提供元 → 日付 → 同じ記録を根拠にするほかの未確定の件数
+  事実の文 → 引用 → 確度／情報源 → 出どころと提供元 → 日付 → 同じ記録を根拠にするほかの未確定の件数
 - 英語の値（Pending・Record・Hearsay など）、「由来 AiExtracted」、「（reject）」、機関の番号（ORG-…）は出さない。対象の ID は一度だけ
 - 人（Person）の窓には名前を出す（窓にだけ。返事・理由・注意・next・例外の文には入れない）。人の窓には続柄とその根拠の記録だけを出し、
   その人が話したほかの記録は件数だけ
 - 資源の DB を読めない・機関を一つでも引けないときは、関わり・提供元の線がある記録・根拠の記録に提供元の線がある事実のどれも、窓を出さない
 - 何枚かに分けたとき、どの枚にも本人の仮名と対象の ID を出す。最後の一枚には、事実の文も出す（繰り返しの行は「つなぐと一致」の外）
 - 一枚の上限に、字数のほかに行数も入れる
-- 確度と情報源の区切りは「/」（「伝聞/家族・親族」）
+- 確度と情報源の区切りは「／」（「伝聞／家族・親族」）
 """
 import contextlib
 import re
@@ -61,7 +61,7 @@ RECORD = raw("Record", REC, {"kind": "Interview", "text": "母は、朝は機嫌
              record=ev(quote="母は、朝は機嫌がよいと話した。"), others=2)
 RECORD_TEXT = """記録（聞き取り）
   引用：「母は、朝は機嫌がよいと話した。」
-  確度/情報源：伝聞/家族・親族
+  確度／情報源：伝聞／家族・親族
   聞いた日：2026-12-15
 この記録を根拠にする未確定：2 件"""
 
@@ -74,7 +74,7 @@ DOCUMENT = raw("Record", REC, {"kind": "Document", "text": "生活保護を受�
 DOCUMENT_TEXT = """記録（文書の要旨）
   要約：生活保護を受けている。
   引用：「2026 年 12 月 1 日から生活保護を開始する。」
-  確度/情報源：伝聞/記録を見ただけ
+  確度／情報源：伝聞／記録を見ただけ
   出どころ：他の機関の書面
   提供元（職員が選んだ機関）：架空市しらさぎ区役所 生活保護担当（架空）・所在地 架空市しらさぎ区／見分ける情報：種類 福祉事務所
   書面に書かれた名前：しらさぎ区役所 保護課
@@ -96,11 +96,11 @@ NG_TEXT = """禁忌（生命に関わる）
   有効の始まり：2026-12-01
 根拠の記録 %s
   引用：「母によると、卵で息が苦しくなる。」
-  確度/情報源：伝聞/家族・親族
+  確度／情報源：伝聞／家族・親族
   聞いた日：2026-12-15
 根拠の記録 %s（差し戻し済み）
   引用：「2026 年 12 月 1 日から生活保護を開始する。」
-  確度/情報源：伝聞/記録を見ただけ
+  確度／情報源：伝聞／記録を見ただけ
   出どころ：他の機関の書面
   提供元（職員が選んだ機関）：架空市しらさぎ区役所 生活保護担当（架空）・所在地 架空市しらさぎ区／見分ける情報：種類 福祉事務所
   書面に書かれた名前：原文の名前の記録なし
@@ -115,7 +115,7 @@ CARE_TEXT = """推奨ケア（食事）
   優先度：高
 根拠の記録 %s
   引用：「職員が昼食で見た。」
-  確度/情報源：確認済み/機関
+  確度／情報源：確認済み／機関
   出どころ：記録者の観察
   聞いた日：2026-12-15
 同じ記録を根拠にする、ほかの未確定：0 件""" % REC
@@ -130,7 +130,7 @@ PERSON_TEXT = """人
 続柄：本人 %s の親（確度 伝聞）
 続柄の根拠の記録 %s
   引用：「母が電話で話した。」
-  確度/情報源：伝聞/家族・親族
+  確度／情報源：伝聞／家族・親族
   聞いた日：2026-12-15
 この人が話した、ほかの記録：3 件（ここには出さない。それぞれ別に確かめる）""" % (CODE, REC)
 
@@ -146,7 +146,7 @@ INVOLVEMENT_TEXT = """関わり（サービスの提供）
   機関：架空のつばさ作業所（架空）・所在地 架空市みなと区／見分ける情報：種類 事業所／サービス 生活介護
 根拠の記録 %s
   引用：「週一回、つばさ作業所に通っている。」
-  確度/情報源：伝聞/機関
+  確度／情報源：伝聞／機関
   出どころ：機関の情報（出どころの記録なし）
   聞いた日：2026-12-15
 同じ記録を根拠にする、ほかの未確定：0 件""" % REC
@@ -162,7 +162,7 @@ SUPPORT_TEXT = """支援の記録（訪問）
   効果：どちらとも言えない
 根拠の記録 %s
   引用：「自宅を訪問。母と本人に会う。」
-  確度/情報源：確度の記載なし/機関
+  確度／情報源：確度の記載なし／機関
   出どころ：記録者の観察
   出来事の日：2026-11-01
 同じ記録を根拠にする、ほかの未確定：0 件""" % REC
@@ -174,7 +174,7 @@ CERTIFICATE_TEXT = """手帳・受給者証（療育手帳）
   次の更新の日：2027-03-31
 根拠の記録 %s
   引用：「母によると、卵で息が苦しくなる。」
-  確度/情報源：確認済み/家族・親族
+  確度／情報源：確認済み／家族・親族
   聞いた日：2026-12-15
 同じ記録を根拠にする、ほかの未確定：0 件""" % REC
 
@@ -184,7 +184,7 @@ ASSISTANCE_TEXT = """年金・手当・生活保護（生活保護）
   始まり：2026-12-01
 根拠の記録 %s
   引用：「2026 年 12 月 1 日から生活保護を開始する。」
-  確度/情報源：伝聞/記録を見ただけ
+  確度／情報源：伝聞／記録を見ただけ
   出どころ：他の機関の書面
   提供元（職員が選んだ機関）：架空市しらさぎ区役所 生活保護担当（架空）・所在地 架空市しらさぎ区／見分ける情報：種類 福祉事務所
   書面に書かれた名前：しらさぎ区役所 保護課
@@ -259,25 +259,25 @@ def test_every_enum_value_is_shown_by_its_name_in_the_window():
 def test_certainty_and_informant_are_not_shown_twice_in_the_window_of_a_record():
     for data in (RECORD, DOCUMENT):
         text = rw.compose(data, PLACES)
-        assert text.count("確度/情報源") == 1 and text.count("情報源：") == 1 and "\n  確度：" not in text
+        assert text.count("確度／情報源") == 1 and text.count("情報源：") == 1 and "\n  確度：" not in text
         assert "記録の種類" not in text, "種類は頭の行に一度だけ"
 
 
-# ---- 確度と情報源の区切りは「/」（SEMANTICS・スキル・端末・窓でそろえる） ----
+# ---- 確度と情報源の区切りは「／」（SEMANTICS・スキル・端末・窓でそろえる） ----
 
 def test_the_separator_of_certainty_and_informant_is_a_slash_everywhere():
-    assert semantics.marks("Hearsay", "Family") == "伝聞/家族・親族"
-    assert semantics.marks("Confirmed", "DocumentOnly") == "確認済み/記録を見ただけ"
+    assert semantics.marks("Hearsay", "Family") == "伝聞／家族・親族"
+    assert semantics.marks("Confirmed", "DocumentOnly") == "確認済み／記録を見ただけ"
     term = rw._terminal()
-    assert term._marks({"label": "NgAction", "node": {}, "evidenceMarks": [["Hearsay", "Family"]]}) == "確度/情報源 伝聞/家族・親族"
+    assert term._marks({"label": "NgAction", "node": {}, "evidenceMarks": [["Hearsay", "Family"]]}) == "確度／情報源 伝聞／家族・親族"
     texts = [REPO / "docs" / "SEMANTICS.md"] + [REPO / "claude-skills" / s / "SKILL.md"
                                                 for s in ("neo4j-support-db", "visit-prep", "emergency-protocol")]
     for path in texts:
         text = path.read_text(encoding="utf-8")
-        assert "伝聞/家族・親族" in text, path
+        assert "伝聞／家族・親族" in text, path
         assert "伝聞・家族・親族" not in text, path
     script = (REPO / "scripts" / "review_proposals.py").read_text(encoding="utf-8")
-    assert "確度・情報源" not in script and "確度/情報源" in script
+    assert "確度・情報源" not in script and "確度／情報源" in script
 
 
 # ---- 何枚かに分けたとき ----

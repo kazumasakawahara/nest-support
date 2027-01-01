@@ -13,7 +13,7 @@
   サービスの種類・終わり方の行を出す。名前は資源の側から引く（2026-11-12 河原さん。journal 2026-11-11 の論点 5）
 - list の各行に、根拠の引用の冒頭を短く添える（記録はその引用、ほかは根拠の一つ目の引用。人は続柄の根拠の一つ目。記録の ID の順）。
   長ければ切る。どれを承認するか一覧で選べるように（2026-11-12 河原さん）
-- 確度と情報源は、必ず並べて日本語の表示名で出す（list・show・approve・reject。例：「伝聞/家族・親族」）。根拠の記録の出どころ
+- 確度と情報源は、必ず並べて日本語の表示名で出す（list・show・approve・reject。例：「伝聞／家族・親族」）。根拠の記録の出どころ
   （他の機関の書面／他の機関の人から聞いた話／記録者の観察／機関の情報（出どころの記録なし））も出す（2027-01-01 河原さん。台帳 G-161・G-163）
 - list --rejected：差し戻したものを、差し戻した順に理由と出す（台帳 G-91）
 - approve・reject：一件ずつ承認（Active）・差し戻し（Inactive）する。差し戻しには理由を一行添えられる（--reason。AuditLog の reason。名前を書かない）。ゲートの承認（nest.gate.approve）を通すので、
@@ -106,7 +106,7 @@ def _print_quotes(quotes, target_id=None, providers=None):
     for q in quotes:
         state = "" if q["recordId"] == target_id else (
             "・未確定。先に承認する" if q.get("status") == "Pending" else "・差し戻し済み" if q.get("status") == "Inactive" else "")
-        print("  根拠 %s（確度/情報源：%s%s）：%s" % (q["recordId"], semantics.marks(q["certainty"], q["informantKind"]), state, q["quote"]))
+        print("  根拠 %s（確度／情報源：%s%s）：%s" % (q["recordId"], semantics.marks(q["certainty"], q["informantKind"]), state, q["quote"]))
         lines = (providers or {}).get(q["recordId"], [])
         for line in lines:
             print(line)
@@ -131,7 +131,7 @@ def _marks(r):
     found = ([[node.get("certainty"), node.get("informantKind")]] if r["label"] == "Record" else []) \
         + list(r.get("evidenceMarks") or []) + list(r.get("relationMarks") or [])
     mark = next((m for m in found if m and m[0] and m[1]), None)
-    return "確度/情報源 %s" % semantics.marks(mark[0], mark[1]) if mark else "確度/情報源 無い"
+    return "確度／情報源 %s" % semantics.marks(mark[0], mark[1]) if mark else "確度／情報源 無い"
 
 
 def _places(resource_driver, org_ids, open_resource=None):
@@ -284,7 +284,7 @@ def _relation_lines(relations):
             r["code"], _relation_name(r["kind"]), status, r["certainty"], names["certainty"].get(r["certainty"], r["certainty"])))
         for e in r["evidence"]:
             state = "・未確定。先に承認する" if e.get("status") == "Pending" else "・差し戻し済み" if e.get("status") == "Inactive" else ""
-            out.append("  続柄の根拠 %s（確度/情報源：%s%s）：%s" % (e["recordId"], semantics.marks(e["certainty"], e["informantKind"]), state, e["quote"]))
+            out.append("  続柄の根拠 %s（確度／情報源：%s%s）：%s" % (e["recordId"], semantics.marks(e["certainty"], e["informantKind"]), state, e["quote"]))
             source = semantics.source_of(e["informantKind"], e.get("provided"), e.get("told"), e.get("kind"))
             if source:
                 out.append("  出どころ（続柄の根拠 %s）：%s" % (e["recordId"], source))

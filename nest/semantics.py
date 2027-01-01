@@ -93,9 +93,9 @@ SOURCE_UNKNOWN = "機関の情報（出どころの記録なし）"
 
 
 def marks(certainty, informant_kind):
-    """確度と情報源を、並べて日本語の表示名で（例：「伝聞/家族・親族」。区切りは「/」。2027-01-01 河原さん。台帳 G-164）。表示名の無い値は、値のまま出す。"""
+    """確度と情報源を、並べて日本語の表示名で（例：「伝聞／家族・親族」。区切りは「／」。2027-01-01 河原さん。台帳 G-164）。表示名の無い値は、値のまま出す。"""
     names = enum_names()
-    return "%s/%s" % (names.get("certainty", {}).get(certainty, certainty), names.get("informantKind", {}).get(informant_kind, informant_kind))
+    return "%s／%s" % (names.get("certainty", {}).get(certainty, certainty), names.get("informantKind", {}).get(informant_kind, informant_kind))
 
 
 def source_of(informant_kind, provided, told, kind):

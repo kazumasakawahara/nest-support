@@ -3,7 +3,7 @@
 - 職員が、Claude Desktop の会話ではなく、受付が出す窓で、一件の中身を読んで「承認する」「差し戻す」「やめる」を選ぶ。
   窓に出す中身（事実の文・引用・人や機関の名前）と、差し戻しの理由は、Claude に返さない
 - 窓の文は、端末の show の写しにせず、ここで組み立てる（compose。2027-01-01 河原さん。台帳 G-164）。読む元（DB から取る所）は端末と共通。
-  順は、本人の仮名 → 種類と危険度など → 事実の文 → 引用 → 確度/情報源 → 出どころと提供元 → 日付 → 同じ記録を根拠にするほかの未確定の件数。
+  順は、本人の仮名 → 種類と危険度など → 事実の文 → 引用 → 確度／情報源 → 出どころと提供元 → 日付 → 同じ記録を根拠にするほかの未確定の件数。
   英語の値・由来・機関の番号は出さない。人の名前は窓にだけ出す。人の窓は続柄とその根拠の記録だけで、その人が話したほかの記録は件数だけ
 - 機関の名前が要る中身（関わり・提供元の線がある記録・根拠の記録に提供元の線がある事実）は、資源の側を読めない・一つでも引けないとき、窓を出さない
 - 一枚（PAGE_CHARS 字・PAGE_LINES 行）に収まらないときは、何枚かに分けて順に全部見せる。承認・差し戻しのボタンは最後の一枚にだけある。
@@ -203,13 +203,13 @@ def _fields(label, node, skip=()):
 def _marks(certainty, informant):
     from nest import semantics
     names = semantics.enum_names()
-    return "%s/%s" % (names["certainty"].get(certainty, certainty or "記載なし"), names["informantKind"].get(informant, informant or "記載なし"))
+    return "%s／%s" % (names["certainty"].get(certainty, certainty or "記載なし"), names["informantKind"].get(informant, informant or "記載なし"))
 
 
 def _record_lines(e, places, extra=()):
-    """記録の一件の行：引用 → 確度/情報源 → 出どころと提供元 → 日付。"""
+    """記録の一件の行：引用 → 確度／情報源 → 出どころと提供元 → 日付。"""
     from nest import semantics
-    out = ["  引用：「%s」" % (e.get("quote") or ""), "  確度/情報源：%s" % _marks(e.get("certainty"), e.get("informantKind"))]
+    out = ["  引用：「%s」" % (e.get("quote") or ""), "  確度／情報源：%s" % _marks(e.get("certainty"), e.get("informantKind"))]
     providers = list(e.get("providers") or [])
     source = semantics.source_of(e.get("informantKind"), e.get("provided") or bool(providers), e.get("told"), e.get("kind"))
     if source:
