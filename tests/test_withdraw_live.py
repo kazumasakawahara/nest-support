@@ -14,6 +14,12 @@
 - 承認済みの失効の案を取り消す → 終わりの日が空に戻る。緊急時の並び：有効（戻ったものを含む）→ 失効。取り消したものは出ない
 - 取り消した記録の引用は、照会口の read_quote で返らない。取り消した後、同じ引用の記録を出し直せる
 - 廃棄で、取り消しの案も消える
+
+2027-01-01 河原さん（dbee78a を Mac で確かめた後。台帳 G-171）で足した：
+- 記録と一緒に、続柄・推奨ケア・確認の記録・承認済みの失効の案が外れ、失効の対象が有効に戻る
+- 二回の失効を、両方の順で取り消す。後の案を先に取り消すと、過ぎた日に戻って失効に変わる（返事の expired と、窓の【失効になる】）
+- 同じ書面から入った記録が多いとき（26 件）の、残りの件数
+- 取り消しの案には、根拠の記録を結べない（link_evidence）
 """
 import asyncio
 import datetime as dt
@@ -24,7 +30,7 @@ import uuid
 
 import pytest
 
-from tests.test_expire_live import TODAY, _approve, _expire, _fact, _read, _skill_queries
+from tests.test_expire_live import TODAY, _approve, _expire, _fact, _ja, _read, _skill_queries, _valid_to
 from tests.test_gate_write_live import _count
 from tests.test_mcp_gate_live import _pending, _q, driver, setup  # noqa: F401
 from tests.test_review_window_live import APPROVE, CANCEL, NEXT, _audits, _put, _rec, _status, call, typed, windows
@@ -41,13 +47,19 @@ def _submit(setup, target_id):  # noqa: F811
                                     "proposal": {"documentKind": "OwnCaseRecord", "changes": [{"kind": "Withdraw", "targetId": target_id}]}})
 
 
-def _open(setup, change):  # noqa: F811
-    """承認の窓を最後の枚まで見て「承認する」。返り値 (返った文, 返事)"""
+def _open_seen(setup, change):  # noqa: F811
+    """承認の窓を最後の枚まで見て「承認する」。返り値 (返った文, 返事, 窓に出た文の全部)"""
     with windows(CANCEL):
         _, probe = call("review_item", {"code": setup["code"], "target_id": change})
     total = probe.get("pages") or 1
-    with windows(*([NEXT] * (total - 1) + [APPROVE])):
-        return call("review_item", {"code": setup["code"], "target_id": change})
+    with windows(*([NEXT] * (total - 1) + [APPROVE])) as screen:
+        text, out = call("review_item", {"code": setup["code"], "target_id": change})
+    return text, out, "\n".join(c[4] for c in screen.calls)
+
+
+def _open(setup, change):  # noqa: F811
+    """承認の窓を最後の枚まで見て「承認する」。返り値 (返った文, 返事)"""
+    return _open_seen(setup, change)[:2]
 
 
 def _withdraw(setup, target_id, reason=WHY):  # noqa: F811
@@ -55,11 +67,16 @@ def _withdraw(setup, target_id, reason=WHY):  # noqa: F811
     text, out = _submit(setup, target_id)
     assert out["ok"], out
     change = out["ids"]["change-1"]
-    text2, first = _open(setup, change)
-    assert first["ok"] and first["decision"] == "withdraw" and first["withdrawToken"], first
+    text2, first, shown = _open_seen(setup, change)
+    # 窓で「承認する」を選んだだけでは、まだ何も書いていないので ok は偽（2027-01-01 河原さん。台帳 G-171）
+    assert first["ok"] is False and first["decision"] == "withdraw" and first["withdrawToken"], first
     with windows(typed(reason)):
         text3, done = call("withdraw_reason", {"code": setup["code"], "withdraw_token": first["withdrawToken"]})
+    SEEN[change] = shown
     return change, done, text + text2 + text3
+
+
+SEEN = {}  # 取り消しの案の ID → 承認の窓に出た文（_withdraw が残す。窓の文を確かめる試験が読む）
 
 
 def _moment(text):
@@ -300,3 +317,130 @@ def test_the_same_quote_can_be_submitted_again_after_the_withdrawal_and_the_purg
     assert out["ok"] and out["written"], out["errors"]
     assert _count(driver, mine, ids=[change]) == 0
     assert _count(driver, "MATCH (n) WHERE n.ngActionId = $ng OR n.recordId = $rec RETURN count(n) AS n", ng=ng, rec=rec) == 0
+
+
+# ---- 2027-01-01 河原さん（台帳 G-171）：Mac で足した確かめを、試験に入れる ----
+
+def test_a_record_takes_its_relation_care_preference_review_and_expire_proposal_and_the_fact_is_valid_again(driver, setup):  # noqa: F811
+    from nest.gate import intake
+    from nest.gate import write as gw
+    yesterday = TODAY - dt.timedelta(days=1)
+    _, ng, _, w_ng = _fact(driver, setup)
+    word = uuid.uuid4().hex[:8]
+    quote = "架空 %s：母によると、%sまでで卵の制限は終わった。音楽を聴くと落ち着く" % (word, _ja(yesterday))
+    p = {"documentKind": "OwnCaseRecord", "clientId": setup["client"],
+         "newPeople": [{"ref": "mother", "relation": {"kind": "Parent", "quote": quote}}],
+         "facts": [{"quote": quote, "recordKind": "Interview", "certainty": "Hearsay", "informantKind": "Family", "toldBy": "mother"}],
+         "carePreferences": [{"quote": quote, "category": "Calming", "instruction": "音楽を聴いてもらう（架空 %s）" % word}]}
+    rep = intake.check(p, "架空の補足メモ\n%s【伝聞】\n" % quote, setup["admin"], "req-" + uuid.uuid4().hex)
+    assert rep["ok"], rep["errors"]
+    out = gw.submit(rep["request"], driver)
+    assert out["ok"], out["errors"]
+    rec, person, cp = out["ids"]["fact-1"], out["ids"]["mother"], out["ids"]["carePreference-1"]
+    for label, target in (("Record", rec), ("Person", person), ("CarePreference", cp)):
+        _approve(driver, setup, label, target)
+    # 承認済みの失効の案：この記録だけを根拠にする（既にある有効な記録を根拠に指す形）
+    part = quote[quote.index("母によると"):quote.index("。")]
+    _, sent = call("submit_proposal", {"code": setup["code"], "original": "", "proposal": {
+        "documentKind": "OwnCaseRecord",
+        "changes": [{"kind": "Expire", "targetId": ng, "validTo": str(yesterday), "quote": part, "evidenceRecordId": rec}]}})
+    assert sent["ok"], sent
+    expire = sent["ids"]["change-1"]
+    with windows(APPROVE):
+        _, approved = call("review_item", {"code": setup["code"], "target_id": expire})
+    assert approved["ok"] and approved["decision"] == "approved", approved
+    assert _valid_to(driver, "NgAction", ng) == (str(yesterday), "Active")
+    review = _review(driver, setup, "CarePreference", rec, "2026-12-01T10:00:00+09:00")
+    relation = "MATCH (:Person {personId: $p})-[r:RELATED_TO]->(:Client {clientId: $c}) RETURN r.status AS s"
+    assert _q(driver, relation, p=person, c=setup["client"]) == [{"s": "Active"}]
+
+    change, done, text = _withdraw(setup, rec)
+    assert done["ok"] and done["decision"] == "withdrawn", done
+    assert {(w["label"], w["id"]) for w in done["withdrawn"]} == \
+        {("Record", rec), ("CarePreference", cp), ("ChangeProposal", expire), ("Review", review)}
+    assert done["withdrawn"][0] == {"label": "Record", "id": rec}, "対象が先頭"
+    assert done["relations"] == [{"label": "Person", "id": person}]
+    assert done["restored"] == [{"label": "NgAction", "id": ng}] and done["expired"] == []
+    assert text.count(word) == 0 and text.count(w_ng) == 0 and WHY not in text and str(yesterday) not in text, "中身・理由・日付は返事に無い"
+    assert [_state(driver, label, i) for label, i in (("Record", rec), ("CarePreference", cp), ("ChangeProposal", expire),
+                                                       ("Review", review), ("NgAction", ng))] == \
+        ["Inactive", "Inactive", "Inactive", "Inactive", "Active"]
+    assert _valid_to(driver, "NgAction", ng) == (None, "Active"), "失効の対象は、有効に戻る（終わりの日が空）"
+    assert _q(driver, relation, p=person, c=setup["client"]) == [{"s": "Inactive"}], "続柄だけ外す"
+    assert _q(driver, "MATCH (p:Person {personId: $p}) RETURN p.status AS s", p=person) == [{"s": "Active"}], "人は無効にしない"
+    assert [_audits(driver, "Inactivate", i) for i in (rec, cp, expire, review, ng)] == [1, 1, 1, 1, 0]
+    assert _count(driver, "MATCH (a:AuditLog {action: 'Inactivate', targetLabel: 'RELATED_TO', targetId: $p}) RETURN count(a) AS n",
+                  p=person) == 1
+    shown = SEEN[change]
+    assert "【この禁忌は、また有効になる】" in shown and "続柄" in shown and "確認の記録（" in shown and "失効の案" in shown
+    row = _emergency(driver, setup)
+    assert [(n["expired"], w_ng in n["action"]) for n in row["ngActions"]] == [(False, True)]
+    assert word not in json.dumps(row, ensure_ascii=False, default=str), "取り消した推奨ケアは出ない"
+
+
+@pytest.mark.parametrize("later_first", [True, False], ids=["後の案を先に取り消す", "前の案を先に取り消す"])
+def test_two_expire_proposals_are_withdrawn_in_both_orders(driver, setup, later_first):  # noqa: F811
+    yesterday, tomorrow = TODAY - dt.timedelta(days=1), TODAY + dt.timedelta(days=1)
+    _, ng, _, word = _fact(driver, setup)
+    first = _expire(driver, setup, "NgAction", ng, yesterday)
+    assert _emergency(driver, setup)["ngActions"][0]["expired"] is True
+    second = _expire(driver, setup, "NgAction", ng, tomorrow)
+    assert _valid_to(driver, "NgAction", ng) == (str(tomorrow), "Active") and _emergency(driver, setup)["ngActions"][0]["expired"] is False
+    me = {"label": "NgAction", "id": ng}
+    if later_first:
+        change, done, text = _withdraw(setup, second)
+        assert done["ok"] and done["withdrawn"] == [{"label": "ChangeProposal", "id": second}], done
+        assert done["expired"] == [me] and done["restored"] == [], "過ぎた日に戻るので、有効から失効に変わる"
+        assert "失効に変わった" in done["summary"] and "expired" in done["next"]
+        assert text.count(word) == 0 and str(yesterday) not in text and str(tomorrow) not in text and WHY not in text
+        assert _valid_to(driver, "NgAction", ng) == (str(yesterday), "Active"), "途中の日付：前の失効の案の日に戻る"
+        assert _emergency(driver, setup)["ngActions"][0]["expired"] is True
+        shown = SEEN[change]
+        assert shown.count("【この禁忌は、失効になる】") >= 1 and "また有効になる" not in shown
+        assert "確かめているもの：" not in shown or "【この禁忌は、失効になる】" in shown.split("確かめているもの：")[-1].split("\n")[0]
+        _, done, _ = _withdraw(setup, first)
+        assert done["ok"] and done["restored"] == [me] and done["expired"] == [], done
+    else:
+        _, done, _ = _withdraw(setup, first)
+        assert done["ok"] and done["withdrawn"] == [{"label": "ChangeProposal", "id": first}], done
+        assert done["expired"] == [] and done["restored"] == [], "後の失効の案が残るので、終わりの日は変わらない"
+        assert _valid_to(driver, "NgAction", ng) == (str(tomorrow), "Active"), "途中の日付：後の失効の案の日のまま"
+        _, done, _ = _withdraw(setup, second)
+        assert done["ok"] and done["expired"] == [] and done["restored"] == [], "今も有効だったので、有効に戻ったとは言わない"
+    assert _valid_to(driver, "NgAction", ng) == (None, "Active"), "最後は、終わりの日が空"
+    assert [_state(driver, "ChangeProposal", c) for c in (first, second)] == ["Inactive", "Inactive"]
+    assert _emergency(driver, setup)["ngActions"][0]["expired"] is False
+
+
+def test_many_records_of_the_same_document_are_counted_and_left(driver, setup):  # noqa: F811
+    word = uuid.uuid4().hex[:8]
+    doc = uuid.uuid4().hex + uuid.uuid4().hex  # 架空の書面の指紋（16 進 64 字）
+    refs = ["r%02d" % n for n in range(26)]
+    ids = _put(driver, setup,
+               [(ref, "Record", _rec("架空 %s：書面の %d 行目の話" % (word, n), documentHash=doc)) for n, ref in enumerate(refs)],
+               [{"type": "ABOUT", "from": ref, "to": "client"} for ref in refs]
+               + [{"type": "AUTHORED_BY", "from": ref, "to": "staff"} for ref in refs])
+    active, pending = refs[:21], refs[21:]   # 対象 1 件＋有効 20 件、未確定 5 件
+    for ref in active:
+        _approve(driver, setup, "Record", ids[ref])
+    change, done, text = _withdraw(setup, ids["r00"])
+    assert done["ok"] and done["withdrawn"] == [{"label": "Record", "id": ids["r00"]}], done
+    assert done["kept"]["siblings"] == {"active": sorted(ids[r] for r in active[1:]), "pending": sorted(ids[r] for r in pending)}
+    assert len(done["kept"]["siblings"]["active"]) + len(done["kept"]["siblings"]["pending"]) == 25
+    assert "同じ書面から入った、ほかの有効・未確定の記録：25 件" in SEEN[change]
+    assert text.count(word) == 0
+    assert [_state(driver, "Record", ids[r]) for r in refs] == ["Inactive"] + ["Active"] * 20 + ["Pending"] * 5, "残りは外れていない"
+    (q,) = [q for q in _skill_queries("data-quality-agent") if "documentHash" in q]
+    (mine,) = [r for r in _read(driver, q) if r["code"] == setup["code"]]
+    assert (mine["withdrawnRecords"], mine["leftRecords"], mine["leftPending"]) == (1, 25, 5)
+
+
+def test_evidence_cannot_be_linked_to_a_withdraw_proposal(driver, setup):  # noqa: F811
+    from nest.gate import write as gw
+    rec, ng, _, _ = _fact(driver, setup)
+    _, out = _submit(setup, ng)
+    change = out["ids"]["change-1"]
+    linked = gw.link_evidence(driver, setup["admin"], {"label": "ChangeProposal", "id": change}, rec, "req-" + uuid.uuid4().hex)
+    assert not linked["ok"] and "取り消しの案" in "".join(linked["errors"])
+    assert _count(driver, "MATCH (:ChangeProposal {changeProposalId: $id})-[e:EVIDENCED_BY]->() RETURN count(e) AS n", id=change) == 0
+    assert _count(driver, "MATCH (a:AuditLog {action: 'LinkEvidence', targetId: $id}) RETURN count(a) AS n", id=change) == 0

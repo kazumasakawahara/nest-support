@@ -98,7 +98,8 @@ REVIEW_NEXT = {
     "withdraw": ("まだ何も変えていない。職員が窓で、取り消しの案の「承認する」を選んだ。職員に「Mac の画面に、取り消す理由を打つ窓が出ます」と"
                  "伝えてから、withdrawToken で withdraw_reason を呼ぶ。理由は職員が窓に打つ。会話で理由を尋ねない・受け取らない・自分で考えない"),
     "withdrawn": ("取り消した（理由は記録に残した。Claude には返らない）。職員に、取り消した件数と ID をそのまま伝える。"
-                  "restored があれば「有効に戻った禁忌・推奨ケアがある」と ID を伝える。kept の pending（未確定のまま残したもの）は、"
+                  "restored があれば「有効に戻った禁忌・推奨ケアがある」と ID を伝える。expired があれば「失効に変わった禁忌・推奨ケアが"
+                  "ある（今日から、失効として出る）」と ID を伝える（有効に戻ったものと分けて言う）。kept の pending（未確定のまま残したもの）は、"
                   "一件ずつ review_item で確かめて差し戻す。kept の siblings（同じ書面から入った、ほかの記録）があれば、件数と ID を"
                   "有効と未確定に分けて伝え、別人の書面なら残りも取り消しを続けるかを職員に尋ねる（自分で決めて続けない。"
                   "有効は一件ずつ取り消しの案、未確定は差し戻し）。取り消したものの中身は、照会口では読めない"),
@@ -144,7 +145,8 @@ def _review_summary(out, no_target="本人の仮名か対象の ID を確かめ�
         return "%s：%s を承認し、%s %s を取り消した%s%s" % (
             out["code"], name, gone[0]["label"] if gone else "対象", gone[0]["id"] if gone else "",
             "。一緒に取り消したものは %d 件" % extra if extra > 0 else "",
-            "".join("（%s %s は有効に戻った）" % (r["label"], r["id"]) for r in out.get("restored") or []))
+            "".join("（%s %s は有効に戻った）" % (r["label"], r["id"]) for r in out.get("restored") or [])
+            + "".join("（%s %s は失効に変わった）" % (r["label"], r["id"]) for r in out.get("expired") or []))
     return "%s：%s %s%s" % (out["code"], name, {"approved": "を承認した", "rejected": "を差し戻した"}.get(out.get("decision"), "は何も変えていない"),
                           applied)
 
@@ -449,7 +451,8 @@ def withdraw_reason(code: str, withdraw_token: str) -> dict:
     withdraw_token は review_item が返した取り消しの印（withdrawToken。一度だけ、短い時間だけ有効）。
     理由が使えないとき（空・短すぎる・長すぎる・改行）は、何も変えずに止まり、どれで止まったか（reason）と新しい印が返る。
     decision が withdrawn なら取り消した。withdrawn は取り消したもの（対象が先頭。記録を取り消したときは、その記録だけを根拠にする
-    事実・確認の記録・承認済みの失効の案も）、relations は続柄を外した人、restored は有効に戻った禁忌・推奨ケア、kept は残したもの
+    事実・確認の記録・承認済みの失効の案も）、relations は続柄を外した人、restored は有効に戻った禁忌・推奨ケア、
+    expired は失効に変わった禁忌・推奨ケア（後の失効の案を取り消して、過ぎた日に戻ったもの。今日から失効として出る）、kept は残したもの
     （pending：未確定のまま残した事実。後で差し戻す。siblings：同じ書面から入った、ほかの記録の ID。active は有効、pending は未確定）。
     どれもラベルと ID だけで、中身は返らない。siblings があれば、件数と ID を職員に伝え、別人の書面なら残りも続けるかを職員に尋ねる。
     窓を出した後に中身が変わっていたら、何も変えずに止まる（初めから review_item）。

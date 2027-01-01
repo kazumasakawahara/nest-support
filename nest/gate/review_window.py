@@ -336,12 +336,40 @@ def _valid_lines(subject, plan, today, pad):
 
 
 def _restored_mark(world, plan):
-    names = []
-    for r in plan["restored"]:
-        name = ap.gv.CHANGE_TARGETS.get(r["label"], "対象")
-        if name not in names:
-            names.append(name)
-    return "".join("　【この%sは、また有効になる】" % n for n in names)
+    """最後の一枚にもう一度出す印：有効に戻るもの、失効に変わるもの（2027-01-01 河原さん。台帳 G-171）"""
+    out = ""
+    for key, words in (("restored", "また有効になる"), ("expired", "失効になる")):
+        names = []
+        for r in plan[key]:
+            name = ap.gv.CHANGE_TARGETS.get(r["label"], "対象")
+            if name not in names:
+                names.append(name)
+        out += "".join("　【この%sは、%s】" % (n, words) for n in names)
+    return out
+
+
+STATE_WORDS = {"Inactive": "差し戻し済みか、取り消し済み", "Pending": "未確定"}
+
+
+def _stop_line(stop):
+    """承認できない理由を、窓の言葉で（英語の値・ラベル・ID を出さない。2027-01-01 河原さん。台帳 G-171）。ゲートの理由の文は別にある。"""
+    kind = stop.get("kind")
+    name = ap.gv.CHANGE_TARGETS.get(stop.get("label")) or ap.gv.WITHDRAW_TARGETS.get(stop.get("label"), "対象")
+    if kind == "shape":
+        return "この案は、取り消しの案の形でない。管理者が確かめる"
+    if kind == "missing":
+        return "取り消す対象が見つからない。管理者が確かめる"
+    if kind == "notMine":
+        return "取り消す対象は、この本人の%sでない" % name
+    if kind == "notActive":
+        return "取り消す対象は、有効でない（%s）。取り消せるのは、有効なものだけ" % STATE_WORDS.get(stop.get("status"), "状態を読めない")
+    if kind == "notExpire":
+        return "取り消す対象は、失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ"
+    if kind == "subjectNotActive":
+        return "失効の案の対象（禁忌・推奨ケア）が有効でない。この失効の案は取り消せない"
+    if kind == "dayMismatch":
+        return "%sの終わりの日が、承認済みの失効の案から決まる日と合わない。管理者が確かめる" % name
+    return "この案は承認できない。管理者が確かめる"
 
 
 def _domain_name(domain):
@@ -373,7 +401,7 @@ def _compose_withdraw(raw, places):
         if main not in (None, ""):
             out.append("  %s" % main)
     if plan["errors"]:
-        return "\n".join(out + ["承認できない：%s" % e for e in plan["errors"]] + ["差し戻すか、やめる"])
+        return "\n".join(out + ["承認できない：%s" % _stop_line(s) for s in plan["stops"]] + ["差し戻すか、やめる"])
     out.append(WITHDRAW_NOTE)
     kept = []
     if label == "Record":
@@ -417,6 +445,9 @@ def _compose_withdraw(raw, places):
         for e in evidence:
             out.append("%sの根拠の記録 %s%s" % ("失効の案" if label == "ChangeProposal" else "この" + name, e["recordId"], _state(e)))
             out += _record_lines(e, places)
+        staying = len([e for e in evidence if e.get("status") == "Active"])
+        if label in ("NgAction", "CarePreference") and staying:  # 2027-01-01 河原さん。台帳 G-171
+            kept.append("  根拠の記録：%d 件（有効のまま残る）。記録そのものが取り違えなら、記録のほうを取り消す" % staying)
         if plan["kept"]["pendingChanges"]:
             kept.append("  この%sの未確定の失効の案：%d 件（未確定のまま残る。取り消しの後、差し戻す）" % (name, len(plan["kept"]["pendingChanges"])))
         done = "承認すると：この失効の案は、無かったことになる。" if label == "ChangeProposal" \
@@ -847,6 +878,7 @@ def withdraw(driver, staff, code, token, open_resource=None):
                 withdrawn=[{"label": i["label"], "id": i["id"]} for i in found.get("items") or []],
                 relations=[{"label": "Person", "id": r["personId"]} for r in found.get("relations") or []],
                 restored=[{"label": r["label"], "id": r["id"]} for r in found.get("restored") or []],
+                expired=[{"label": r["label"], "id": r["id"]} for r in found.get("expired") or []],
                 kept={"facts": (found.get("kept") or {}).get("facts", 0), "pending": (found.get("kept") or {}).get("pending") or [],
                       "pendingChanges": (found.get("kept") or {}).get("pendingChanges") or [],
                       "siblings": (found.get("kept") or {}).get("siblings") or {"active": [], "pending": []}})

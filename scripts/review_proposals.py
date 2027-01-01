@@ -335,6 +335,7 @@ def _withdraw_lines(world, target_id):
     out += ["  一緒に外す続柄：Person %s（%s）" % (r["personId"], _relation_name(r["kind"])) for r in plan["relations"]]
     out += ["  終わりの日を決め直す：%s %s（今 %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い") for v in plan["validTo"]]
     out += ["  有効に戻る：%s %s" % (r["label"], r["id"]) for r in plan["restored"]]
+    out += ["  失効に変わる：%s %s（今日から、失効として出る）" % (r["label"], r["id"]) for r in plan["expired"]]
     if plan["kept"]["facts"]:
         out.append("  ほかに有効な根拠がある事実：%d 件（有効のまま残る）" % plan["kept"]["facts"])
     out += ["  未確定のまま残る（後で差し戻す）：%s %s" % (k["label"], k["id"]) for k in plan["kept"]["pending"]]
@@ -476,6 +477,8 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             print("終わりの日を決め直した：%s %s（前は %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い"))
         for r in gone["restored"]:
             print("有効に戻った：%s %s" % (r["label"], r["id"]))
+        for r in gone.get("expired") or []:
+            print("失効に変わった：%s %s（今日から、失効として出る）" % (r["label"], r["id"]))
         kept = gone["kept"]
         if kept["pending"]:
             print("未確定のまま残した %d 件（後で差し戻す）：" % len(kept["pending"]))

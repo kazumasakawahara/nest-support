@@ -325,9 +325,10 @@ def _expire_stays(item, record_id):
 
 def withdraw_plan(world):
     """取り消しの案を承認したときに、外すもの・決め直す終わりの日・残すものを決める（DB を使わない）。
-    返り値 {"errors", "items"（対象が先頭）, "relations", "validTo", "unchanged", "restored", "kept", "emptied", "unconfirmed"}。
-    止める理由に、事実の文・引用を入れない（ID だけ）。"""
-    plan = {"errors": [], "items": [], "relations": [], "validTo": [], "unchanged": [], "restored": [],
+    返り値 {"errors", "stops", "items"（対象が先頭）, "relations", "validTo", "unchanged", "restored", "expired", "kept", "emptied",
+    "unconfirmed"}。restored は失効から有効に戻るもの、expired は有効から失効に変わるもの（後の失効の案を取り消して、過ぎた日に戻るとき）。
+    止める理由に、事実の文・引用を入れない（ID だけ）。stops は、止める理由の種類（errors と同じ順。窓が日本語の文にするのに使う）。"""
+    plan = {"errors": [], "stops": [], "items": [], "relations": [], "validTo": [], "unchanged": [], "restored": [], "expired": [],
             "kept": {"facts": 0, "pending": [], "pendingChanges": [], "siblings": {"active": [], "pending": []}},
             "emptied": [], "unconfirmed": []}
     change = (world or {}).get("change") or {}
@@ -335,21 +336,26 @@ def withdraw_plan(world):
     label, target_id = change.get("targetLabel"), change.get("targetId")
     target = (world or {}).get("target")
     errors = plan["errors"]
+
+    def stop(kind, text, **more):
+        errors.append(text)
+        plan["stops"].append(dict(more, kind=kind))
     if change.get("kind") != "Withdraw" or change.get("payload") != "{}" or label not in gv.WITHDRAW_TARGETS:
-        errors.append("%s は、取り消しの案の形でない。何も変えていない。管理者が確かめる" % where)
+        stop("shape", "%s は、取り消しの案の形でない。何も変えていない。管理者が確かめる" % where)
         return plan
     what = gv.WITHDRAW_TARGETS[label]
     if not target or target.get("label") != label or target.get("id") != target_id:
-        errors.append("%s の対象が無いか、案の項目と違う。何も変えていない。管理者が確かめる" % where)
+        stop("missing", "%s の対象が無いか、案の項目と違う。何も変えていない。管理者が確かめる" % where)
         return plan
     if not target.get("mine"):
-        errors.append("%s の対象 %s は、この本人の%sでない。何も変えていない" % (where, target_id, what))
+        stop("notMine", "%s の対象 %s は、この本人の%sでない。何も変えていない" % (where, target_id, what), label=label)
     elif target.get("status") != "Active":
-        errors.append("%s の対象 %s は有効でない（%s）。取り消せるのは、有効なものだけ。差し戻す" % (where, target_id, target.get("status")))
+        stop("notActive", "%s の対象 %s は有効でない（%s）。取り消せるのは、有効なものだけ。差し戻す" % (where, target_id, target.get("status")),
+             status=target.get("status"))
     elif label == "ChangeProposal" and target.get("kind") != "Expire":
-        errors.append("%s の対象 %s は失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ。差し戻す" % (where, target_id))
+        stop("notExpire", "%s の対象 %s は失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ。差し戻す" % (where, target_id))
     elif label == "ChangeProposal" and (target.get("subject") or {}).get("status") != "Active":
-        errors.append("%s の対象 %s は、失効の案の対象（禁忌・推奨ケア）が有効でない。取り消せない。差し戻す" % (where, target_id))
+        stop("subjectNotActive", "%s の対象 %s は、失効の案の対象（禁忌・推奨ケア）が有効でない。取り消せない。差し戻す" % (where, target_id))
     if errors:
         return plan
     items = [{"label": label, "id": target_id}]
@@ -411,8 +417,8 @@ def withdraw_plan(world):
         rows = sorted((world.get("expires") or {}).get(sid) or [], key=lambda r: (r.get("at") or "", r["id"]))
         before = semantics.iso_day(subject.get("validTo"))
         if not rows or rows[-1]["day"] != before or not out_ids <= {r["id"] for r in rows}:
-            errors.append("%s：%s %s の終わりの日が、承認済みの失効の案から決まる日と合わない。何も変えていない。管理者が確かめる"
-                          % (where, subject.get("label"), sid))
+            stop("dayMismatch", "%s：%s %s の終わりの日が、承認済みの失効の案から決まる日と合わない。何も変えていない。管理者が確かめる"
+                 % (where, subject.get("label"), sid), label=subject.get("label"))
             continue
         rest = [r for r in rows if r["id"] not in out_ids]
         after = rest[-1]["day"] if rest else None
@@ -422,8 +428,10 @@ def withdraw_plan(world):
         plan["validTo"].append({"label": subject["label"], "id": sid, "before": before, "after": after})
         if semantics.expired(before, today) and not semantics.expired(after, today):
             plan["restored"].append({"label": subject["label"], "id": sid})
+        elif semantics.expired(after, today) and not semantics.expired(before, today):
+            plan["expired"].append({"label": subject["label"], "id": sid})
     if errors:
-        return dict(plan, relations=[], validTo=[], unchanged=[], restored=[], items=[])
+        return dict(plan, relations=[], validTo=[], unchanged=[], restored=[], expired=[], items=[])
     plan["items"] = items
     counts = world.get("counts") or {}
     plan["emptied"] = [d for d in DOMAINS if removed.get(d) and counts.get(d, 0) - removed[d] <= 0]
@@ -669,7 +677,7 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
     if changes:  # 変更の案を当てた対象（ラベル・ID・新しい終わりの日・前の終わりの日）
         out["changes"] = changes
     if withdrawn:  # 取り消しで外したもの（ラベルと ID、決め直した終わりの日、残したもの）。事実の文・理由は入れない
-        out["withdrawn"] = {k: withdrawn[0][k] for k in ("items", "relations", "validTo", "restored", "kept")}
+        out["withdrawn"] = {k: withdrawn[0][k] for k in ("items", "relations", "validTo", "restored", "expired", "kept")}
     return out
 
 

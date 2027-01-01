@@ -51,6 +51,8 @@ NG_TEXT = """取り消しの案（禁忌・生命に関わる）
   引用：「卵アレルギーがあり、食べると呼吸が苦しくなる。」
   確度／情報源：伝聞／家族・親族
   聞いた日：2026-12-01
+残すもの
+  根拠の記録：1 件（有効のまま残る）。記録そのものが取り違えなら、記録のほうを取り消す
 承認すると：この禁忌は、どの表示にも出なくなる。「取り消した禁忌が 1 件」と数だけ出る。
   この後、有効な禁忌は 0 件になる。禁忌は「未確認」と出る。""" % (NOTE, REC)
 
@@ -170,7 +172,8 @@ def test_a_pending_expire_proposal_on_the_fact_is_told():
     w = _ng_world(pendingChanges=[{"id": EXP2, "kind": "Expire"}])
     w["counts"]["NgAction"] = 2
     text = rw.compose(data(w, [ev(REC)]), PLACES)
-    assert "残すもの\n  この禁忌の未確定の失効の案：1 件（未確定のまま残る。取り消しの後、差し戻す）\n" in text and EXP2 not in text
+    assert ("残すもの\n  根拠の記録：1 件（有効のまま残る）。記録そのものが取り違えなら、記録のほうを取り消す\n"
+            "  この禁忌の未確定の失効の案：1 件（未確定のまま残る。取り消しの後、差し戻す）\n") in text and EXP2 not in text
     assert "0 件になる" not in text
 
 

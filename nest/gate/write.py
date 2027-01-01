@@ -434,6 +434,11 @@ def _link(tx, actor, fact, record_id, request_id, now, new_id):
         errors.append("%s %s が無い" % (fact["label"], fact["id"]))
     if not exists(tx, "Record", record_id):
         errors.append("記録 %s が無い" % record_id)
+    if fact["label"] == "ChangeProposal":  # 取り消しの案には、根拠の線を結ばない（正典 §4.3。2027-01-01 河原さん。台帳 G-171）
+        kinds = list(tx.run("MATCH (p:ChangeProposal {changeProposalId: $id}) RETURN p.kind AS kind", id=fact["id"]))
+        if kinds and kinds[0]["kind"] == "Withdraw":
+            errors.append("ChangeProposal %s は取り消しの案。取り消しの案には、根拠の記録を結ばない（理由は、承認のときに職員が書く）。"
+                          "何も書いていない" % fact["id"])
     key = key_of(fact["label"])
     q = "MATCH (:%s {%s: $f})-[e:EVIDENCED_BY]->(:Record {recordId: $r}) RETURN count(e) AS n" % (fact["label"], key)
     if not errors and list(tx.run(q, f=fact["id"], r=record_id))[0]["n"]:

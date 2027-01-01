@@ -184,8 +184,6 @@ ORDER BY nextRenewalDate, code
 
 ### 9. 確認の状況と、取り消した数（0 件の判定に使う）
 
-領域ごとに、最後の確認（`lastReviewedAt`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
-
 ```cypher
 MATCH (c:Client {displayCode: $code})
 UNWIND ['NgAction', 'CarePreference', 'KeyPerson', 'Guardianship', 'Certificate', 'CareRole'] AS domain
@@ -204,6 +202,8 @@ WITH domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
 RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
        lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
 ```
+
+領域ごとに、最後の確認（`lastReviewedAt`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
 
 `confirmed` が真の領域だけ、0 件のときに「確認済み（0 件）」と言える。時刻を自分で比べず、`confirmed` で決める。取り消しの読み方（SEMANTICS SEM-WDR-01）：
 

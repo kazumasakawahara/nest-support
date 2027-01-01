@@ -115,7 +115,7 @@ WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, pri
 RETURN c.displayCode AS code, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, involvements
 ```
 
-確認の状況と、取り消した数は、別の照会で読む（領域ごとに、最後の確認 `lastReviewedAt`・誰に聞いたか `informantKinds`・取り消した数 `withdrawn`・確認済みと言えるか `confirmed`）：
+確認の状況と、取り消した数は、別の照会で読む：
 
 ```cypher
 MATCH (c:Client {displayCode: $code})
@@ -135,6 +135,8 @@ WITH domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
 RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
        lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
 ```
+
+領域ごとに、最後の確認（`lastReviewedAt`）、誰に聞いたか（`informantKinds`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
 
 `confirmed` が真の領域だけ、0 件のときに「確認済み（0 件）」と言える。時刻を自分で比べず、`confirmed` で決める。取り消しの読み方（SEMANTICS SEM-WDR-01）：
 
