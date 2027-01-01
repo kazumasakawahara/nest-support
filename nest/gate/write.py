@@ -242,7 +242,38 @@ TARGET_NOW = """MATCH (t:%s {%s: $id})
 OPTIONAL MATCH (c:Client {clientId: $client})-[:%s]->(t)
 RETURN t.status AS status, toString(t.validTo) AS validTo, toString(t.validFrom) AS validFrom, c IS NOT NULL AS mine"""
 PENDING_CHANGES = """MATCH (p:ChangeProposal {status: 'Pending'})-[:TARGETS]->(t:%s {%s: $id})
+WHERE p.kind = $kind
 RETURN p.changeProposalId AS id ORDER BY id"""
+# 取り消しの案の対象の今の様子（正典 v0.17。SEM-WDR-01）。対象がその本人のものかは、本人との線で見る。
+# 対象が失効の案のときは、その種類と、失効の案の対象（禁忌・推奨ケア）の状態も読む
+WITHDRAW_MINE = {"NgAction": "(c:Client {clientId: $client})-[:MUST_AVOID]->(t)", "CarePreference": "(c:Client {clientId: $client})-[:REQUIRES]->(t)",
+                 "Record": "(t)-[:ABOUT]->(c:Client {clientId: $client})", "ChangeProposal": "(t)-[:ABOUT]->(c:Client {clientId: $client})"}
+WITHDRAW_TARGET_NOW = """MATCH (t:%s {%s: $id})
+OPTIONAL MATCH %s
+OPTIONAL MATCH (t)-[:TARGETS]->(s)
+RETURN t.status AS status, c IS NOT NULL AS mine, t.kind AS kind, s.status AS subjectStatus"""
+
+
+def _check_withdraw(tx, where, label, target, client, errors):
+    """取り消しの案の前提。一緒に外れるものは、承認のときに数える（approve.withdraw_plan）。ここは対象だけを見る。"""
+    what = gv.WITHDRAW_TARGETS[label]
+    rows = list(tx.run(WITHDRAW_TARGET_NOW % (label, key_of(label), WITHDRAW_MINE[label]), id=target, client=client))
+    now = rows[0] if rows else None
+    if not now or not now["mine"]:
+        errors.append("%s: 対象 %s は、この本人の%sでない（無いか、ほかの本人のもの）" % (where, target, what))
+    elif label == "ChangeProposal" and now["kind"] != "Expire":
+        errors.append("%s: 対象 %s は失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ" % (where, target))
+    elif now["status"] == "Pending":
+        errors.append("%s: 対象 %s は未確定。未確定のものは、取り消しではなく差し戻しで扱う" % (where, target))
+    elif now["status"] != "Active":
+        errors.append("%s: 対象 %s は有効でない（%s）。取り消せるのは、有効なものだけ" % (where, target, now["status"]))
+    elif label == "ChangeProposal" and now["subjectStatus"] != "Active":
+        errors.append("%s: 失効の案 %s の対象（禁忌・推奨ケア）が有効でない。対象が取り消された後の失効の案は、取り消せない" % (where, target))
+    else:
+        older = [r["id"] for r in tx.run(PENDING_CHANGES % (label, key_of(label)), id=target, kind="Withdraw")]
+        if older:
+            errors.append("%s: 対象 %s には、未確定の取り消しの案が既にある（%s）。先にある案を承認するか差し戻す"
+                          % (where, target, "・".join(older)))
 EVIDENCE_NOW = """MATCH (r:Record {recordId: $id})
 OPTIONAL MATCH (r)-[:ABOUT]->(c:Client {clientId: $client})
 RETURN r.status AS status, r.certainty AS certainty, r.quote AS quote, toString(r.heardOn) AS heardOn,
@@ -258,9 +289,12 @@ def _check_changes(tx, plan, errors, warnings):
         props, cid = node["props"], node["props"][node["key"]]
         where = "変更の案 %s" % node["ref"]
         label, target = props["targetLabel"], props["targetId"]
+        client = next(r["to"][2] for r in plan["relationships"] if r["type"] == "ABOUT" and r["from"][2] == cid)
+        if props["kind"] == "Withdraw":
+            _check_withdraw(tx, "取り消しの案 %s" % node["ref"], label, target, client, errors)
+            continue
         what = gv.CHANGE_TARGETS[label]
         day = gv.payload_of(props["payload"])["validTo"]
-        client = next(r["to"][2] for r in plan["relationships"] if r["type"] == "ABOUT" and r["from"][2] == cid)
         rows = list(tx.run(TARGET_NOW % (label, key_of(label), CLIENT_TIE[label]), id=target, client=client))
         now = rows[0] if rows else None
         if not now or not now["mine"]:
@@ -268,7 +302,7 @@ def _check_changes(tx, plan, errors, warnings):
         elif now["status"] != "Active":
             errors.append("%s: 対象 %s は有効でない（%s）。失効にできるのは、有効な%sだけ" % (where, target, now["status"], what))
         else:
-            older = [r["id"] for r in tx.run(PENDING_CHANGES % (label, key_of(label)), id=target)]
+            older = [r["id"] for r in tx.run(PENDING_CHANGES % (label, key_of(label)), id=target, kind="Expire")]
             if older:
                 errors.append("%s: 対象 %s には、未確定の失効の案が既にある（%s）。先にある案を承認するか差し戻してから、出し直す"
                               % (where, target, "・".join(older)))

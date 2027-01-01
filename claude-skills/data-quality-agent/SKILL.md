@@ -28,6 +28,7 @@ description: 個人の側の DB（nest-support）の品質を点検し、更新�
 | 7 | キーパーソンの順位の重なり・欠け | 注意 |
 | 8 | 列挙値の外れ（ゲートを通らずに入ったもの） | 参考 |
 | 9 | 失効：未確定の失効の案（承認がまだ）、終わりの日が近い禁忌・推奨ケア、失効したもの | 注意 |
+| 10 | 取り消しの後：同じ書面から入った記録が残っている本人、最近取り消した禁忌（危険度ごとの件数。中身は出さない）、終わりの日があるのに有効な失効の案が無い禁忌・推奨ケア | 注意 |
 
 意味の近い禁忌どうしで危険の度合いがばらついていないかの点検（前の版の「重みの横断の一貫性」）は、埋め込みをやめたので行わない（ADR-001 D10）。
 
@@ -70,13 +71,31 @@ WITH c, ng, ngExpired, today, count(p) AS keyPersons
 OPTIONAL MATCH (i:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c)
   WHERE i.status IN ['Active', 'Pending'] AND i.howEnded IN ['Ongoing', 'Unknown'] AND (i.endDate IS NULL OR i.endDate > today)
 WITH c, ng, ngExpired, keyPersons, count(i) AS guardianship
+OPTIONAL MATCH (c)--(wn)<-[:AUDIT_FOR]-(wa:AuditLog)
+  WHERE wa.action = 'Inactivate' AND wa.targetLabel = 'NgAction' AND wn.status = 'Inactive'
+WITH c, ng, ngExpired, keyPersons, guardianship, count(DISTINCT wn) AS ngWithdrawn, max(wa.at) AS ngWithdrawnAt
+OPTIONAL MATCH (wp:Person)-[wr:RELATED_TO {kind: 'KeyPerson'}]->(c) WHERE wr.status = 'Inactive'
+OPTIONAL MATCH (wb:AuditLog)-[:AUDIT_FOR]->(wp) WHERE wb.action = 'Inactivate' AND wb.targetLabel = 'RELATED_TO'
+WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn, ngWithdrawnAt, max(wb.at) AS kpWithdrawnAt
+OPTIONAL MATCH (wi:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c) WHERE wi.status = 'Inactive'
+OPTIONAL MATCH (wc:AuditLog)-[:AUDIT_FOR]->(wi) WHERE wc.action = 'Inactivate'
+WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn, ngWithdrawnAt, kpWithdrawnAt, max(wc.at) AS gdWithdrawnAt
 OPTIONAL MATCH (v:Review)-[:ABOUT]->(c) WHERE v.status = 'Active'
-WITH c, ng, ngExpired, keyPersons, guardianship, collect(DISTINCT v.domain) AS reviewed
-WHERE (ng = 0 AND (ngExpired > 0 OR NOT 'NgAction' IN reviewed)) OR (keyPersons = 0 AND NOT 'KeyPerson' IN reviewed)
-   OR (guardianship = 0 AND NOT 'Guardianship' IN reviewed)
-RETURN c.displayCode AS code, ng, ngExpired, keyPersons, guardianship, reviewed
+WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn, ngWithdrawnAt, kpWithdrawnAt, gdWithdrawnAt,
+     max(CASE WHEN v.domain = 'NgAction' THEN v.reviewedAt END) AS ngReviewedAt,
+     max(CASE WHEN v.domain = 'KeyPerson' THEN v.reviewedAt END) AS kpReviewedAt,
+     max(CASE WHEN v.domain = 'Guardianship' THEN v.reviewedAt END) AS gdReviewedAt
+WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn,
+     ngReviewedAt IS NOT NULL AND (ngWithdrawnAt IS NULL OR ngReviewedAt > ngWithdrawnAt) AS ngConfirmed,
+     kpReviewedAt IS NOT NULL AND (kpWithdrawnAt IS NULL OR kpReviewedAt > kpWithdrawnAt) AS kpConfirmed,
+     gdReviewedAt IS NOT NULL AND (gdWithdrawnAt IS NULL OR gdReviewedAt > gdWithdrawnAt) AS gdConfirmed
+WHERE (ng = 0 AND (ngExpired > 0 OR NOT ngConfirmed)) OR (keyPersons = 0 AND NOT kpConfirmed)
+   OR (guardianship = 0 AND NOT gdConfirmed)
+RETURN c.displayCode AS code, ng, ngExpired, ngWithdrawn, keyPersons, guardianship, ngConfirmed, kpConfirmed, gdConfirmed
 ORDER BY code
 ```
+
+**取り消し**（SEMANTICS SEM-WDR-01）：`ngWithdrawn` は取り消した禁忌（そもそも事実でなかったと職員が承認したもの）の数。取り消したものの中身は出さない。`ngConfirmed`・`kpConfirmed`・`gdConfirmed` は、その領域で「確認済み」と言えるか。取り消しより後の確認（`reviewedAt` が最後の取り消しの時刻より後）だけを数え、同じ時刻や前の確認は数えない。取り消された確認の記録も数えない。有効 0 件で取り消しがあり、後の確認が無い本人は「未確認（取り消した禁忌が n 件）」と書く。
 
 `ng` は有効な禁忌だけの数で、失効した禁忌（`ngExpired`）は数えない（終わりの日 `validTo` の翌日から失効。当日までは有効。SEMANTICS SEM-EXP-01）。**有効 0 件で失効した禁忌だけがある本人は、確認があっても必ず返る。** 確認（`Review`）が失効より前のものかもしれないので、`neo4j-support-db` の照会 9 で確認の日を見て、失効の後の確認が無ければ「未確認（有効 0 件・失効 … 件）」と書く。後の確認があれば「確認済み（0 件）」でよい。
 
@@ -98,20 +117,25 @@ ORDER BY pending DESC
 MATCH (n)
 WHERE (n:NgAction OR n:CarePreference OR n:Condition OR n:Wish OR n:LifeHistory OR n:CareRole OR n:Certificate
        OR n:PublicAssistance OR n:SupportLog OR n:Involvement OR n:Residence)
-  AND n.status IN ['Active', 'Pending'] AND NOT (n)-[:EVIDENCED_BY]->(:Record)
+  AND n.status IN ['Active', 'Pending']
+  AND NOT EXISTS { (n)-[:EVIDENCED_BY]->(er:Record) WHERE er.status IN ['Active', 'Pending'] }
 RETURN labels(n)[0] AS label, count(*) AS withoutEvidence
 ORDER BY withoutEvidence DESC
 ```
+
+根拠に数えるのは、有効か未確定の記録だけ。取り消した・差し戻した記録だけを根拠にする事実は、「根拠の無い事実」に数える。
 
 ### 5. 解決していない食い違い
 
 ```cypher
 MATCH (r:Record)-[k:CONTRADICTS]->(n)
-WHERE k.resolvedAt IS NULL
+WHERE k.resolvedAt IS NULL AND r.status IN ['Active', 'Pending']
 OPTIONAL MATCH (r)-[:ABOUT]->(c:Client)
 RETURN c.displayCode AS code, labels(n)[0] AS label, k.raisedAt AS raisedAt
 ORDER BY raisedAt
 ```
+
+取り消した・差し戻した記録からの食い違いは、数えない。
 
 ### 6. 機関未確定・終わり方を確かめていない関わり
 
@@ -178,10 +202,50 @@ RETURN c.displayCode AS code, pendingChanges, oldestChange, ngExpired, ngEndingS
 ORDER BY code
 ```
 
-- `pendingChanges`：**未確定の失効の案**（変更の案 `ChangeProposal`。ID は `CHP-…`）の数。承認されるまで、対象の禁忌・推奨ケアは今までどおり有効。たまっていれば、職員に承認・差し戻しを促す（`review_item`）
+- `pendingChanges`：**未確定の失効の案**と、未確定の取り消しの案（どちらも変更の案 `ChangeProposal`。ID は `CHP-…`）の数。承認されるまで、対象の禁忌・推奨ケアは今までどおり有効。たまっていれば、職員に承認・差し戻しを促す（`review_item`）
 - `ngEndingSoon`・`cpEndingSoon`：**終わりの日が近い**もの（今日から `$days` 日のうちに終わりの日が来る、有効な禁忌・推奨ケア）。終わった後も続くのかを職員が確かめる
 - `ngExpired`・`cpExpired`：**失効した禁忌**・失効した推奨ケアの数。有効な禁忌が 0 件になった本人は、照会 2 にも出る（失効の後の確認があるかを見る）
 - 終わりの日は当日まで有効で、翌日から失効（「今日」は日本の日付）
+
+### 10. 取り消しの後（SEMANTICS SEM-WDR-01）
+
+取り消しは「そもそも事実でなかったもの」（取り違え・別人の書面・読み違い）を外す操作。外したものの中身は、どの照会でも出さない。数と仮名だけを出す。
+
+**(a) 同じ書面から入った記録が残っている本人。** 記録は引用ごとに一件なので、別人の書面を一件取り消しても、同じ書面から入ったほかの記録は残る。
+
+```cypher
+MATCH (r:Record {status: 'Inactive'})-[:ABOUT]->(c:Client)
+WHERE r.documentHash IS NOT NULL
+  AND EXISTS { (a:AuditLog)-[:AUDIT_FOR]->(r) WHERE a.action = 'Inactivate' }
+MATCH (o:Record)-[:ABOUT]->(c)
+WHERE o.documentHash = r.documentHash AND o.status IN ['Active', 'Pending']
+RETURN c.displayCode AS code, count(DISTINCT r) AS withdrawnRecords, count(DISTINCT o) AS leftRecords,
+       count(DISTINCT CASE WHEN o.status = 'Pending' THEN o END) AS leftPending
+ORDER BY code
+```
+
+返った本人は「取り消した記録と同じ書面から入った記録が、n 件残っている（うち未確定 m 件）」と書く。別人の書面なら、残りも一件ずつ取り消す（未確定は差し戻す）。同じ書面の中の一か所だけの読み違いなら、残してよい。どちらかは職員が決める。
+
+**(b) 最近取り消した禁忌**（`$days` 日のうち。危険度ごとの件数。中身は出さない）。取り消しを間違えたことに、早く気付くための点検。
+
+```cypher
+MATCH (c:Client)--(n)<-[:AUDIT_FOR]-(a:AuditLog)
+WHERE a.action = 'Inactivate' AND a.targetLabel = 'NgAction' AND n.status = 'Inactive' AND a.at >= datetime({timezone: 'Asia/Tokyo'}) - duration({days: $days})
+RETURN c.displayCode AS code, n.riskLevel AS riskLevel, count(DISTINCT n) AS withdrawn, max(a.at) AS lastWithdrawnAt
+ORDER BY code, riskLevel
+```
+
+「生命に関わる」の取り消しがあれば、報告の初めに書く。**取り消しを間違えたとき**：戻す道具は無い。取り消したものの中身は、管理者が端末で読める（`uv run python scripts/review_proposals.py show --id NGA-…`。理由は `list --withdrawn`）。中身を読んで、案を出し直し、承認する。出し直すまで、緊急時にも出ない。
+
+**(c) 終わりの日があるのに、有効な失効の案が無い禁忌・推奨ケア。** 終わりの日（`validTo`）は、承認済みの失効の案からだけ決まる。合わないものは、管理者が確かめる。
+
+```cypher
+MATCH (c:Client)-[:MUST_AVOID|REQUIRES]->(n)
+WHERE n.status = 'Active' AND n.validTo IS NOT NULL
+  AND NOT EXISTS { (:ChangeProposal {kind: 'Expire', status: 'Active'})-[:TARGETS]->(n) }
+RETURN c.displayCode AS code, labels(n)[0] AS label, count(n) AS validToWithoutProposal
+ORDER BY code
+```
 
 ### 全体の数
 
@@ -203,6 +267,7 @@ ORDER BY label, status
 - 期限が未記入（要確認）：……（仮名・種類）
 - 未確定：……件（いちばん古いもの：……）／根拠の無い事実／食い違い／キーパーソンの順位
 - 失効：未確定の失効の案 ……件／終わりの日が近い ……件／失効した禁忌・推奨ケア ……件（仮名ごと）
+- 取り消しの後：同じ書面から入った記録が残っている本人／最近取り消した禁忌（危険度ごとの件数）／有効な失効の案が無い終わりの日
 ### 参考
 - 機関未確定・終わり方未確認／列挙値の外れ
 ### 次にすること（職員の操作。このスキルからは直さない）

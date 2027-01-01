@@ -160,15 +160,16 @@ def test_provider_alias_tells_that_the_staff_id_is_not_set(world, monkeypatch):
 
 REVIEW = {"code": CODE, "target_id": "REC-01AAAAAAAAAAAAAAAAAAAAAAAA"}
 REJECT = {"code": CODE, "reject_token": "x" * 32}
+WITHDRAW = {"code": CODE, "withdraw_token": "x" * 32}  # 2027-01-01：取り消し（台帳 G-170）
 
 
-@pytest.mark.parametrize("name, args", [("review_item", REVIEW), ("reject_reason", REJECT)])
+@pytest.mark.parametrize("name, args", [("review_item", REVIEW), ("reject_reason", REJECT), ("withdraw_reason", WITHDRAW)])
 def test_the_review_tools_tell_that_the_staff_id_is_not_set(world, monkeypatch, name, args):
     monkeypatch.delenv("NEST_GATE_STAFF_ID")
     stopped(mcp_gate.server, name, args, "NEST_GATE_STAFF_ID が設定されていない", "管理者が設定する")
 
 
-@pytest.mark.parametrize("name, args", [("review_item", REVIEW), ("reject_reason", REJECT)])
+@pytest.mark.parametrize("name, args", [("review_item", REVIEW), ("reject_reason", REJECT), ("withdraw_reason", WITHDRAW)])
 def test_the_review_tools_do_not_need_the_resource_db_before_the_window(world, name, args):
     """資源の DB が起きていなくても、承認・差し戻しの入口では止まらない（提供元の名前は、窓の中身を作る所で引く）"""
     world["down"] = {"resource"}
@@ -180,7 +181,7 @@ def test_the_review_tools_do_not_need_the_resource_db_before_the_window(world, n
     ("submit_proposal", {"code": CODE, "original": "架空", "proposal": {"documentKind": "OwnCaseRecord"}}),
     ("organization_candidates", {"code": CODE, "involvement_id": INV, "org_name_in_document": "つばさ"}),
     ("link_organization", LINK), ("choose_provider", CHOOSE), ("provider_alias", ALIAS),
-    ("review_item", REVIEW), ("reject_reason", REJECT)])
+    ("review_item", REVIEW), ("reject_reason", REJECT), ("withdraw_reason", WITHDRAW)])
 def test_every_gate_tool_tells_that_the_personal_db_is_down_without_opening_it(world, name, args):
     world["down"] = {"personal"}
     stopped(mcp_gate.server, name, args, "個人の DB が起きていない", "管理者が起動する")
@@ -303,7 +304,7 @@ def test_an_unknown_exception_in_the_resource_side_is_not_told(world):
 # ---- 全部の道具に場面がある・入口がそろっている ----
 
 SCENES = {"nest-gate": {"submit_proposal", "organization_candidates", "link_organization", "choose_provider", "provider_alias",
-                        "review_item", "reject_reason"},
+                        "review_item", "reject_reason", "withdraw_reason"},
           "nest-personal": {"read_personal_cypher", "read_quote", "personal_schema"},
           "nest-resource": {"read_resource_cypher", "resource_version"}}
 

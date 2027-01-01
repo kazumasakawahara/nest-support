@@ -22,7 +22,7 @@ description: 訪問・同行支援の前に、本人（仮名 displayCode、例 
 
 1. 職員から仮名と訪問の目的・日を聞く
 2. 下の照会 1〜4 を流す（`$code` に仮名、`$days` は 90）
-3. 禁忌が 0 件なら、照会 4 で禁忌の確認（`Review`、領域 `NgAction`）があるかを見る
+3. 禁忌が 0 件なら、照会 4 で禁忌の確認（`Review`、領域 `NgAction`）があるか、取り消しより後の確認か（`confirmed`）を見る
 4. 下の形でブリーフィングを書く。未確定（`Pending`）の項目には「未確定」と添える
 5. 外出・同行支援なら「同行の追加の確認」も書く
 
@@ -36,7 +36,7 @@ description: 訪問・同行支援の前に、本人（仮名 displayCode、例 
 MATCH (c:Client {displayCode: $code})
 WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
-OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(nr:Record)
+OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(nr:Record) WHERE nr.status IN ['Active', 'Pending']
 OPTIONAL MATCH (n)-[:IN_CONTEXT]->(ncd:Condition)
 WITH c, today, n, nr, ncd, EXISTS { (nr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (nr)-[:TOLD_BY]->(:Person) } AS told
 WITH c, today, n, collect(DISTINCT {certainty: nr.certainty, informantKind: nr.informantKind, kind: nr.kind,
@@ -45,7 +45,7 @@ WITH c, today, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, ris
        status: n.status, validTo: n.validTo, expired: n.validTo IS NOT NULL AND n.validTo < today,
        evidence: ngEvidence, context: ngContext} END) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status IN ['Active', 'Pending']
-OPTIONAL MATCH (p)-[:EVIDENCED_BY]->(pr:Record)
+OPTIONAL MATCH (p)-[:EVIDENCED_BY]->(pr:Record) WHERE pr.status IN ['Active', 'Pending']
 WITH today, ngActions, p, pr, EXISTS { (pr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (pr)-[:TOLD_BY]->(:Person) } AS told
 WITH today, ngActions, p, collect(DISTINCT {certainty: pr.certainty, informantKind: pr.informantKind, kind: pr.kind,
                                      provided: provided, told: told}) AS cpEvidence
@@ -116,13 +116,36 @@ RETURN o.orgId AS orgId, o.name AS name, o.status AS status
 
 渡した `orgId` のうち返らなかったものは、「名前は資源の側に無い（orgId …）」と書いて、関わりそのものは出す。`status` が `Active` でない機関は「廃止・休止の届けあり」と添える。
 
-### 4. 確認の状況（0 件のとき）
+### 4. 確認の状況と、取り消した数（0 件のとき）
+
+領域ごとに、最後の確認（`lastReviewedAt`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
 
 ```cypher
-MATCH (v:Review)-[:ABOUT]->(c:Client {displayCode: $code})
-WHERE v.status = 'Active' AND v.domain IN ['NgAction', 'CarePreference', 'KeyPerson']
-RETURN v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS informantKinds
+MATCH (c:Client {displayCode: $code})
+UNWIND ['NgAction', 'CarePreference', 'KeyPerson'] AS domain
+OPTIONAL MATCH (v:Review {domain: domain})-[:ABOUT]->(c) WHERE v.status = 'Active'
+WITH c, domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS informantKinds
+OPTIONAL MATCH (c)--(t)<-[:AUDIT_FOR]-(a:AuditLog)
+  WHERE a.action = 'Inactivate' AND t.status = 'Inactive' AND (a.targetLabel = domain)
+WITH c, domain, lastReviewedAt, informantKinds, count(DISTINCT t) AS items, max(a.at) AS itemsAt
+OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
+  WHERE domain = 'KeyPerson' AND rt.kind = 'KeyPerson' AND rt.status = 'Inactive'
+OPTIONAL MATCH (b:AuditLog)-[:AUDIT_FOR]->(p) WHERE b.action = 'Inactivate' AND b.targetLabel = 'RELATED_TO'
+WITH domain, lastReviewedAt, informantKinds, items, itemsAt,
+     count(DISTINCT CASE WHEN b IS NULL THEN NULL ELSE p END) AS people, max(b.at) AS peopleAt
+WITH domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
+     CASE WHEN itemsAt IS NULL THEN peopleAt WHEN peopleAt IS NULL OR peopleAt < itemsAt THEN itemsAt ELSE peopleAt END AS lastWithdrawnAt
+RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
+       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
 ```
+
+`confirmed` が真の領域だけ、0 件のときに「確認済み（0 件）」と言える。時刻を自分で比べず、`confirmed` で決める。取り消しの読み方（SEMANTICS SEM-WDR-01）：
+
+- `withdrawn` は、その領域で取り消したもの（そもそも事実でなかったと職員が承認したもの。取り違え・別人の書面・読み違い）の数。**取り消したものの中身は、どの照会でも出さない**。数だけを出す
+- 取り消しがあった領域（`withdrawn` が 1 以上）で有効なものが 0 件のときは、取り消しより後の確認（`reviewedAt` が `lastWithdrawnAt` より後）が無ければ「未確認（取り消した禁忌が n 件）」と出す。同じ時刻・前の確認は数えない
+- `withdrawn` が 0 でも、`confirmed` が偽なら「未確認」（確認の記録が取り消されて、残っていないことがある）
+- この照会は、禁忌の理由（`reason`）を読む照会と分けて流す（照会口は、操作の記録と `reason` が同じ文にあると止める）
+- 取り消した・差し戻した記録は、根拠に数えない（照会 1 は、有効か未確定の記録だけを読む）
 
 ## ブリーフィングの形
 
@@ -134,6 +157,8 @@ RETURN v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT
 - ……（根拠の確度・情報源：……（例：伝聞／家族・親族）、未確定なら「未確定」）
 （失効したものがあるとき）▫️ 失効した禁忌：……（失効：2027-01-10 まで）。今は禁忌として扱わない。事実の文と終わりの日だけ
 （有効 0 件で失効だけのとき）「有効 0 件・失効 … 件」と書き、失効の後の確認が無ければ 🚨 未確認
+（有効な禁忌があり、取り消した禁忌もあるとき）取り消した禁忌が n 件（取り消したものの中身は出さない。数だけ）
+（0 件で、取り消した禁忌があり、取り消しより後の確認が無いとき）🚨 未確認（取り消した禁忌が n 件）。取り消したものの中身は出さない。今回の訪問で聞き取る
 （0 件で確認が無いとき）🚨 禁忌は未確認。避けることが無いとは確かめられていない。今回の訪問で聞き取る
 （0 件で確認があるとき）✅ 確認済み（0 件）— 確認の日・情報源
 

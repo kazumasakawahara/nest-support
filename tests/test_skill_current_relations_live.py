@@ -258,4 +258,6 @@ def test_onboarding_counts_by_kind_and_separates_pending(driver, network):
     assert inv == {("ServiceProvision", None): (3, 0, 3), ("Medical", None): (1, 0, 1), ("Consultation", None): (1, 0, 0),
                    ("Guardianship", "Guardianship"): (1, 0, 0)}
     assert (row["careRoles"]["active"], row["history"]["active"], row["wishes"]["active"]) == (2, 0, 0)
-    assert row["reviews"] == []
+    # 2027-01-01（台帳 G-170）：確認の状況は、取り消した数と一緒に、二つ目の照会で読む（一つ目の照会の reviews は無くした）
+    reviews = _run(driver, _query("onboarding-wizard", "AS confirmed"), code=network["code"])
+    assert [r["domain"] for r in reviews if r["lastReviewedAt"] is not None or r["confirmed"] or r["withdrawn"]] == []

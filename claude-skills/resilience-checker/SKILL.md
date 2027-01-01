@@ -14,7 +14,7 @@ description: 「もし親が倒れたら」を考え、親が担っている役�
 - 個人の側は MCP `nest-personal` の `read_personal_cypher`、機関の名前は `nest-resource` の `read_resource_cypher`。読むだけ
 - 本人は仮名（`displayCode`）で呼ぶ。人は `personId` と続柄で示す（実名・電話は包みが返さない）
 - 役割の登録・代わりの担い手の結び付けは、このスキルではしない。親から聞き取った話は `narrative-extractor` の案にし、ゲートで書く
-- 役割（`CareRole`）が 0 件のとき、確認（`Review`、領域 `CareRole`）が無ければ「親の担っている役割は未確認」と出す。「役割なし」と書かない
+- 役割（`CareRole`）が 0 件のとき、確認（`Review`、領域 `CareRole`）が無ければ「親の担っている役割は未確認」と出す。「役割なし」と書かない。取り消した役割（根拠の記録ごと取り消されたもの。SEMANTICS SEM-WDR-01）は照会に出ず、数だけを出す
 - 照会は絞らずに全部返し、区分（`state`・`performerState`・`verdict`）を付ける。区分は照会が返した値をそのまま使い、読み替えない
 - 未確定（`status` が `Pending`）の役割・人・関わりには「未確定」と添える
 
@@ -272,12 +272,28 @@ RETURN o.orgId AS orgId, o.name AS name
 ### 3. 確認の状況（役割の件数にかかわらず必ず流す）
 
 ```cypher
-MATCH (v:Review {domain: 'CareRole'})-[:ABOUT]->(c:Client {displayCode: $code})
-WHERE v.status = 'Active'
-RETURN max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS informantKinds
+MATCH (c:Client {displayCode: $code})
+UNWIND ['CareRole'] AS domain
+OPTIONAL MATCH (v:Review {domain: domain})-[:ABOUT]->(c) WHERE v.status = 'Active'
+WITH c, domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS informantKinds
+OPTIONAL MATCH (c)--(t)<-[:AUDIT_FOR]-(a:AuditLog)
+  WHERE a.action = 'Inactivate' AND t.status = 'Inactive' AND (a.targetLabel = domain)
+WITH c, domain, lastReviewedAt, informantKinds, count(DISTINCT t) AS items, max(a.at) AS itemsAt
+WITH domain, lastReviewedAt, informantKinds, items AS withdrawn, itemsAt AS lastWithdrawnAt
+RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
+       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
 ```
 
-`lastReviewedAt` が空なら「役割の洗い出しは未確認」と書く。役割が登録されていても、洗い出しが済んでいるとは限らない。
+`confirmed` が偽なら「役割の洗い出しは未確認」と書く（`lastReviewedAt` が空のとき、または取り消しより後の確認が無いとき）。取り消した役割があれば「未確認（取り消した役割が n 件）」と数だけ添える。
+
+`confirmed` が真の領域だけ、0 件のときに「確認済み（0 件）」と言える。時刻を自分で比べず、`confirmed` で決める。取り消しの読み方（SEMANTICS SEM-WDR-01）：
+
+- `withdrawn` は、その領域で取り消したもの（そもそも事実でなかったと職員が承認したもの。取り違え・別人の書面・読み違い）の数。**取り消したものの中身は、どの照会でも出さない**。数だけを出す
+- 取り消しがあった領域（`withdrawn` が 1 以上）で有効なものが 0 件のときは、取り消しより後の確認（`reviewedAt` が `lastWithdrawnAt` より後）が無ければ「未確認（取り消した役割が n 件）」と出す。同じ時刻・前の確認は数えない
+- `withdrawn` が 0 でも、`confirmed` が偽なら「未確認」（確認の記録が取り消されて、残っていないことがある）
+- この照会は、禁忌の理由（`reason`）を読む照会と分けて流す（照会口は、操作の記録と `reason` が同じ文にあると止める）
+
+役割が登録されていても、洗い出しが済んでいるとは限らない。
 
 ## 報告の形
 

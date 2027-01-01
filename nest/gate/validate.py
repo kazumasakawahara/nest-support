@@ -232,6 +232,7 @@ def validate(req):
     _check_provided(ck, nodes_out, rels_out)
     _check_review(ck, nodes_out, rels_out, req.get("actorStaffId"))
     _check_change(ck, nodes_out, rels_out)
+    _check_no_last_day(ck, nodes_out)
     _check_retention(ck, nodes_out, rels_out)
     return {"ok": not ck.errors, "errors": ck.errors, "corrections": ck.corrections,
             "nodes": nodes_out, "relationships": rels_out, "requestId": req.get("requestId")}
@@ -375,6 +376,8 @@ def _check_provided(ck, nodes, rels):
 
 
 CHANGE_TARGETS = {"NgAction": "禁忌", "CarePreference": "推奨ケア"}  # 失効にできるもの（正典 v0.16）
+# 取り消せるもの（正典 v0.17。2027-01-01 河原さん。台帳 G-170。SEM-WDR-01）。ChangeProposal は、承認済みの失効の案
+WITHDRAW_TARGETS = {"NgAction": "禁忌", "CarePreference": "推奨ケア", "Record": "記録", "ChangeProposal": "承認済みの失効の案"}
 
 
 def payload_of(text):
@@ -415,12 +418,19 @@ def _check_change(ck, nodes, rels):
             ck.errors.append("ノード %s: 変更の案は、いつも未確定（Pending）で入り、人が承認して当てる。origin は AiExtracted だけ"
                              "（人が直接作ると、承認を通らずに有効になる）" % ref)
         label, target = p.get("targetLabel"), p.get("targetId")
-        if label not in CHANGE_TARGETS:
+        withdraw = p.get("kind") == "Withdraw"
+        if withdraw and label not in WITHDRAW_TARGETS:
+            ck.errors.append("ノード %s: 取り消しの案の targetLabel は NgAction（禁忌）・CarePreference（推奨ケア）・Record（記録）・"
+                             "ChangeProposal（承認済みの失効の案）のどれか（%r）" % (ref, label))
+        elif not withdraw and label not in CHANGE_TARGETS:
             ck.errors.append("ノード %s: targetLabel は NgAction（禁忌）か CarePreference（推奨ケア）（%r）" % (ref, label))
         elif not existing_id_ok(label, target):
             ck.errors.append("ノード %s: targetId %r は、targetLabel（%s）の ID でない" % (ref, target, label))
-        found = payload_of(p.get("payload"))
-        if found is None:
+        found = None if withdraw else payload_of(p.get("payload"))
+        if withdraw:
+            if p.get("payload") != "{}":  # 中身は返さない（理由を書き込まれても、外に出さない）
+                ck.errors.append("ノード %s: 取り消しの案の payload は {} だけ。理由は案に書かない（承認のときに、職員が窓に打つ）" % ref)
+        elif found is None:
             ck.errors.append("ノード %s: payload は {\"validTo\": \"YYYY-MM-DD\"}（実在する日）だけを書いた JSON の文字列。"
                              "ほかの項目は変えられない" % ref)
         else:
@@ -431,5 +441,17 @@ def _check_change(ck, nodes, rels):
         targets = [r["to"] for r in rels if r["type"] == "TARGETS" and r["from"] == ref]
         if targets != [{"label": label, "id": target}]:
             ck.errors.append("ノード %s: 変更の案は TARGETS 一本で、targetLabel・targetId と同じ対象に結ぶ（%d 本）" % (ref, len(targets)))
-        if not any(r["type"] == "EVIDENCED_BY" and r["from"] == ref and label_of(r["to"]) == "Record" for r in rels):
+        evidenced = any(r["type"] == "EVIDENCED_BY" and r["from"] == ref for r in rels)
+        if withdraw and evidenced:
+            ck.errors.append("ノード %s: 取り消しの案に根拠の記録（EVIDENCED_BY）を結ばない（そもそも事実でなかったことに、根拠は求めない）" % ref)
+        if not withdraw and not any(r["type"] == "EVIDENCED_BY" and r["from"] == ref and label_of(r["to"]) == "Record" for r in rels):
             ck.errors.append("ノード %s: 変更の案には根拠の記録（EVIDENCED_BY → Record）が要る" % ref)
+
+
+def _check_no_last_day(ck, nodes):
+    """禁忌・推奨ケアを作るときに、終わりの日（validTo）を書かない（正典 v0.17 §7。2027-01-01 河原さん。台帳 G-170）。
+    終わりの日を書くのは失効の案の承認だけにして、失効の案を取り消したときに、前の終わりの日を決め直せるようにする。"""
+    for n in nodes:
+        if n["label"] in CHANGE_TARGETS and n["properties"].get("validTo") is not None:
+            ck.errors.append("ノード %s: %sを作るときに validTo（終わりの日）を書かない。終わりの日は、作った後に失効の案を出し、"
+                             "職員が承認して書く" % (n["ref"], CHANGE_TARGETS[n["label"]]))

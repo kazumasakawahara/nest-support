@@ -216,7 +216,8 @@ def test_every_gate_tool_that_reads_the_resource_side_opens_it_through_the_check
     bodies = {name: text[text.index("def %s(" % name):] for name in tools}
     readers = {name for name in tools if "resource_target.driver(" in bodies[name].split("\n\n\n")[0]}
     assert readers == {"submit_proposal", "organization_candidates", "link_organization", "provider_alias",  # 2026-12-31：E-2（台帳 G-154）
-                       "review_item", "reject_reason"}  # 2027-01-01：L-エ（台帳 G-163。提供元の名前を窓に出すために読む）
+                       "review_item", "reject_reason",  # 2027-01-01：L-エ（台帳 G-163。提供元の名前を窓に出すために読む）
+                       "withdraw_reason"}  # 2027-01-01：取り消し（台帳 G-170。窓の中身をもう一度読んで、変わっていないかを確かめる）
     assert "架空の機関" not in " ".join(tools) and not [t for t in tools if "fictional" in t], "受付に、架空の機関を入れる道具を足さない"
 
 

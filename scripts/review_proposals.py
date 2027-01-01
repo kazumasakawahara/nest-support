@@ -18,6 +18,11 @@
 - 失効の案（ChangeProposal。正典 v0.16。2027-01-01 河原さん。台帳 G-167）の show には、対象の事実の文、今と新しい終わりの日、
   終わりの日の出どころ、承認するとどう出るか、対象を登録したときの根拠の記録の件数を出す。承認の結果には、対象に書いた終わりの日を出す
 - list --rejected：差し戻したものを、差し戻した順に理由と出す（台帳 G-91）
+- list --withdrawn：取り消したものを、取り消した順に理由と出す（正典 v0.17。2027-01-01 河原さん。台帳 G-170）。理由を読めるのは、ここと show だけ
+- 取り消しの案（ChangeProposal の Withdraw）の show には、取り消す対象と、一緒に取り消すもの・残すものを ID で出す
+- withdraw：取り消しの案を、理由（--reason。必須。4〜200 字、一行。名前を書かない）を書いて承認する。approve は理由を受けないので、
+  取り消しの案は approve では承認できない
+- show は、取り消した後のもの（状態 Inactive）の中身も出す（間違えて取り消したときに、出し直すため）。取り消した日・人・理由も出す
 - approve・reject：一件ずつ承認（Active）・差し戻し（Inactive）する。差し戻しには理由を一行添えられる（--reason。AuditLog の reason。名前を書かない）。ゲートの承認（nest.gate.approve）を通すので、
   AuditLog（Approve・Reject）が残る。自分で登録したものを承認したら selfApproval が付く（自己承認）
 - まとめての承認はしない。ID の形から種類（ラベル）を決め、承認の対象でない ID は DB に触れる前に止める
@@ -29,6 +34,8 @@
   uv run python scripts/review_proposals.py approve --staff STF-… --id REC-…
   uv run python scripts/review_proposals.py reject --staff STF-… --id REC-… [--reason "…"]
   uv run python scripts/review_proposals.py list --rejected
+  uv run python scripts/review_proposals.py list --withdrawn
+  uv run python scripts/review_proposals.py withdraw --staff STF-… --id CHP-… --reason "…"   （取り消しの案の承認）
 """
 import argparse
 import sys
@@ -67,6 +74,19 @@ REJECTED = """MATCH (a:AuditLog {action: 'Reject'})-[:ACTED_BY]->(s:Staff)
 WHERE $id IS NULL OR a.targetId = $id
 RETURN a.targetLabel AS label, a.targetId AS id, a.at AS at, a.reason AS reason, s.staffId AS by
 ORDER BY at, id"""
+# 取り消したもの（正典 v0.17）。理由は、取り消しの案の Approve の記録一件にだけある。外したものは、同じ依頼の Inactivate の記録
+WITHDRAWN = """MATCH (a:AuditLog {action: 'Approve', targetLabel: 'ChangeProposal'})-[:AUDIT_FOR]->(p:ChangeProposal {kind: 'Withdraw'})
+MATCH (a)-[:ACTED_BY]->(s:Staff)
+OPTIONAL MATCH (p)-[:ABOUT]->(c:Client)
+OPTIONAL MATCH (i:AuditLog {action: 'Inactivate', requestId: a.requestId})
+WITH a, p, s, c, i ORDER BY i.targetLabel, i.targetId
+WITH a, p, s, c, [x IN collect({label: i.targetLabel, id: i.targetId}) WHERE x.id IS NOT NULL] AS items
+RETURN p.changeProposalId AS id, p.targetLabel AS label, p.targetId AS target, c.displayCode AS code, a.at AS at,
+       a.reason AS reason, s.staffId AS by, items
+ORDER BY at, id"""
+WITHDRAWN_FOR = """MATCH (i:AuditLog {action: 'Inactivate', targetId: $id})
+MATCH (a:AuditLog {action: 'Approve', targetLabel: 'ChangeProposal', requestId: i.requestId})-[:ACTED_BY]->(s:Staff)
+RETURN DISTINCT a.targetId AS proposal, a.at AS at, a.reason AS reason, s.staffId AS by ORDER BY at"""
 SCHEMA = REPO / "docs" / "SCHEMA.md"
 NOT_SHOWN = set(mcp_guard.SENSITIVE) | {"sourceHash", "documentHash", "quote"}  # quote は根拠の引用の行で出す
 DASH = "本人「―」は、どの本人にも結ばれていないもの（本人の記録・関わりのどれともつながっていない）。承認の前に show で中身を見る"
@@ -77,6 +97,7 @@ def parse(argv):
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("list", help="未確定の一覧（古い順）")
     s.add_argument("--rejected", action="store_true", help="差し戻したものを理由と出す")
+    s.add_argument("--withdrawn", action="store_true", help="取り消したものを理由と出す")
     s.add_argument("--code", help="本人の仮名（C-……）で絞る")
     s = sub.add_parser("show", help="一件の項目と根拠の引用")
     s.add_argument("--id", required=True)
@@ -86,6 +107,10 @@ def parse(argv):
         s.add_argument("--id", required=True)
         if name == "reject":
             s.add_argument("--reason", help="差し戻しの理由を一行（任意。名前を書かない）")
+    s = sub.add_parser("withdraw", help="取り消しの案（CHP-…）を、理由を書いて承認する")
+    s.add_argument("--staff", required=True, help="決める職員の ID（STF-…）")
+    s.add_argument("--id", required=True)
+    s.add_argument("--reason", required=True, help="取り消す理由を一行（4〜200 字。名前を書かない）")
     return p.parse_args(argv)
 
 
@@ -271,6 +296,56 @@ def _list_rejected(d):
     return 0
 
 
+def _item_name(item):
+    return "続柄 %s" % item["id"] if item["label"] == "RELATED_TO" else "%s %s" % (item["label"], item["id"])
+
+
+def _list_withdrawn(d):
+    with d.session(database="neo4j") as s:
+        rows = s.execute_read(lambda tx: [r.data() for r in tx.run(WITHDRAWN)])
+    print("取り消したもの %d 件（取り消した順）" % len(rows))
+    for r in rows:
+        print("%s  本人 %s  対象 %s %s" % (r["id"], r["code"] or "―", r["label"], r["target"]))
+        print("  取り消し %s（%s）理由：%s" % (r["at"], r["by"], r["reason"] or "―（書いていない）"))
+        others = [i for i in r["items"] or [] if i["id"] != r["target"]]
+        if others:
+            print("  一緒に取り消したもの %d 件：%s" % (len(others), "・".join(_item_name(i) for i in others)))
+    if rows:
+        print("  中身は、show --id で読める（取り消した後も出る）")
+    return 0
+
+
+def _siblings_line(kept, head):
+    found = (kept or {}).get("siblings") or {"active": [], "pending": []}
+    if not found["active"] and not found["pending"]:
+        return None
+    return "%s：有効 %d 件%s・未確定 %d 件%s" % (
+        head, len(found["active"]), "（%s）" % "・".join(found["active"]) if found["active"] else "",
+        len(found["pending"]), "（%s）" % "・".join(found["pending"]) if found["pending"] else "")
+
+
+def _withdraw_lines(world, target_id):
+    """取り消しの案（正典 v0.17）：取り消す対象と、一緒に取り消すもの・残すものを ID で出す。中身は、それぞれ show --id で読む。"""
+    plan = ap.withdraw_plan(world)
+    change = (world or {}).get("change") or {}
+    out = ["  取り消す対象：%s %s" % (change.get("targetLabel"), change.get("targetId"))]
+    if plan["errors"]:
+        return out + ["  承認できない：%s" % e for e in plan["errors"]]
+    out += ["  一緒に取り消すもの：%s %s" % (i["label"], i["id"]) for i in plan["items"][1:]]
+    out += ["  一緒に外す続柄：Person %s（%s）" % (r["personId"], _relation_name(r["kind"])) for r in plan["relations"]]
+    out += ["  終わりの日を決め直す：%s %s（今 %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い") for v in plan["validTo"]]
+    out += ["  有効に戻る：%s %s" % (r["label"], r["id"]) for r in plan["restored"]]
+    if plan["kept"]["facts"]:
+        out.append("  ほかに有効な根拠がある事実：%d 件（有効のまま残る）" % plan["kept"]["facts"])
+    out += ["  未確定のまま残る（後で差し戻す）：%s %s" % (k["label"], k["id"]) for k in plan["kept"]["pending"]]
+    out += ["  未確定のまま残る失効の案（後で差し戻す）：%s" % c for c in plan["kept"]["pendingChanges"]]
+    line = _siblings_line(plan["kept"], "  同じ書面から入った、ほかの記録")
+    if line:
+        out.append(line)
+    out.append("  承認には理由が要る：withdraw --staff STF-… --id %s --reason \"…\"" % target_id)
+    return out
+
+
 def _relation_name(kind):
     return "%s（%s）" % (semantics.enum_names()["clientRelationKind"].get(kind, kind), kind)
 
@@ -335,6 +410,9 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
         twins = _twin_lines(s, label, target_id)
         providers = _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource)
         change = s.execute_read(ap.change_target, target_id) if label == "ChangeProposal" else None
+        world = s.execute_read(ap.withdraw_world, target_id) if change and change.get("kind") == "Withdraw" else None
+        withdrawn = (s.execute_read(lambda tx: [r.data() for r in tx.run(WITHDRAWN_FOR, id=target_id)])
+                     if dict(rows[0]["node"]).get("status") == "Inactive" else [])  # 取り消したものだけ、取り消しの日・人・理由を読む
     node = dict(rows[0]["node"])
     print("%s  %s  状態 %s  由来 %s" % (target_id, label, node.get("status"), node.get("origin")))
     items = items_of(label, node)
@@ -345,13 +423,15 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
     for line in orgs:
         print(line)
     if label == "ChangeProposal":
-        for line in _change_lines(change, node, quotes):
+        for line in _withdraw_lines(world, target_id) if node.get("kind") == "Withdraw" else _change_lines(change, node, quotes):
             print(line)
     _print_quotes(quotes, target_id, providers)
     for line in twins:
         print(line)
     for r in rejected:
         _print_rejected(r)
+    for r in withdrawn:  # 取り消した後も、中身はここで読める（出し直しのため）
+        print("  取り消し %s（%s）取り消しの案 %s　理由：%s" % (r["at"], r["by"], r["proposal"], r["reason"] or "―（書いていない）"))
     return 0
 
 
@@ -371,11 +451,14 @@ def _involvement_lines(d, target_id, resource_driver):
 
 def _decide(d, a, label, resource_driver=None, open_resource=None):
     target, rid = {"label": label, "id": a.id}, "req-review-" + uuid.uuid4().hex
-    out = ap.approve(d, a.staff, target, rid) if a.cmd == "approve" else ap.reject(d, a.staff, target, rid, reason=a.reason)
+    if a.cmd == "withdraw":  # 取り消しの案の承認（理由つき）。取り消しの案でなければ、ゲートが止める
+        out = ap.approve_withdraw(d, a.staff, target, rid, a.reason)
+    else:
+        out = ap.approve(d, a.staff, target, rid) if a.cmd == "approve" else ap.reject(d, a.staff, target, rid, reason=a.reason)
     if not out["ok"]:
         print("止めた：" + "；".join(out["errors"]))
         return 1
-    if a.cmd == "approve":
+    if a.cmd in ("approve", "withdraw"):
         print("承認した：%s %s → Active" % (label, a.id))
         if out.get("selfApproval"):
             print("自己承認（自分で登録したもの）として記録した（selfApproval）")
@@ -383,6 +466,26 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
         print("差し戻した：%s %s → Inactive（理由：%s）" % (label, a.id, a.reason or "―（書いていない）"))
     for c in out.get("changes") or []:  # 失効の案を承認したとき：対象に書いた終わりの日
         print("終わりの日を書いた：%s %s の終わりの日（validTo）を %s に（前は %s）" % (c["label"], c["id"], c["validTo"], c.get("before") or "無い"))
+    gone = out.get("withdrawn")
+    if gone:  # 取り消しの案を承認したとき：外したもの・決め直した終わりの日・残したもの（ID だけ）
+        for i in gone["items"]:
+            print("取り消した：%s %s → Inactive" % (i["label"], i["id"]))
+        for r in gone["relations"]:
+            print("続柄を外した：Person %s（%s）" % (r["personId"], _relation_name(r["kind"])))
+        for v in gone["validTo"]:
+            print("終わりの日を決め直した：%s %s（前は %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い"))
+        for r in gone["restored"]:
+            print("有効に戻った：%s %s" % (r["label"], r["id"]))
+        kept = gone["kept"]
+        if kept["pending"]:
+            print("未確定のまま残した %d 件（後で差し戻す）：" % len(kept["pending"]))
+            for k in kept["pending"]:
+                print("  %s  %s" % (k["id"], k["label"]))
+        for c in kept.get("pendingChanges") or []:
+            print("未確定のまま残した失効の案（後で差し戻す）：%s" % c)
+        line = _siblings_line(kept, "同じ書面から入った、ほかの記録が残っている")
+        if line:
+            print(line + "。別人の書面なら、残りも一件ずつ取り消す")
     dependents = out.get("dependents") or []
     if dependents:  # 自動では差し戻さない（2026-12-31 河原さん。台帳 G-145）
         print("この記録を根拠にしている未確定の事実が %d 件ある。自動では差し戻していない。残りも差し戻すか、確かめる：" % len(dependents))
@@ -409,6 +512,8 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
 
 def _run(d, a, resource_driver=None, open_resource=None):
     if a.cmd == "list":
+        if a.withdrawn:
+            return _list_withdrawn(d)
         return _list_rejected(d) if a.rejected else _list(d, a.code, resource_driver, open_resource)
     label = label_of(a.id)
     if a.cmd == "show":

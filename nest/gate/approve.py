@@ -133,10 +133,17 @@ def change_lines(change, payload, evidence, today):
     return out
 
 
-def _change_errors(tx, target_id, expect):
+NO_REASON = "理由を書いて承認できるのは、取り消しの案だけ。何も変えていない"
+
+
+def _change_errors(tx, target_id, expect, reason=None, withdraw=False):
     """変更の案を当てる直前の点検。返り値 (止める理由, 当てる内容 {label, id, validTo, before})。"""
     row = change_target(tx, target_id)
     where = "ChangeProposal %s" % target_id
+    if row and row.get("kind") == "Withdraw":  # 取り消し（正典 v0.17）。対象は記録・失効の案のこともあるので、別に読む
+        return _withdraw_errors(tx, target_id, row, expect, reason if withdraw else None)
+    if withdraw:
+        return [NO_REASON], None
     if not row or not row.get("label") or row["label"] != row.get("targetLabel") or row.get("id") != row.get("targetId"):
         return ["%s の対象が無いか、案の項目と違う。何も変えていない。管理者が確かめる" % where], None
     errors = []
@@ -164,6 +171,330 @@ def _change_errors(tx, target_id, expect):
     if expect is not None and semantics.iso_day(expect.get("validTo")) != before:
         errors.append("%s の対象 %s の終わりの日が、窓を出した後に変わった。何も変えていない。もう一度、窓で確かめる" % (where, tid))
     return errors, {"label": label, "id": tid, "validTo": day, "before": before}
+
+
+# ---- 取り消し（正典 v0.17 §7。SEM-WDR-01。2027-01-01 河原さん。台帳 G-170） ----
+# 読む所（withdraw_world）と、読んだものから外すものを決める所（withdraw_plan。DB を使わない）を分ける。
+# 承認の直前の点検、承認の窓、端末の表示が、同じ二つを使う
+REASON_MIN = 4  # 取り消しの理由の短すぎ（承認の窓と同じ）
+DOMAINS = ("NgAction", "CarePreference", "KeyPerson", "Guardianship", "Certificate", "CareRole")  # 確認の領域（reviewDomain）
+W_CHANGE = """MATCH (p:ChangeProposal {changeProposalId: $id})
+OPTIONAL MATCH (p)-[:ABOUT]->(c:Client)
+RETURN p.kind AS kind, p.status AS status, p.targetLabel AS targetLabel, p.targetId AS targetId, p.payload AS payload,
+       c.clientId AS client, c.displayCode AS code"""
+W_TARGET = """MATCH (t:%s {%s: $id})
+OPTIONAL MATCH %s
+OPTIONAL MATCH (t)-[:TARGETS]->(s)
+RETURN t.status AS status, c IS NOT NULL AS mine, t AS node, t.kind AS kind, t.payload AS payload,
+       labels(s)[0] AS subjectLabel, coalesce(s.ngActionId, s.carePreferenceId) AS subjectId, s.status AS subjectStatus,
+       toString(s.validTo) AS subjectValidTo, s AS subject"""
+W_DEPENDENTS = """MATCH (t)-[:EVIDENCED_BY]->(:Record {recordId: $id})
+WHERE t.status IN ['Active', 'Pending']
+OPTIONAL MATCH (t)-[:EVIDENCED_BY]->(e:Record)
+WITH t, collect(e {id: e.recordId, status: e.status, certainty: e.certainty, quote: e.quote,
+                   heardOn: toString(e.heardOn), aboutDate: toString(e.aboutDate)}) AS evidence
+OPTIONAL MATCH (t)-[:TARGETS]->(s)
+RETURN labels(t)[0] AS label, t AS node, t.status AS status, evidence, t.kind AS kind, t.payload AS payload,
+       labels(s)[0] AS subjectLabel, coalesce(s.ngActionId, s.carePreferenceId) AS subjectId, s.status AS subjectStatus,
+       toString(s.validTo) AS subjectValidTo, s AS subject"""
+W_RELATIONS = """MATCH (p:Person)-[r:RELATED_TO]->(:Client {clientId: $client})
+WHERE $id IN r.evidenceRecordIds AND r.status IN ['Active', 'Pending']
+OPTIONAL MATCH (e:Record) WHERE e.recordId IN r.evidenceRecordIds
+WITH p, r, collect(e {id: e.recordId, status: e.status}) AS evidence
+RETURN p.personId AS personId, r.kind AS kind, r.status AS status, r.rank AS rank,
+       p.familyName AS familyName, p.givenName AS givenName, evidence ORDER BY personId, kind"""
+W_REVIEWS = """MATCH (v:Review {status: 'Active'})-[:CONFIRMS]->(:Record {recordId: $id})
+OPTIONAL MATCH (v)-[:CONFIRMS]->(e:Record)
+RETURN v.reviewId AS id, v.domain AS domain, v.status AS status, toString(v.reviewedAt) AS reviewedAt,
+       collect(e {id: e.recordId, status: e.status}) AS confirms ORDER BY id"""
+W_SIBLINGS = """MATCH (r:Record {recordId: $id}) WHERE r.documentHash IS NOT NULL
+MATCH (o:Record {documentHash: r.documentHash})-[:ABOUT]->(:Client {clientId: $client})
+WHERE o.recordId <> $id AND o.status IN ['Active', 'Pending']
+RETURN o.recordId AS id, o.status AS status ORDER BY id"""
+W_EXPIRES = """MATCH (p:ChangeProposal {kind: 'Expire', status: 'Active'})-[:TARGETS]->(s)
+WHERE coalesce(s.ngActionId, s.carePreferenceId) IN $ids
+OPTIONAL MATCH (:Staff)-[a:APPROVED]->(p)
+RETURN coalesce(s.ngActionId, s.carePreferenceId) AS subject, p.changeProposalId AS id, p.payload AS payload,
+       toString(max(a.at)) AS at ORDER BY at, id"""
+W_PENDING = """MATCH (p:ChangeProposal {status: 'Pending'})-[:TARGETS]->(t:%s {%s: $id})
+WHERE p.changeProposalId <> $change
+RETURN p.changeProposalId AS id, p.kind AS kind ORDER BY id"""
+W_COUNTS = """MATCH (c:Client {clientId: $client})
+RETURN COUNT { (c)-[:MUST_AVOID]->(:NgAction {status: 'Active'}) } AS NgAction,
+       COUNT { (c)-[:REQUIRES]->(:CarePreference {status: 'Active'}) } AS CarePreference,
+       COUNT { (:Person)-[:RELATED_TO {kind: 'KeyPerson', status: 'Active'}]->(c) } AS KeyPerson,
+       COUNT { (:Involvement {kind: 'Guardianship', status: 'Active'})-[:CONCERNS]->(c) } AS Guardianship,
+       COUNT { (c)-[:HAS_CERTIFICATE]->(:Certificate {status: 'Active'}) } AS Certificate,
+       COUNT { (:CareRole {status: 'Active'})-[:ROLE_FOR]->(c) } AS CareRole"""
+W_REVIEW_COUNTS = """MATCH (v:Review {status: 'Active'})-[:ABOUT]->(:Client {clientId: $client})
+RETURN v.domain AS domain, count(v) AS n"""
+SET_INACTIVE = "MATCH (t:%s {%s: $id}) WHERE t.status = 'Active' SET t.status = 'Inactive' RETURN count(t) AS n"
+SET_RELATION_INACTIVE = """MATCH (p:Person {personId: $id})-[r:RELATED_TO {status: 'Active'}]->(:Client {clientId: $client})
+WHERE r.kind = $kind SET r.status = 'Inactive' RETURN count(r) AS n"""
+SET_VALID_TO_AGAIN = "MATCH (t:%s {%s: $id}) WHERE t.status = 'Active' SET t.validTo = date($day) RETURN count(t) AS n"
+
+
+def _rows(result):
+    return [r.data() if hasattr(r, "data") else dict(r) for r in result]
+
+
+def _plain(node):
+    """DB の一件を、日付を文字にした辞書にする。"""
+    return {k: (v if v is None or isinstance(v, (str, int, float, bool, list)) else str(v)) for k, v in dict(node or {}).items()}
+
+
+def _subject(row):
+    if not row.get("subjectLabel"):
+        return None
+    return {"label": row["subjectLabel"], "id": row["subjectId"], "status": row.get("subjectStatus"),
+            "validTo": semantics.iso_day(row.get("subjectValidTo")), "node": _plain(row.get("subject"))}
+
+
+def _day_of(payload):
+    found = gv.payload_of(payload)
+    return found["validTo"] if found else None
+
+
+def withdraw_world(tx, change_id, row=None):
+    """取り消しの案と、その対象のまわりの今の様子を読む（読むだけ）。返り値は withdraw_plan に渡す形。案が無ければ None。"""
+    found = _rows(tx.run(W_CHANGE, id=change_id))
+    if not found:
+        return None
+    c = found[0]
+    label, target_id, client = c["targetLabel"], c["targetId"], c["client"]
+    world = {"change": {"id": change_id, "kind": c["kind"], "status": c["status"], "targetLabel": label, "targetId": target_id,
+                        "payload": c["payload"], "client": client, "code": c["code"]},
+             "target": None, "dependents": [], "relations": [], "reviews": [], "siblings": [], "expires": {}, "pendingChanges": [],
+             "counts": {}, "reviewCounts": {}, "today": semantics.today().isoformat()}
+    if label not in gv.WITHDRAW_TARGETS:
+        return world
+    got = _rows(tx.run(W_TARGET % (label, gw.key_of(label), gw.WITHDRAW_MINE[label]), id=target_id, client=client))
+    subjects = set()
+    if got:
+        t = got[0]
+        world["target"] = {"label": label, "id": target_id, "status": t["status"], "mine": bool(t["mine"]), "node": _plain(t["node"])}
+        if label == "ChangeProposal":
+            world["target"].update(kind=t.get("kind"), day=_day_of(t.get("payload")), subject=_subject(t))
+            if world["target"]["subject"]:
+                subjects.add(world["target"]["subject"]["id"])
+    if label == "Record":
+        for d in _rows(tx.run(W_DEPENDENTS, id=target_id)):
+            item = {"label": d["label"], "id": dict(d["node"]).get(gw.key_of(d["label"])), "status": d["status"],
+                    "node": _plain(d["node"]), "evidence": sorted(d["evidence"], key=lambda e: e["id"])}
+            if d["label"] == "ChangeProposal":
+                item.update(kind=d.get("kind"), day=_day_of(d.get("payload")), subject=_subject(d))
+                if item["subject"]:
+                    subjects.add(item["subject"]["id"])
+            world["dependents"].append(item)
+        order = {"NgAction": 0, "CarePreference": 1, "ChangeProposal": 9}
+        world["dependents"].sort(key=lambda i: (order.get(i["label"], 5), i["label"], i["id"] or ""))
+        world["relations"] = _rows(tx.run(W_RELATIONS, id=target_id, client=client))
+        world["reviews"] = _rows(tx.run(W_REVIEWS, id=target_id))
+        world["siblings"] = _rows(tx.run(W_SIBLINGS, id=target_id, client=client))
+    else:
+        world["pendingChanges"] = _rows(tx.run(W_PENDING % (label, gw.key_of(label)), id=target_id, change=change_id))
+    for e in _rows(tx.run(W_EXPIRES, ids=sorted(subjects))) if subjects else []:
+        world["expires"].setdefault(e["subject"], []).append({"id": e["id"], "day": _day_of(e["payload"]), "at": e["at"] or ""})
+    counts = _rows(tx.run(W_COUNTS, client=client))
+    world["counts"] = {k: (counts[0].get(k) or 0) for k in DOMAINS} if counts else {}
+    world["reviewCounts"] = {r["domain"]: r["n"] for r in _rows(tx.run(W_REVIEW_COUNTS, client=client))}
+    return world
+
+
+def _active_others(evidence, record_id):
+    return [e for e in evidence or [] if e.get("id") != record_id and e.get("status") == "Active"]
+
+
+def _domain(label, node=None, kind=None):
+    if label == "RELATED_TO":
+        return "KeyPerson" if kind == "KeyPerson" else None
+    if label == "Involvement":
+        return "Guardianship" if (node or {}).get("kind") == "Guardianship" else None
+    return label if label in DOMAINS else None
+
+
+def _expire_stays(item, record_id):
+    """承認済みの失効の案が、残る有効な根拠だけで出せるか（禁忌は見立てだけでない。終わりの日が、残る根拠の引用か日付と合う）。"""
+    rest = _active_others(item.get("evidence"), record_id)
+    if not rest:
+        return False
+    if (item.get("subject") or {}).get("label") == "NgAction" and all(e.get("certainty") == "Inference" for e in rest):
+        return False
+    return any(intake.date_source(item.get("day"), e.get("quote"), e.get("heardOn"), e.get("aboutDate")) for e in rest)
+
+
+def withdraw_plan(world):
+    """取り消しの案を承認したときに、外すもの・決め直す終わりの日・残すものを決める（DB を使わない）。
+    返り値 {"errors", "items"（対象が先頭）, "relations", "validTo", "unchanged", "restored", "kept", "emptied", "unconfirmed"}。
+    止める理由に、事実の文・引用を入れない（ID だけ）。"""
+    plan = {"errors": [], "items": [], "relations": [], "validTo": [], "unchanged": [], "restored": [],
+            "kept": {"facts": 0, "pending": [], "pendingChanges": [], "siblings": {"active": [], "pending": []}},
+            "emptied": [], "unconfirmed": []}
+    change = (world or {}).get("change") or {}
+    where = "ChangeProposal %s" % change.get("id")
+    label, target_id = change.get("targetLabel"), change.get("targetId")
+    target = (world or {}).get("target")
+    errors = plan["errors"]
+    if change.get("kind") != "Withdraw" or change.get("payload") != "{}" or label not in gv.WITHDRAW_TARGETS:
+        errors.append("%s は、取り消しの案の形でない。何も変えていない。管理者が確かめる" % where)
+        return plan
+    what = gv.WITHDRAW_TARGETS[label]
+    if not target or target.get("label") != label or target.get("id") != target_id:
+        errors.append("%s の対象が無いか、案の項目と違う。何も変えていない。管理者が確かめる" % where)
+        return plan
+    if not target.get("mine"):
+        errors.append("%s の対象 %s は、この本人の%sでない。何も変えていない" % (where, target_id, what))
+    elif target.get("status") != "Active":
+        errors.append("%s の対象 %s は有効でない（%s）。取り消せるのは、有効なものだけ。差し戻す" % (where, target_id, target.get("status")))
+    elif label == "ChangeProposal" and target.get("kind") != "Expire":
+        errors.append("%s の対象 %s は失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ。差し戻す" % (where, target_id))
+    elif label == "ChangeProposal" and (target.get("subject") or {}).get("status") != "Active":
+        errors.append("%s の対象 %s は、失効の案の対象（禁忌・推奨ケア）が有効でない。取り消せない。差し戻す" % (where, target_id))
+    if errors:
+        return plan
+    items = [{"label": label, "id": target_id}]
+    removed = {}     # 領域ごとの、外す有効なものの数
+    gone = {}        # 失効の案が外れる対象 {対象の ID: (対象, {外れる失効の案の ID})}
+    facts_out = set()
+
+    def count(domain):
+        if domain:
+            removed[domain] = removed.get(domain, 0) + 1
+    if label in ("NgAction", "CarePreference"):
+        count(label)
+        plan["kept"]["pendingChanges"] = [p["id"] for p in world.get("pendingChanges") or []]
+    elif label == "ChangeProposal":
+        gone[target["subject"]["id"]] = (target["subject"], {target_id})
+    else:
+        expires = []
+        for d in world.get("dependents") or []:
+            if d.get("status") == "Pending":
+                plan["kept"]["pending"].append({"label": d["label"], "id": d["id"]})
+            elif d.get("status") != "Active":
+                continue
+            elif d["label"] == "ChangeProposal":
+                expires.append(d)
+            elif _active_others(d.get("evidence"), target_id):
+                plan["kept"]["facts"] += 1
+            else:
+                items.append({"label": d["label"], "id": d["id"]})
+                facts_out.add(d["id"])
+                count(_domain(d["label"], d.get("node")))
+        for d in expires:
+            subject = d.get("subject") or {}
+            if subject.get("id") in facts_out or subject.get("status") != "Active":
+                items.append({"label": "ChangeProposal", "id": d["id"]})   # 対象ごと外れる。終わりの日は決め直さない
+            elif not _expire_stays(d, target_id):
+                items.append({"label": "ChangeProposal", "id": d["id"]})
+                gone.setdefault(subject["id"], (subject, set()))[1].add(d["id"])
+        for r in world.get("relations") or []:
+            if r.get("status") == "Pending":
+                plan["kept"]["pending"].append({"label": "Person", "id": r["personId"]})
+            elif r.get("status") != "Active":
+                continue
+            elif _active_others(r.get("evidence"), target_id):
+                plan["kept"]["facts"] += 1
+            else:
+                plan["relations"].append({"personId": r["personId"], "kind": r["kind"]})
+                count(_domain("RELATED_TO", kind=r["kind"]))
+        for s in world.get("siblings") or []:
+            if s.get("status") in ("Active", "Pending"):
+                plan["kept"]["siblings"]["active" if s["status"] == "Active" else "pending"].append(s["id"])
+    reviews_out = {}
+    if label == "Record":
+        for v in world.get("reviews") or []:
+            if v.get("status") == "Active" and not _active_others(v.get("confirms"), target_id):
+                items.append({"label": "Review", "id": v["id"]})
+                reviews_out[v["domain"]] = reviews_out.get(v["domain"], 0) + 1
+    today = world.get("today")
+    for sid, (subject, out_ids) in sorted(gone.items()):
+        rows = sorted((world.get("expires") or {}).get(sid) or [], key=lambda r: (r.get("at") or "", r["id"]))
+        before = semantics.iso_day(subject.get("validTo"))
+        if not rows or rows[-1]["day"] != before or not out_ids <= {r["id"] for r in rows}:
+            errors.append("%s：%s %s の終わりの日が、承認済みの失効の案から決まる日と合わない。何も変えていない。管理者が確かめる"
+                          % (where, subject.get("label"), sid))
+            continue
+        rest = [r for r in rows if r["id"] not in out_ids]
+        after = rest[-1]["day"] if rest else None
+        if after == before:
+            plan["unchanged"].append({"label": subject["label"], "id": sid, "by": rest[-1]["id"]})
+            continue
+        plan["validTo"].append({"label": subject["label"], "id": sid, "before": before, "after": after})
+        if semantics.expired(before, today) and not semantics.expired(after, today):
+            plan["restored"].append({"label": subject["label"], "id": sid})
+    if errors:
+        return dict(plan, relations=[], validTo=[], unchanged=[], restored=[], items=[])
+    plan["items"] = items
+    counts = world.get("counts") or {}
+    plan["emptied"] = [d for d in DOMAINS if removed.get(d) and counts.get(d, 0) - removed[d] <= 0]
+    review_counts = world.get("reviewCounts") or {}
+    plan["unconfirmed"] = [d for d in DOMAINS if reviews_out.get(d) and d not in plan["emptied"]
+                           and counts.get(d, 0) - removed.get(d, 0) <= 0 and review_counts.get(d, 0) - reviews_out[d] <= 0]
+    return plan
+
+
+def withdraw_mark(plan):
+    """外すもの・決め直す日・残すものの指紋。窓を出した時と、書く直前とで同じかを比べる。"""
+    import hashlib
+    import json
+    kept = {k: plan.get(k) for k in ("errors", "items", "relations", "validTo", "unchanged", "kept")}
+    return hashlib.sha256(json.dumps(kept, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def withdraw_reason_problem(reason):
+    """取り消しの理由が使えないときの種類（empty・lines・short・long）。使えれば None。文は返さない。"""
+    if not isinstance(reason, str) or not reason.strip():
+        return "empty"
+    if "\n" in reason or "\r" in reason:
+        return "lines"
+    if len(reason.strip()) < REASON_MIN:
+        return "short"
+    if len(reason.strip()) > REASON_MAX:
+        return "long"
+    return None
+
+
+WITHDRAW_REASON = {"empty": "取り消しの承認には、理由が要る（職員が、窓か、端末の withdraw --reason で書く）。何も変えていない",
+                   "lines": "取り消しの理由は一行で書く（改行は不可）。何も変えていない",
+                   "short": "取り消しの理由が短すぎる（%d 字以上）。何も変えていない" % REASON_MIN,
+                   "long": "取り消しの理由は %d 字まで。何も変えていない" % REASON_MAX}
+
+
+def _withdraw_errors(tx, target_id, row, expect, reason):
+    """取り消しの案を当てる直前の点検。返り値 (止める理由, 当てる内容)。"""
+    problem = withdraw_reason_problem(reason)
+    if problem:
+        return [WITHDRAW_REASON[problem]], None
+    world = withdraw_world(tx, target_id, row)
+    plan = withdraw_plan(world)
+    if plan["errors"]:
+        return plan["errors"], None
+    if expect is not None and expect.get("withdraw") != withdraw_mark(plan):
+        return ["ChangeProposal %s で一緒に取り消すものが、窓を出した後に変わった。何も変えていない。もう一度、窓で確かめる" % target_id], None
+    return [], {"withdraw": plan, "client": world["change"]["client"]}
+
+
+def _apply_withdraw(tx, actor, plan, client, request_id, now, new_id):
+    """取り消し：対象と一緒に外れるものを無効にし、一つずつ Inactivate の記録を書く。理由は書かない（取り消しの案の Approve にだけ）。"""
+    def fail(what):
+        raise gw.Rejected(["%s を無効にできなかった（同時に他の操作があった可能性）。何も変えていない" % what])
+    for item in plan["items"]:
+        label, key = item["label"], gw.key_of(item["label"])
+        done = list(tx.run(SET_INACTIVE % (label, key), id=item["id"]))
+        if not done or done[0]["n"] != 1:
+            fail("%s %s" % (label, item["id"]))
+        tx.run(gw.AUDIT_QUERY % (label, key), id=item["id"], actor=actor,
+               props=gw.audit_props(new_id, now, "Inactivate", label, item["id"], request_id, "Human"))
+    for r in plan["relations"]:
+        done = list(tx.run(SET_RELATION_INACTIVE, id=r["personId"], client=client, kind=r["kind"]))
+        if not done or done[0]["n"] < 1:
+            fail("Person %s の続柄" % r["personId"])
+        tx.run(gw.AUDIT_QUERY % ("Person", "personId"), id=r["personId"], actor=actor,
+               props=gw.audit_props(new_id, now, "Inactivate", "RELATED_TO", r["personId"], request_id, "Human"))
+    for v in plan["validTo"]:
+        done = list(tx.run(SET_VALID_TO_AGAIN % (v["label"], gw.key_of(v["label"])), id=v["id"], day=v["after"]))
+        if not done or done[0]["n"] != 1:
+            fail("%s %s の終わりの日" % (v["label"], v["id"]))
 
 
 def _apply_change(tx, change):
@@ -255,7 +586,7 @@ def pending_dependents(tx, label, target_id):
     return [{"label": r["label"], "id": r["id"]} for r in tx.run(DEPENDENTS % keys, id=target_id)]
 
 
-def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None, expect=None):
+def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None, expect=None, withdraw=False):
     """全件を先に確かめ、一件でもだめなら何も変えない。"""
     errors = []
     gw.actor_role(tx, actor, errors)
@@ -266,7 +597,9 @@ def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None
             if not errs and action == "Approve":
                 errs = _evidence_errors(tx, label, key, target_id)
             if not errs and action == "Approve" and label == "ChangeProposal":
-                errs, planned[target_id] = _change_errors(tx, target_id, expect)
+                errs, planned[target_id] = _change_errors(tx, target_id, expect, reason, withdraw)
+            elif not errs and withdraw:
+                errs = [NO_REASON]
             errors.extend(errs)
             origins.append(origin)
     if not errors and len(targets) > 1 and "AiExtracted" in origins:
@@ -276,10 +609,14 @@ def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None
     shown, selfs, related, changes = [], [], [], []
     for label, key, target_id in targets:
         shown.extend(_quotes(tx, label, key, target_id))
-        self_approval, changed = _change(tx, action, actor, label, key, target_id, request_id, now, new_id, reason)
+        kept = reason.strip() if withdraw else reason  # 取り消しの理由は、前後の空白を落として残す
+        self_approval, changed = _change(tx, action, actor, label, key, target_id, request_id, now, new_id, kept)
         selfs.append(self_approval)
         related.extend(changed)
-        if planned.get(target_id):  # 変更の案を、同じトランザクションで対象に当てる（正典 v0.16 §7）
+        if planned.get(target_id) and "withdraw" in planned[target_id]:  # 取り消し（正典 v0.17 §7）
+            _apply_withdraw(tx, actor, planned[target_id]["withdraw"], planned[target_id]["client"], request_id, now, new_id)
+            changes.append(planned[target_id])
+        elif planned.get(target_id):  # 変更の案を、同じトランザクションで対象に当てる（正典 v0.16 §7）
             _apply_change(tx, planned[target_id])
             changes.append(planned[target_id])
     dependents = [d for label, _, target_id in targets for d in pending_dependents(tx, label, target_id)] if action == "Reject" else []
@@ -305,7 +642,7 @@ def _targets(raw, out):
     return targets
 
 
-def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, out, reason=None, expect=None):
+def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, out, reason=None, expect=None, withdraw=False):
     if not ids.is_valid_id(actor, "STF"):
         out["errors"].append("actorStaffId %r は職員の ID（STF-…）でなければならない" % (actor,))
     if not request_id:
@@ -318,7 +655,7 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
     try:
         with driver.session(database=database) as s:
             shown, selfs, related, dependents, changes = s.execute_write(
-                _decide_all, action, actor, targets, request_id, now or datetime.now(timezone.utc), new_id, reason, expect)
+                _decide_all, action, actor, targets, request_id, now or datetime.now(timezone.utc), new_id, reason, expect, withdraw)
     except gw.Rejected as e:
         out["errors"] = e.errors
         return out
@@ -327,20 +664,38 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
         out["dependents"] = dependents
     if action == "Approve":
         out["selfApproval"] = selfs[0] if len(selfs) == 1 else selfs
+    withdrawn = [c["withdraw"] for c in changes if "withdraw" in c]
+    changes = [c for c in changes if "withdraw" not in c]
     if changes:  # 変更の案を当てた対象（ラベル・ID・新しい終わりの日・前の終わりの日）
         out["changes"] = changes
+    if withdrawn:  # 取り消しで外したもの（ラベルと ID、決め直した終わりの日、残したもの）。事実の文・理由は入れない
+        out["withdrawn"] = {k: withdrawn[0][k] for k in ("items", "relations", "validTo", "restored", "kept")}
     return out
 
 
 def approve(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", expect=None):
     """一件を承認する。出力の shown に、その事実の原文の引用を並べる。
     expect は、変更の案（ChangeProposal）を承認するときに、承認の画面が見た対象の今の終わりの日（{"validTo": 日付 | None}）。
-    渡すと、書く直前に同じかを確かめ、違えば何も変えない。"""
+    渡すと、書く直前に同じかを確かめ、違えば何も変えない。
+    取り消しの案は、ここでは承認できない（理由が要る。approve_withdraw を使う）。"""
     out = {"ok": False, "errors": [], "requestId": request_id, "action": "Approve", "target": target}
     if not isinstance(target, dict):
         out["errors"].append("承認は一件ずつ（{label, id}）。一覧は渡せない")
         return out
     return _run("Approve", driver, actor_staff_id, [target], request_id, now, new_id, database, out, expect=expect)
+
+
+def approve_withdraw(driver, actor_staff_id, target, request_id, reason, now=None, new_id=ids.new_id, database="neo4j", expect=None):
+    """取り消しの案を、理由を添えて承認する（正典 v0.17 §7。2027-01-01 河原さん。台帳 G-170）。対象と一緒に外れるものを、同じ
+    トランザクションで無効にする。reason は 4〜200 字、一行（職員が、窓か端末で書く）。取り消しの案の Approve の記録一件にだけ残る。
+    expect は {"withdraw": withdraw_mark の指紋}（承認の窓が見た、外すもの）。渡すと、書く直前に同じかを確かめ、違えば何も変えない。
+    取り消しの案でないものには使えない。出力の withdrawn に、外したもの・決め直した終わりの日・残したもの（ラベルと ID）。"""
+    out = {"ok": False, "errors": [], "requestId": request_id, "action": "Approve", "target": target}
+    if not isinstance(target, dict):
+        out["errors"].append("承認は一件ずつ（{label, id}）。一覧は渡せない")
+        return out
+    return _run("Approve", driver, actor_staff_id, [target], request_id, now, new_id, database, out, reason=reason, expect=expect,
+                withdraw=True)
 
 
 def reject(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", reason=None):

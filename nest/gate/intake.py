@@ -99,6 +99,10 @@ TOP_KEYS = {"documentKind", "providerName", "clientId", "receivedOn", "newPeople
 # 失効の案（正典 v0.16。台帳 G-167）
 CHANGE_KEYS = {"kind", "targetId", "validTo", "quote", "evidenceRecordId"}
 CHANGE_TARGET_BY_PREFIX = {"NGA": "NgAction", "CPF": "CarePreference"}
+# 取り消しの案（正典 v0.17。台帳 G-170。SEM-WDR-01）。入れてよい欄は kind と targetId だけ。理由は案に書かせない
+WITHDRAW_KEYS = {"kind", "targetId"}
+WITHDRAW_TARGET_BY_PREFIX = {"NGA": "NgAction", "CPF": "CarePreference", "REC": "Record", "CHP": "ChangeProposal"}
+CHANGE_KINDS = ("Expire", "Withdraw")
 # 面接記録の欄（確認点 L-0。正典 v0.13）。effectiveness は案に書かせない（決めごと 5）
 SUPPORT_LOG_KEYS = {"quote", "date", "contactKind", "situation", "action", "nextAction", "note"}
 SUPPORT_LOG_TEXTS = ("situation", "action", "nextAction", "note")
@@ -527,6 +531,61 @@ def _held_only(p):
             and all(isinstance(c, dict) and c.get("evidenceRecordId") is not None for c in changes))
 
 
+def _is_withdraw(p):
+    """取り消しの案か（changes に、種類が Withdraw のものがある）。"""
+    changes = p.get("changes") if isinstance(p, dict) else None
+    return isinstance(changes, list) and any(isinstance(c, dict) and c.get("kind") == "Withdraw" for c in changes)
+
+
+def _filled(value):
+    return value not in (None, "", [], {})
+
+
+def _check_withdraw(p, original):
+    """取り消しの案（正典 v0.17。2027-01-01 河原さん。台帳 G-170）。一回に一件。ほかのものと一緒に出さない。原文は要らない。
+    理由は案に書かせない（職員が、承認のときに窓に打つ）。止める理由に、案に書かれた文を入れない（欄の名前と ID だけ）。"""
+    errors = []
+    changes = p["changes"]
+    for k in sorted(set(p) - TOP_KEYS):
+        errors.append("案に %s という項目は無い（直さずに止める）" % k)
+    if p.get("documentKind") != "OwnCaseRecord":
+        errors.append("取り消しの案は、自分の記録（OwnCaseRecord）の形で出す（documentKind）。書面の案と一緒に出さない")
+    if isinstance(original, str) and original.strip():
+        errors.append("取り消しの案に、原文は要らない（original は空にする）。理由は、職員が承認のときに窓に打つ。Claude は受け取らない")
+    for k in sorted(k for k in set(p) & TOP_KEYS - {"documentKind", "clientId", "changes"} if _filled(p[k])):
+        errors.append("取り消しの案は、ほかのもの（%s）と一緒に出せない。取り消しの案だけで出す" % k)
+    withdraws = [c for c in changes if isinstance(c, dict) and c.get("kind") == "Withdraw"]
+    if len(withdraws) != len(changes):
+        errors.append("取り消しの案は、失効の案など、ほかの changes と一緒に出せない。取り消しの案だけで出す")
+    if len(withdraws) > 1:
+        errors.append("取り消しの案は、一回に一件（%d 件ある）。一件ずつ出し、職員が一件ずつ窓で確かめる" % len(withdraws))
+    for n, c in enumerate(changes, start=1):
+        if not isinstance(c, dict) or c.get("kind") != "Withdraw":
+            continue
+        where = "changes %d" % n
+        for k in sorted(set(c) - WITHDRAW_KEYS):
+            if k == "reason":
+                errors.append("%s: reason という項目は無い。取り消しの理由は、案に書かない。職員が、承認のときに Mac の窓に打つ"
+                              "（Claude は受け取らない・尋ねない）" % where)
+            else:
+                errors.append("%s: %s という項目は無い（取り消しの案に書くのは kind と targetId だけ。根拠の引用・日付は要らない）" % (where, k))
+        target = c.get("targetId")
+        label = WITHDRAW_TARGET_BY_PREFIX.get(target[:3]) if isinstance(target, str) else None
+        if label is None or not ids.is_valid_id(target, target[:3]):
+            errors.append("%s: targetId は、既にある禁忌（NGA-…）・推奨ケア（CPF-…）・記録（REC-…）・承認済みの失効の案（CHP-…）の ID" % where)
+    return errors
+
+
+def _withdraw_request(p, actor_staff_id, request_id):
+    c = p["changes"][0]
+    label = WITHDRAW_TARGET_BY_PREFIX[c["targetId"][:3]]
+    node = {"ref": "change-1", "label": "ChangeProposal", "origin": "AiExtracted",
+            "properties": {"kind": "Withdraw", "targetLabel": label, "targetId": c["targetId"], "payload": "{}"}}
+    rels = [{"type": "ABOUT", "from": "change-1", "to": {"label": "Client", "id": p["clientId"]}},
+            {"type": "TARGETS", "from": "change-1", "to": {"label": label, "id": c["targetId"]}}]
+    return {"requestId": request_id, "actorStaffId": actor_staff_id, "nodes": [node], "relationships": rels}
+
+
 def _check_changes(p, original, errors, warnings):
     """失効の案（正典 v0.16。台帳 G-167）。返り値は、既にある記録を根拠にする案の一覧（受付が DB の記録と照らす）。"""
     changes = p.get("changes")
@@ -550,7 +609,8 @@ def _check_changes(p, original, errors, warnings):
         for k in sorted(set(c) - CHANGE_KEYS):
             errors.append("%s: %s という項目は無い（直さずに止める。変えられるのは終わりの日 validTo だけ）" % (where, k))
         if c.get("kind") != "Expire":
-            errors.append("%s: kind は Expire（失効）だけ（%r。取り消し・交代は、まだ受けない）" % (where, c.get("kind")))
+            errors.append("%s: kind は Expire（失効）か Withdraw（取り消し。取り消しの案だけで、一件ずつ出す）（%r。交代は、まだ受けない）"
+                          % (where, c.get("kind")))
         target = c.get("targetId")
         label = CHANGE_TARGET_BY_PREFIX.get(target[:3]) if isinstance(target, str) else None
         if label is None or not ids.is_valid_id(target, target[:3]):
@@ -727,8 +787,17 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
     p = copy.deepcopy(proposal)
     errors, warnings = [], []
     held_only = _held_only(p)  # 既にある記録を根拠にする失効の案だけなら、事実も原文も要らない（原文は出し直させない）
+    if _is_withdraw(p):  # 取り消しの案（正典 v0.17）は、原文も事実も要らない
+        errors = _check_withdraw(p, original)
+        return {"ok": not errors, "errors": errors, "warnings": [], "notes": [],
+                "request": None if errors else _withdraw_request(p, actor_staff_id, request_id)}
     if not isinstance(p, dict) or not isinstance(original, str) or (not original.strip() and not held_only):
-        return {"ok": False, "errors": ["案はオブジェクト、原文は空でない文字列"], "warnings": [], "request": None}
+        errors = ["案はオブジェクト、原文は空でない文字列"]
+        changes = p.get("changes") if isinstance(p, dict) else None
+        for n, c in enumerate(changes if isinstance(changes, list) else [], start=1):  # 種類の書き間違いは、ここで名指しする
+            if isinstance(c, dict) and c.get("kind") not in CHANGE_KINDS:
+                errors.append("changes %d: kind は Expire（失効）か Withdraw（取り消し）（%r）" % (n, c.get("kind")))
+        return {"ok": False, "errors": errors, "warnings": [], "request": None}
     for k in sorted(set(p) - TOP_KEYS):
         if k == "providerOrgId":
             errors.append("案に機関 ID（providerOrgId）を書かない。原文の名前（providerName）を書き、候補から職員が選ぶ（N-24）")
