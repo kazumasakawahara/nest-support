@@ -83,7 +83,10 @@ def test_the_emergency_skill_shows_the_valid_first_and_the_expired_short():
     ("onboarding-wizard", ("失効", "今の様子を聞く", "登録済み")),
     ("insight-agent", ("alreadyCarePreference", "失効した推奨ケア", "登録済みと数えない")),
     ("narrative-extractor", ("changes", "Expire", "targetId", "validTo", "evidenceRecordId", "復唱", "終わりの日を自分で決めない",
-                             "補足メモ", "CHP-", "取り消し", "前は事実だった"))])
+                             "補足メモ", "CHP-", "取り消し", "前は事実だった",
+                             # 2027-01-01 河原さん（台帳 G-168）：終わりの日の取り違え
+                             "引用に日付が二つ以上あるときは、どれが終わりの日かを職員に確かめる",
+                             "受診した日・聞いた日を、終わりの日と取り違えない"))])
 def test_each_skill_says_how_it_treats_the_expired(skill, words):
     text = _skill(skill)
     for word in words:
@@ -108,3 +111,12 @@ def test_the_semantics_and_the_operations_tell_the_same_reading():
     sem = (REPO / "docs" / "SEMANTICS.md").read_text(encoding="utf-8")
     ops = (REPO / "docs" / "OPERATIONS.md").read_text(encoding="utf-8")
     assert "### SEM-EXP-01" in sem and "失効" in ops and "CHP-" in ops and "終わりの日" in ops
+
+
+def test_the_operations_say_to_apply_the_schema_after_the_canon_goes_up():
+    """練習用の DB に ChangeProposal の一意の制約が入っていなかった（2027-01-01 河原さん。台帳 G-168）"""
+    ops = (REPO / "docs" / "OPERATIONS.md").read_text(encoding="utf-8")
+    steps = (REPO / "docs" / "proposals" / "2027-01-01-expire-mac-steps.md").read_text(encoding="utf-8")
+    for text in (ops, steps):
+        assert "正典の版を上げた後" in text and "scripts/apply_schema.py --write" in text
+    assert "claude.ai に入れ直します" not in steps.split("## 2.")[1].split("## 3.")[0], "スキルの入れ直しは、合流の後に 8 本まとめて"

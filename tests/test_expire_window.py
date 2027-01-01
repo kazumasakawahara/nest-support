@@ -305,6 +305,9 @@ def test_the_named_fictional_person_passes_the_intake_with_the_name_only_in_the_
     proposal["clientId"] = "CLI-01HZZZZZZZZZZZZZZZZZZZZZZZ"
     rep = intake.check(proposal, original, actor_staff_id="STF-01HZZZZZZZZZZZZZZZZZZZZZZZ", request_id="req-hanako")
     assert rep["ok"] and rep["warnings"] == [], rep["errors"]
+    # 手本の日付は、今日より先にしない（2027-01-01 河原さん。台帳 G-168）
+    assert "2026年12月28日" in original and "2027" not in original
+    assert {f["heardOn"] for f in proposal["facts"]} == {"2026-12-28"}
     (person,) = [n for n in rep["request"]["nodes"] if n["label"] == "Person"]
     assert person["properties"] == {"familyName": "架空", "givenName": "花子", "familyNameKana": "かくう", "givenNameKana": "はなこ"}
     records = [n for n in rep["request"]["nodes"] if n["label"] == "Record"]
@@ -313,3 +316,35 @@ def test_the_named_fictional_person_passes_the_intake_with_the_name_only_in_the_
     assert related["properties"]["kind"] == "Parent" and related["properties"]["evidenceRecordIds"] == ["fact-1"], \
         "続柄の根拠は一件目だけ。二件目は、その人が話したほかの記録"
     assert sum(1 for r in rep["request"]["relationships"] if r["type"] == "TOLD_BY") == 2
+
+
+# ---- 引用に、違う日付が二つ以上ある（終わりの日の取り違え。2027-01-01 河原さん。台帳 G-168） ----
+
+TWO = "2026年12月20日の受診で、卵の制限は2027年3月31日まで続けるように言われた。"
+TWO_LINE = "  引用に日付が 2 つ以上ある（2026-12-20・2027-03-31）。終わった日がどれかを、引用で確かめる"
+
+
+@pytest.mark.parametrize("day", ["2026-12-20", "2027-03-31"])
+def test_the_window_tells_that_the_quote_holds_two_dates_under_the_source_line(day):
+    text = rw.compose(change(node=node(day=day), evidence=[ev(quote=TWO, heardOn=None)]), PLACES)
+    lines = text.split("\n")
+    at = lines.index("  終わりの日の出どころ：根拠の引用に書かれた日付")
+    assert lines[at + 1] == TWO_LINE, lines[at:at + 3]
+
+
+def test_the_window_counts_a_month_end_as_a_date_and_says_nothing_for_one_date():
+    text = rw.compose(change(node=node(day="2026-12-20"), evidence=[ev(quote=TWO.replace("3月31日", "3月末"), heardOn=None)]), PLACES)
+    assert TWO_LINE in text.split("\n")
+    assert "日付が 2 つ以上" not in PAST_TEXT and "日付が 2 つ以上" not in rw.compose(SAME_DAY, PLACES)
+    both = rw.compose(change(evidence=[ev(quote=QUOTE, heardOn="2027-01-10"), ev(quote="2027年1月10日に聞いた。")]), PLACES)
+    assert "日付が 2 つ以上" not in both, "一つの引用の中の日付を数える。記録をまたいで数えない"
+
+
+def test_the_terminal_tells_the_two_dates_too(capsys, monkeypatch):
+    import datetime
+    from nest import semantics
+    from nest.gate import approve as ap
+    monkeypatch.setattr(semantics, "today", lambda now=None: datetime.date(2027, 1, 15))
+    lines = ap.change_lines(target(), node(day="2026-12-20")["payload"], [{"quote": TWO, "heardOn": None, "aboutDate": None}],
+                            datetime.date(2027, 1, 15))
+    assert lines[lines.index("  終わりの日の出どころ：根拠の引用に書かれた日付") + 1] == TWO_LINE

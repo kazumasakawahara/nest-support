@@ -325,3 +325,94 @@ def test_a_stopped_change_reaches_the_desktop_with_the_reason_and_without_the_qu
     is_error, text, out = call("submit_proposal", {"code": CODE, "original": "", "proposal": _proposal([_held(quote="卵はもう食べられた")], facts=[])})
     assert not is_error and not out["ok"] and out["stage"] == "intake" and desk.gate == []
     assert "一字も違わない" in "".join(out["errors"]) and "卵" not in text
+
+
+# ---- facts の欄そのものが無い案（2027-01-01 河原さん。af06130 を Mac で流して見つかった。台帳 G-168） ----
+# 前の試験は、どれも facts に空の一覧（[]）を書いていたので、欄が無い案で依頼を組み立てる所が落ちるのを見つけられなかった
+
+def _no_facts(changes):
+    p = _proposal(changes)
+    del p["facts"]
+    return p
+
+
+def test_a_change_on_a_held_record_passes_the_intake_without_the_facts_key():
+    rep = _check(_no_facts([_held()]), "")
+    assert rep["ok"], rep["errors"]
+    assert [n["label"] for n in rep["request"]["nodes"]] == ["ChangeProposal"]
+    assert gv.validate(rep["request"])["ok"]
+
+
+def test_a_change_on_a_held_record_is_written_without_the_facts_key(monkeypatch):
+    p = _no_facts([_held()])
+    p.pop("clientId")
+    out, driver = _submit(p, monkeypatch=monkeypatch)
+    assert out["ok"] and out["counts"] == {"ChangeProposal": 1} and len(driver.gate) == 1, out
+
+
+def test_the_tool_takes_a_change_without_the_facts_key(desk):
+    is_error, text, out = call("submit_proposal", {"code": CODE, "original": "", "proposal": _no_facts([_held()])})
+    assert not is_error and out["ok"] and out["counts"] == {"ChangeProposal": 1}, text
+
+
+def test_without_the_facts_key_and_without_a_held_record_the_proposal_is_stopped_not_broken():
+    rep = _check(_no_facts([_new()]))
+    assert not rep["ok"] and rep["errors"], "落ちずに、理由を返して止まる"
+
+
+# ---- 引用に、違う日付が二つ以上ある（終わりの日の取り違え。2027-01-01 河原さん。台帳 G-168） ----
+
+TWO = "2026年12月20日の受診で、卵の制限は2027年3月31日まで続けるように言われた"
+TWO_END = "2026年12月20日の受診で、卵の制限は2027年3月末まで続けるように言われた"
+ONE_TWICE = "2026年12月20日の受診。2026/12/20 に、卵の制限は終わったと言われた"
+MIXED = "ほかの日の話。%s。" % TWO
+
+
+def _two_dates(warnings):
+    return [w for w in warnings if "日付が二つ以上" in w]
+
+
+@pytest.mark.parametrize("quote, day", [(TWO, "2026-12-20"), (TWO, "2027-03-31"), (TWO_END, "2026-12-20"), (TWO_END, "2027-03")])  # 月末は、今の受付の決まりどおり年月で書く
+def test_a_quote_with_two_different_dates_passes_with_a_warning_that_holds_no_date_and_no_fact(quote, day):
+    rep = _check(_proposal([_new(quote=quote, validTo=day)], [_fact(quote)]), "架空の面談記録\n- %s【伝聞】\n" % quote)
+    assert rep["ok"], rep["errors"]
+    (warning,) = _two_dates(rep["warnings"])
+    for word in ("changes 1", "職員に確かめる", "受診した日・聞いた日を、終わりの日と取り違えない"):
+        assert word in warning, warning
+    for word in ("2026", "2027", "12", "20", "31", "卵", "受診で"):
+        assert word not in warning.replace("changes 1", ""), "注意に、日付と事実の文を入れない（%s）" % word
+
+
+@pytest.mark.parametrize("quote, day", [(Q1, "2027-01-10"), (ONE_TWICE, "2026-12-20")])
+def test_a_quote_with_one_date_has_no_such_warning(quote, day):
+    rep = _check(_proposal([_new(quote=quote, validTo=day)], [_fact(quote)]), "架空の面談記録\n- %s【伝聞】\n" % quote)
+    assert rep["ok"] and _two_dates(rep["warnings"]) == [], (rep["errors"], rep["warnings"])
+
+
+def test_the_days_of_a_quote_are_listed_once_each_in_order():
+    assert intake.quote_days(TWO) == ["2026-12-20", "2027-03-31"] and intake.quote_days(TWO_END) == ["2026-12-20", "2027-03-31"]
+    assert intake.quote_days(ONE_TWICE) == ["2026-12-20"] and intake.quote_days("日付の無い文") == [] and intake.quote_days(None) == []
+
+
+@pytest.mark.parametrize("part", [TWO, "卵の制限は2027年3月31日まで続けるように言われた"])
+def test_a_held_record_whose_quote_has_two_dates_passes_with_the_same_warning(monkeypatch, part):
+    """(イ)：終わりの日は記録の引用の全体から探す（台帳 G-167 (b)）ので、注意も記録の引用の全体で見る"""
+    record = {"status": "Active", "mine": True, "quote": MIXED, "heardOn": None, "aboutDate": None}
+    out, driver = _submit(_no_facts([_held(quote=part, validTo="2026-12-20")]), _Driver(record), monkeypatch=monkeypatch)
+    assert out["ok"] and len(driver.gate) == 1, out["errors"]
+    (warning,) = _two_dates(out["warnings"])
+    assert "changes 1" in warning and "2026" not in warning and "卵" not in warning
+
+
+def test_a_held_record_with_one_date_has_no_such_warning(monkeypatch):
+    record = {"status": "Active", "mine": True, "quote": "2027 年 1 月 10 日の面談。" + HELD, "heardOn": None, "aboutDate": None}
+    out, _ = _submit(_no_facts([_held()]), _Driver(record), monkeypatch=monkeypatch)
+    assert out["ok"] and _two_dates(out["warnings"]) == []
+
+
+def test_the_warning_reaches_the_desktop_without_the_dates_and_the_words(desk):
+    desk.record = {"status": "Active", "mine": True, "quote": MIXED, "heardOn": None, "aboutDate": None}
+    is_error, text, out = call("submit_proposal", {"code": CODE, "original": "", "proposal": _no_facts([_held(quote=TWO, validTo="2026-12-20")])})
+    assert not is_error and out["ok"] and len(_two_dates(out["warnings"])) == 1, text
+    for word in ("2026-12-20", "2027-03-31", "2026年", "卵", "受診で"):
+        assert word not in text, word

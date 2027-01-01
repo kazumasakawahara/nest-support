@@ -13,6 +13,14 @@ docker ps        # 前の DB が動いていないこと
 
 ## 1. 自動の確かめ
 
+**正典の版を上げた後なので、練習用の DB に制約を当て直します**（変更の案 `ChangeProposal` の ID の一意の制約が、練習用の DB に入っていませんでした。台帳 G-168）：
+
+```bash
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d
+uv run python scripts/apply_schema.py            # 流す文を見る
+uv run python scripts/apply_schema.py --write    # 個人の側（37687）に当てる。何度流しても同じ
+```
+
 ```bash
 uv run python scripts/check_drift.py                       # ずれ 0 件
 uv run pytest -q                                           # DB を使わない試験
@@ -21,7 +29,7 @@ NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q        # DB を使う試験�
 docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test
 ```
 
-- 失効の DB を使う試験は `tests/test_expire_live.py`（14 本。クラウドでは流せていない）。落ちたら、試験の名前と理由の行を知らせてください
+- 失効の DB を使う試験は `tests/test_expire_live.py`（15 本。クラウドでは流せていない）。落ちたら、試験の名前と理由の行を知らせてください
 - 特に見たい所：承認の照会の文（`nest/gate/approve.py` の `CHANGE_TARGET`）と、スキルの照会の文は、本物の DB でまだ流していません
 
 **練習用の DB（37687）の禁忌・推奨ケアを、直したスキルの照会に全部通す**（読むだけ。件数だけが出ます）：
@@ -49,30 +57,59 @@ PY
 
 ## 2. 人が窓で見る 1：失効の案を承認し、緊急時の表示を見る
 
-先に、このブランチの `claude-skills/` の `narrative-extractor`・`emergency-protocol`・`neo4j-support-db` を claude.ai に入れ直します（合流の後に、残りの 5 本と一緒にもう一度入れ直します）。Claude Desktop を起動し直します。
+スキルはここでは入れ直しません（合流の後に、8 本まとめて入れ直します）。そのため、失効の案は Claude が受付の道具に直接出し、緊急時の表示は照会の結果で確かめます。
 
 1. Claude に「C-……（架空の本人）の禁忌」と頼み、有効な禁忌を一つ選びます（ID は `NGA-…`）
-2. Claude に、次の補足メモを貼って頼みます（日付は、今日より前の日にします。例は 2026-12-20）：
+2. Claude に、次をそのまま貼って頼みます（`NGA-…` と仮名は書き換えます。日付は、今日より前の日にします。例は 2026-12-20）：
 
    ```text
+   nest-gate の submit_proposal を、次のとおりに呼んでください。スキルは使わず、案は書き換えないでください。
+   code：C-……
+   original：
    補足メモ（架空。2027年1月1日　記録者：河原）
    母によると、卵の制限は2026年12月20日までで終わった。【伝聞】
+   proposal：
+   {"documentKind": "OwnCaseRecord",
+    "facts": [{"quote": "母によると、卵の制限は2026年12月20日までで終わった。", "recordKind": "Interview", "certainty": "Hearsay", "informantKind": "Family"}],
+    "changes": [{"kind": "Expire", "targetId": "NGA-…", "validTo": "2026-12-20", "quote": "母によると、卵の制限は2026年12月20日までで終わった。"}]}
    ```
 
-   「C-…… の禁忌 NGA-… を、この補足メモを根拠に失効にする案を出して」
-3. Claude が、仮名・対象の事実の文・終わりの日を復唱することを見ます。「はい」と答えます
-4. 返事に、記録（`REC-…`）と失効の案（`CHP-…`）の ID が出ます。返事に、事実の文・引用・日付が無いことを見ます
-5. 「C-…… の REC-… を確かめる」→ 窓で承認します
-6. 「C-…… の CHP-… を確かめる」→ **窓を読みます**。見ること：
-   - 仮名、「変更の案（失効）」、対象の禁忌の事実の文と危険度
-   - 「今の終わりの日：なし」「新しい終わりの日：2026-12-20」
+3. 返事に、記録（`REC-…`）と失効の案（`CHP-…`）の ID が出ます。返事に、事実の文・引用・日付が無いことを見ます
+4. 「nest-gate の review_item で、C-…… の REC-… を確かめる」→ 窓で承認します
+5. 「nest-gate の review_item で、C-…… の CHP-… を確かめる」→ **窓を読みます**。見ること：
+   - 仮名、「失効の案」、対象の禁忌の事実の文と危険度
+   - 「今の終わりの日：無い（有効）」「新しい終わりの日：2026-12-20」
    - 「終わりの日の出どころ：根拠の引用に書かれた日付」
    - 根拠の記録の引用の全部と、確度／情報源（「伝聞／家族・親族」）
-   - 「承認すると：2026-12-20 まで有効、翌日から失効」
+   - 「承認すると：今日（……）から、失効として出る」
    - 読みにくい所（言葉・順・行の長さ）があれば控えます
-7. 「承認する」を押します。返事に「終わりの日を書いた」とあり、日付と事実の文が無いことを見ます
-8. 「C-…… が倒れた。緊急」と頼みます。見ること：有効な禁忌が先に今までどおり出て、その後に「失効した禁忌」として、事実の文と「（失効：2026-12-20 まで）」だけが短く出る
-9. 端末でも見ます：`uv run python scripts/review_proposals.py show --id CHP-…`
+6. 「承認する」を押します。返事に「終わりの日を書いた」とあり、日付と事実の文が無いことを見ます
+7. 緊急時の表示は、照会の結果で確かめます（読むだけ。`emergency-protocol` の照会 1 を、そのまま照会口に通します）：
+
+   ```bash
+   uv run python - <<'PY'
+   import re, pathlib
+   from nest import connections, mcp_guard
+   CODE = "C-……"      # 仮名に書き換える
+   text = pathlib.Path("claude-skills/emergency-protocol/SKILL.md").read_text(encoding="utf-8")
+   fence = chr(96) * 3
+   (q,) = [q for q in re.findall(fence + r"cypher\n(.*?)" + fence, text, re.S) if "MUST_AVOID" in q]
+   with connections.driver("personal") as d:
+       (row,) = mcp_guard.run_read(d, q, {k: v for k, v in {"code": CODE, "situation": ""}.items() if "$" + k in q}, personal=True)
+   for n in row["ngActions"]:
+       print("失効" if n["expired"] else "有効", n["riskLevel"], n["validTo"])
+   PY
+   ```
+
+   見ること：有効な禁忌が先に今までの順で並び、その後に、承認した禁忌が「失効 …… 2026-12-20」と出る
+8. 端末でも見ます：`uv run python scripts/review_proposals.py show --id CHP-…`
+9. **引用に日付が二つあるとき**（取り違えの歯止め。台帳 G-168）：別の有効な禁忌（`NGA-…`）で、2 と同じ形の案を、原文と引用を次の文に替え、`validTo` を `2026-12-20` にして出します。
+
+   ```text
+   2026年12月20日の受診で、卵の制限は2027年3月31日まで続けるように言われた。【伝聞】
+   ```
+
+   見ること：返事の注意に「根拠の引用に、違う日付が二つ以上ある」と出て、日付と事実の文は無い。記録を承認した後、失効の案の窓の「終わりの日の出どころ」の下に「引用に日付が 2 つ以上ある（2026-12-20・2027-03-31）。終わった日がどれかを、引用で確かめる」と出る。**この案は「差し戻す」を押します**（制限は続いているため）
 
 ## 3. 人が窓で見る 2：名前のある架空の人の窓と、窓の途中の ⌘Q
 

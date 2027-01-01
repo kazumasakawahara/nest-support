@@ -43,6 +43,8 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d
 - 接続の設定のファイル（`~/.config/nest/neo4j-redesign.env`）は開きません。人にも会話にも見せません
 - `up -d` の直後は、DB が起ききるまで数十秒かかります。doctor の [2] が OK になってから次へ進みます。その前に道具を打つと `Transaction failed … retried` の行が出ることがありますが、道具が最後に結果の行を出していれば、そのままでかまいません
 
+- **正典の版を上げた後（`docs/SCHEMA.md` の版が変わるブランチを取り込んだ後）は、DB を起こしてから一度、制約を当て直します**：`uv run python scripts/apply_schema.py --write`（個人の側。何度流しても同じ結果です。先に `--write` 無しで流すと、流す文だけが出ます）。当てないと、新しく足したもの（v0.16 なら変更の案 `ChangeProposal` の ID）の一意の制約が DB に入りません。2027-01-01 に、練習用の DB に入っていないことが分かりました（台帳 G-168）
+
 点検：[1] 前の DB が動いていない、[2] 新しい DB が 127.0.0.1 だけで待ち受けている、[3] 接続の設定のファイルが 600、[7] FileVault が有効
 
 ### 試走（架空の事例の DB）のときだけ：試験の残りを片づける

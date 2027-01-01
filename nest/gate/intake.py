@@ -508,6 +508,18 @@ def date_source(day, quote, heard_on=None, about_date=None):
     return None
 
 
+TWO_DATES = ("根拠の引用に、違う日付が二つ以上ある。どれが終わりの日かを職員に確かめる"
+             "（受診した日・聞いた日を、終わりの日と取り違えない）。承認の窓でも、引用を読んで確かめる")
+
+
+def quote_days(quote):
+    """引用に「日」まで書かれた日付（月末の書き方は、その月の末日）を、重なりを除いて古い順に返す。
+    二つ以上あるときは、どれが終わりの日かを人が確かめる（2027-01-01 河原さん。台帳 G-168）。"""
+    found = written_dates([quote or ""])
+    days = set(found["days"]) | {dt.date(y, m, calendar.monthrange(y, m)[1]) for y, m in found["ends"]}
+    return [d.isoformat() for d in sorted(days)]
+
+
 def _held_only(p):
     """失効の案だけで、どれも既にある記録を根拠にする案（事実も原文も要らない）。"""
     changes = p.get("changes") if isinstance(p, dict) else None
@@ -578,6 +590,8 @@ def _check_changes(p, original, errors, warnings):
             c["validTo"] = fixed
             if note:
                 warnings.append("%s: 終わりの日。%s" % (where, note))
+            if len(quote_days(fact["quote"])) > 1:
+                warnings.append("%s: %s" % (where, TWO_DATES))
         if fact.get("certainty") == "Inference" and label == "NgAction":
             errors.append("%s: 根拠が見立て（確度 推測）の記録だけの、禁忌の失効の案は作らない（推測だけで禁忌を外さない）。"
                           "確かめた記録を根拠に出し直す" % where)
@@ -849,7 +863,8 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
     for person in p.get("newPeople") or []:
         nodes.append({"ref": person["ref"], "label": "Person", "origin": "AiExtracted",
                       "properties": {k: v for k, v in person.items() if k not in ("ref", "relation")}})
-    for n, f in enumerate(p["facts"], start=1):
+    facts = p.get("facts") or []  # 既にある記録を根拠にする失効の案だけのときは、facts の欄が無くてよい（台帳 G-168）
+    for n, f in enumerate(facts, start=1):
         ref = "fact-%d" % n
         props = {"kind": f.get("recordKind"), "text": f.get("text") or f["quote"], "quote": f["quote"],
                  "certainty": f.get("certainty"), "informantKind": f.get("informantKind"), "documentHash": doc_hash}
@@ -872,7 +887,7 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
             rels.append({"type": "TOLD_BY", "from": ref, "to": client})
         elif told:
             rels.append({"type": "TOLD_BY", "from": ref, "to": {"label": "Person", "id": told} if told.startswith("PER-") else told})
-    fact_refs = {_norm(f["quote"]): "fact-%d" % n for n, f in enumerate(p["facts"], start=1)}
+    fact_refs = {_norm(f["quote"]): "fact-%d" % n for n, f in enumerate(facts, start=1)}
     for person in p.get("newPeople") or []:  # 続柄は根拠の記録の確度を写す。強くしない（SEM-REC-06）。状態はゲートが Pending にする
         rel = person.get("relation")
         if rel:

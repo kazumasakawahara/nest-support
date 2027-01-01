@@ -376,3 +376,35 @@ def test_the_named_fictional_person_goes_in_by_the_terminal_tool_and_the_window_
     for part in ("花子", "はなこ", word):
         assert part not in text, "返事に、名前も中身も無い"
     assert _status(driver, "Person", "personId", person) == "Active"
+
+
+# ---- 引用に、違う日付が二つ以上ある（終わりの日の取り違え。2027-01-01 河原さん。台帳 G-168） ----
+
+def test_a_quote_with_two_dates_goes_in_with_a_warning_and_the_window_tells_both_days(driver, setup):  # noqa: F811
+    _, ng, _, _ = _fact(driver, setup)
+    word = uuid.uuid4().hex[:8]
+    seen, until = TODAY - dt.timedelta(days=12), TODAY + dt.timedelta(days=89)
+    quote = "架空 %s：%sの受診で、卵の制限は%sまで続けるように言われた" % (word, _ja(seen), _ja(until))
+    text, out = call("submit_proposal", {"code": setup["code"], "original": "架空の補足メモ\n%s【伝聞】\n" % quote, "proposal": {
+        "documentKind": "OwnCaseRecord",
+        "facts": [{"quote": quote, "recordKind": "Interview", "certainty": "Hearsay", "informantKind": "Family"}],
+        "changes": [{"kind": "Expire", "targetId": ng, "validTo": str(seen), "quote": quote}]}})
+    assert out["ok"] and len([w for w in out["warnings"] if "日付が二つ以上" in w]) == 1, out
+    for part in (word, str(seen), str(until), _ja(seen), "卵"):
+        assert part not in text, "返事の注意に、日付と事実の文が無い"
+    change = out["ids"]["change-1"]
+    (rec,) = [v for v in out["ids"].values() if v.startswith("REC-")]
+    _approve(driver, setup, "Record", rec)
+    with windows(REJECT) as screen:
+        _, asked = call("review_item", {"code": setup["code"], "target_id": change})
+    shown = "\n".join(c[4] for c in screen.calls)
+    assert "引用に日付が 2 つ以上ある（%s・%s）。終わった日がどれかを、引用で確かめる" % (seen, until) in shown
+    assert asked["decision"] == "reject" and _valid_to(driver, "NgAction", ng) == (None, "Active")
+    # (イ)：承認済みの同じ記録を根拠に指しても、同じ注意が出る
+    with windows(typed("架空の理由：まだ続いている")):
+        _, done = call("reject_reason", {"code": setup["code"], "reject_token": asked["rejectToken"]})
+    assert done["ok"]
+    text, out = call("submit_proposal", {"code": setup["code"], "original": "", "proposal": {
+        "documentKind": "OwnCaseRecord",
+        "changes": [{"kind": "Expire", "targetId": ng, "validTo": str(seen), "quote": quote[quote.index("卵の制限"):], "evidenceRecordId": rec}]}})
+    assert out["ok"] and len([w for w in out["warnings"] if "日付が二つ以上" in w]) == 1 and str(until) not in text, out

@@ -275,6 +275,8 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     未確定で入り、禁忌・推奨ケアはまだ変わらない。職員が review_item の窓で承認したときに、終わりの日が書かれる。
     既にある有効な記録（REC-…）を根拠にする失効の案だけのときは、original は空でよい。終わりの日を自分で決めない
     （根拠の引用か、記録の日付に無ければ止まる）。同じ対象に未確定の失効の案があると止まり、先にある案の ID（CHP-…）が errors に出る。
+    根拠の引用に違う日付が二つ以上あると、warnings に注意が出る（止まらない）。どれが終わりの日かを職員に確かめる。受診した日・聞いた日を、
+    終わりの日と取り違えない。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")

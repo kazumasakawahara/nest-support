@@ -118,6 +118,10 @@ def change_lines(change, payload, evidence, today):
         out.append("  終わりの日の出どころ：確かめられない（根拠の記録の引用・聞いた日・出来事の日のどれにも合わない）。差し戻す")
     else:
         out.append("  終わりの日の出どころ：%s%s" % (intake.SOURCE_WORDS[source[0]], "（%s）" % source[1] if source[1] else ""))
+    # 受診した日・聞いた日を、終わりの日と取り違えないため（2027-01-01 河原さん。台帳 G-168）。一つの引用の中の日付を数える
+    found_days = [days for days in (intake.quote_days(e.get("quote")) for e in evidence) if len(days) > 1]
+    if found_days:
+        out.append("  引用に日付が 2 つ以上ある（%s）。終わった日がどれかを、引用で確かめる" % "・".join(sorted({d for days in found_days for d in days})))
     if change.get("status") != "Active":
         out.append("  承認すると：承認できない（対象が有効でない）。差し戻す")
     elif before == day:

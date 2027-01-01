@@ -80,11 +80,12 @@ OPTIONAL MATCH (r)-[:ABOUT]->(c:Client {clientId: $clientId})
 RETURN r.status AS status, c IS NOT NULL AS mine, r.quote AS quote, toString(r.heardOn) AS heardOn, toString(r.aboutDate) AS aboutDate"""
 
 
-def held_evidence_errors(driver, client_id, changes):
+def held_evidence_errors(driver, client_id, changes, warnings=None):
     """既にある記録を根拠にする失効の案を、その記録と照らす。理由の文に、引用・記録の文を入れない（ID と日付だけ）。
     - 記録は、この本人の有効な記録であること
     - 案の引用は、記録に残っている引用（Record.quote）の中にある文字と一字も違わないこと（全文の一致ではない。空白も変えない）
-    - 終わりの日は、記録の引用に「日」まで書かれた日付か、記録の聞いた日・出来事の日と同じ日であること"""
+    - 終わりの日は、記録の引用に「日」まで書かれた日付か、記録の聞いた日・出来事の日と同じ日であること
+    warnings を渡すと、記録の引用に違う日付が二つ以上あるときの注意を足す（止めない）。"""
     errors = []
     for c in changes or []:
         where, rid = "changes %d" % c["n"], c["evidenceRecordId"]
@@ -98,6 +99,9 @@ def held_evidence_errors(driver, client_id, changes):
                           "記録に残っていない所を根拠にするときは、原文を添えて新しい記録として出す" % (where, rid))
         elif intake.date_source(c["validTo"], row["quote"], row["heardOn"], row["aboutDate"]) is None:
             errors.append("%s: %s" % (where, intake.DATE_GUIDE % c["validTo"]))
+        elif warnings is not None and len(intake.quote_days(row["quote"])) > 1:
+            # 終わりの日は記録の引用の全体から探すので、注意も全体で見る。注意に、日付と記録の文を入れない（台帳 G-168）
+            warnings.append("%s: %s" % (where, intake.TWO_DATES))
     return errors
 
 
@@ -141,7 +145,7 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
-    stopped = held_evidence_errors(driver, client_id, checked.get("changes"))
+    stopped = held_evidence_errors(driver, client_id, checked.get("changes"), warnings)
     if stopped:
         return _stop("intake", stopped, warnings)
     held = same_document_count(driver, client_id, original) if original.strip() else 0
