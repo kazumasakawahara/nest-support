@@ -3,7 +3,11 @@
 - 照会口（nest/mcp_personal.py）とは別のプロセス。照会口に書く道具を足さない
 - provider_alias（E-2。2026-12-31 河原さん。台帳 G-154）：書面の提供元の候補が、原文の名前では無い・多すぎるとき、受付が Mac に
   文字を打つ窓を出し、職員がそこに別の呼び名を打つ。道具は呼び名を引数で受けず、返事・理由・注意・次にすることのどこにも呼び名を入れない
-- 道具は submit_proposal・link_organization・organization_candidates・choose_provider・provider_alias・review_item・reject_reason
+- 道具は submit_proposal・link_organization・organization_candidates・choose_provider・provider_alias・review_item・reject_reason・
+  withdraw_reason
+- 取り消しの案（changes の Withdraw。正典 v0.17。2027-01-01 河原さん。台帳 G-170）：submit_proposal が取り消しの案（CHP-…）を未確定で入れ、
+  review_item の窓で職員が「承認する」を選んだ後、withdraw_reason の窓に職員が理由を打ったときに、対象と一緒に外れるものが無効になる。
+  理由は道具の引数で受けず、返事のどこにも入れない。返事には、外したもの・残したもののラベルと ID だけを入れる
 - 失効の案（changes。正典 v0.16。2027-01-01 河原さん。台帳 G-167）：submit_proposal が変更の案（CHP-…）を未確定で入れ、review_item の窓で
   職員が承認したときに、対象の禁忌・推奨ケアの終わりの日が書かれる。返事には、対象のラベルと ID だけを入れ、日付と事実の文は入れない
 - review_item・reject_reason（L-エ。2027-01-01 河原さん。台帳 G-161〜G-163。nest/gate/review_window.py）：承認・差し戻しは、受付が Mac に出す窓で
@@ -91,6 +95,16 @@ REVIEW_NEXT = {
              "continueToken で review_item を呼ぶ。印は一度だけ、%d 秒だけ有効。中身を言い当てようとしない" % review_window.choice.VALID_SECONDS),
     "rejected": ("差し戻した（理由は記録に残した。Claude には返らない）。dependents があれば、その記録を根拠にする未確定の事実が残っている。"
                  "自動では差し戻していない。件数と ID を職員に伝え、一件ずつ review_item で確かめる"),
+    "withdraw": ("まだ何も変えていない。職員が窓で、取り消しの案の「承認する」を選んだ。職員に「Mac の画面に、取り消す理由を打つ窓が出ます」と"
+                 "伝えてから、withdrawToken で withdraw_reason を呼ぶ。理由は職員が窓に打つ。会話で理由を尋ねない・受け取らない・自分で考えない"),
+    "withdrawn": ("取り消した（理由は記録に残した。Claude には返らない）。職員に、取り消した件数と ID をそのまま伝える。"
+                  "restored があれば「有効に戻った禁忌・推奨ケアがある」と ID を伝える。expired があれば「失効に変わった禁忌・推奨ケアが"
+                  "ある（今日から、失効として出る）」と ID を伝える（有効に戻ったものと分けて言う）。kept の pending（未確定のまま残したもの）は、"
+                  "一件ずつ review_item で確かめて差し戻す。kept の siblings（同じ書面から入った、ほかの記録）があれば、件数と ID を"
+                  "有効と未確定に分けて伝え、別人の書面なら残りも取り消しを続けるかを職員に尋ねる（自分で決めて続けない。"
+                  "有効は一件ずつ取り消しの案、未確定は差し戻し）。取り消したものの中身は、照会口では読めない"),
+    "withdraw_reason": ("何も変えていない。打たれた理由は使えなかった（どれで止まったかは reason）。職員に理由（errors）を伝え、"
+                        "もう一度 withdrawToken で withdraw_reason を呼ぶ（会話で理由を尋ねない）"),
     "first": "何も書いていない。窓は出していない。first の記録（根拠の記録）を、先に一件ずつ review_item で確かめる",
     "restart": "何も書いていない。印は使い切った。職員に理由（errors）をそのまま伝え、初めから（印なしで）review_item を呼ぶ",
     "stopped": "何も書いていない。職員に理由（errors）をそのまま伝える。職員がもう一度と言ったら、review_item を呼ぶ（理由を読み替えて通さない）",
@@ -105,14 +119,14 @@ REVIEW_NEXT = {
 def _review_next(out):
     if out.get("unknown"):
         return UNKNOWN
-    if out.get("decision") in ("approved", "reject", "more", "rejected"):
+    if out.get("decision") in ("approved", "reject", "more", "rejected", "withdraw", "withdrawn"):
         return REVIEW_NEXT[out["decision"]]
     if out.get("first"):
         return REVIEW_NEXT["first"]
     if out.get("window") in ("busy", "unavailable"):
         return REVIEW_NEXT[out["window"]]
     if out.get("reason"):
-        return REVIEW_NEXT["reason"]
+        return REVIEW_NEXT["withdraw_reason" if out.get("withdrawToken") else "reason"]
     return REVIEW_NEXT["restart" if out.get("restart") else "stopped"]
 
 
@@ -125,6 +139,14 @@ def _review_summary(out, no_target="本人の仮名か対象の ID を確かめ�
     if out.get("unknown"):
         return "%s：%s が書かれたかどうかは分からない" % (out["code"], name)
     applied = "".join("（%s %s の終わりの日を書いた）" % (a["label"], a["id"]) for a in out.get("applied") or [])  # 失効の案。日付は入れない
+    if out.get("decision") == "withdrawn":  # 取り消し。件数と ID だけ（事実の文・理由・日付は入れない）
+        gone = out.get("withdrawn") or []
+        extra = len(gone) - 1 + len(out.get("relations") or [])
+        return "%s：%s を承認し、%s %s を取り消した%s%s" % (
+            out["code"], name, gone[0]["label"] if gone else "対象", gone[0]["id"] if gone else "",
+            "。一緒に取り消したものは %d 件" % extra if extra > 0 else "",
+            "".join("（%s %s は有効に戻った）" % (r["label"], r["id"]) for r in out.get("restored") or [])
+            + "".join("（%s %s は失効に変わった）" % (r["label"], r["id"]) for r in out.get("expired") or []))
     return "%s：%s %s%s" % (out["code"], name, {"approved": "を承認した", "rejected": "を差し戻した"}.get(out.get("decision"), "は何も変えていない"),
                           applied)
 
@@ -139,6 +161,12 @@ def _reject_reason(driver, code, token, open_resource=None):
     mcp_guard.require_personal_allowed(driver)
     out = review_window.reason(driver, staff_id(), code, token, open_resource)
     return dict(out, summary=_review_summary(out, "差し戻しの印を読めなかった"), next=_review_next(out))
+
+
+def _withdraw_reason(driver, code, token, open_resource=None):
+    mcp_guard.require_personal_allowed(driver)
+    out = review_window.withdraw(driver, staff_id(), code, token, open_resource)
+    return dict(out, summary=_review_summary(out, "取り消しの印を読めなかった"), next=_review_next(out))
 
 
 server = mcp_entry.Server("nest-gate")
@@ -277,6 +305,10 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     （根拠の引用か、記録の日付に無ければ止まる）。同じ対象に未確定の失効の案があると止まり、先にある案の ID（CHP-…）が errors に出る。
     根拠の引用に違う日付が二つ以上あると、warnings に注意が出る（止まらない）。どれが終わりの日かを職員に確かめる。受診した日・聞いた日を、
     終わりの日と取り違えない。
+    取り消しの案（changes の kind が Withdraw。そもそも事実でなかったもの：取り違え・別人の書面・読み違い）も、ここから出す。
+    形は {"documentKind": "OwnCaseRecord", "changes": [{"kind": "Withdraw", "targetId": 有効な禁忌・推奨ケア・記録・承認済みの失効の案の ID}]}。
+    一回に一件で、ほかのものと一緒に出さない。original は空。理由・引用・日付を案に書かない（書くと止まる）。
+    理由は、職員が承認のときに Mac の窓に打つ。Claude は受け取らない・尋ねない。前は事実で今は当てはまらないものは、取り消しではなく失効で出す。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")
@@ -378,6 +410,8 @@ def review_item(code: str, target_id: str, continue_token: str = "") -> dict:
     Return キーだけでは承認にも差し戻しにもならない（既定のボタンは「やめる」）。窓は 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない。
     decision が approved なら承認した。reject なら、まだ何も書いていない：next のとおりに reject_reason を呼ぶ。
     失効の案（CHP-…）を承認すると、対象の禁忌・推奨ケアに終わりの日が書かれ、applied に対象のラベルと ID が返る（日付と事実の文は返らない）。
+    取り消しの案（CHP-…）で職員が「承認する」を選んだときは、decision が withdraw で、まだ何も変えていない：next のとおりに、
+    withdrawToken で withdraw_reason を呼ぶ（理由を打つ窓が出る）。窓には、一緒に取り消すものが一つずつ出る。
     more なら、読み切れていない：next のとおりに、continueToken を continue_token に渡してもう一度呼ぶ（印は一度だけ、短い時間だけ有効）。
     first が返ったら、根拠の記録が未確定で、窓は出していない。first の記録を先に確かめる。
     ok が偽なら errors をそのまま職員に示し、next のとおりにする。理由を読み替えて通さない。一件ずつ呼ぶ（まとめて承認する道具は無い）。
@@ -405,6 +439,29 @@ def reject_reason(code: str, reject_token: str) -> dict:
     connections.probe("personal")
     with connections.driver("personal") as d:
         return _reject_reason(d, code, reject_token, open_resource=lambda: resource_target.driver(d))
+
+
+@server.tool()
+def withdraw_reason(code: str, withdraw_token: str) -> dict:
+    """review_item の窓で職員が取り消しの案の「承認する」を選んだ後に、受付が Mac の画面に理由を打つ窓を出し、職員が打った理由で取り消す。
+
+    理由を打つのは職員。この道具は、理由を受け取らない（引数は、本人の仮名と取り消しの印だけ）。理由は Claude には返らない
+    （記録に残り、管理者が端末で見る。照会口からは読めない）。会話で理由を尋ねない・受け取らない・自分で考えない。
+    呼ぶ前に、職員に「Mac の画面に、取り消す理由を打つ窓が出ます」と伝える。窓は 110 秒で閉じる。
+    withdraw_token は review_item が返した取り消しの印（withdrawToken。一度だけ、短い時間だけ有効）。
+    理由が使えないとき（空・短すぎる・長すぎる・改行）は、何も変えずに止まり、どれで止まったか（reason）と新しい印が返る。
+    decision が withdrawn なら取り消した。withdrawn は取り消したもの（対象が先頭。記録を取り消したときは、その記録だけを根拠にする
+    事実・確認の記録・承認済みの失効の案も）、relations は続柄を外した人、restored は有効に戻った禁忌・推奨ケア、
+    expired は失効に変わった禁忌・推奨ケア（後の失効の案を取り消して、過ぎた日に戻ったもの。今日から失効として出る）、kept は残したもの
+    （pending：未確定のまま残した事実。後で差し戻す。siblings：同じ書面から入った、ほかの記録の ID。active は有効、pending は未確定）。
+    どれもラベルと ID だけで、中身は返らない。siblings があれば、件数と ID を職員に伝え、別人の書面なら残りも続けるかを職員に尋ねる。
+    窓を出した後に中身が変わっていたら、何も変えずに止まる（初めから review_item）。
+    「やめる」・窓を出せないときは、何も変えない。errors をそのまま職員に伝え、next のとおりにする。
+    unknown が真なら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
+    from nest import connections, resource_target
+    connections.probe("personal")
+    with connections.driver("personal") as d:
+        return _withdraw_reason(d, code, withdraw_token, open_resource=lambda: resource_target.driver(d))
 
 
 def _run():

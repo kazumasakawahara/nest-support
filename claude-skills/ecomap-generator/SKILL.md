@@ -144,13 +144,36 @@ RETURN o.orgId AS orgId, o.name AS name, o.kind AS kind, o.status AS status
 
 渡した `orgId` のうち返らなかったものは、節を省かず「名前は資源の側に無い（orgId の末尾 4 字）」と描く。`status` が `Active` でない機関は「廃止・休止の届けあり」と添える。
 
-### 3. 確認の状況（0 件の枝の書き分け）
+### 3. 確認の状況と、取り消した数（0 件の枝の書き分け）
 
 ```cypher
-MATCH (v:Review)-[:ABOUT]->(c:Client {displayCode: $code})
-WHERE v.status = 'Active'
-RETURN collect(DISTINCT v.domain) AS reviewed
+MATCH (c:Client {displayCode: $code})
+UNWIND ['NgAction', 'CarePreference', 'KeyPerson', 'Guardianship', 'Certificate', 'CareRole'] AS domain
+OPTIONAL MATCH (v:Review {domain: domain})-[:ABOUT]->(c) WHERE v.status = 'Active'
+WITH c, domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS informantKinds
+OPTIONAL MATCH (c)--(t)<-[:AUDIT_FOR]-(a:AuditLog)
+  WHERE a.action = 'Inactivate' AND t.status = 'Inactive' AND (a.targetLabel = domain OR (domain = 'Guardianship' AND a.targetLabel = 'Involvement' AND t.kind = 'Guardianship'))
+WITH c, domain, lastReviewedAt, informantKinds, count(DISTINCT t) AS items, max(a.at) AS itemsAt
+OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
+  WHERE domain = 'KeyPerson' AND rt.kind = 'KeyPerson' AND rt.status = 'Inactive'
+OPTIONAL MATCH (b:AuditLog)-[:AUDIT_FOR]->(p) WHERE b.action = 'Inactivate' AND b.targetLabel = 'RELATED_TO'
+WITH domain, lastReviewedAt, informantKinds, items, itemsAt,
+     count(DISTINCT CASE WHEN b IS NULL THEN NULL ELSE p END) AS people, max(b.at) AS peopleAt
+WITH domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
+     CASE WHEN itemsAt IS NULL THEN peopleAt WHEN peopleAt IS NULL OR peopleAt < itemsAt THEN itemsAt ELSE peopleAt END AS lastWithdrawnAt
+RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
+       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
 ```
+
+領域ごとに、最後の確認（`lastReviewedAt`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
+
+`confirmed` が真の領域だけ、0 件のときに「確認済み（0 件）」と言える。時刻を自分で比べず、`confirmed` で決める。取り消しの読み方（SEMANTICS SEM-WDR-01）：
+
+- `withdrawn` は、その領域で取り消したもの（そもそも事実でなかったと職員が承認したもの。取り違え・別人の書面・読み違い）の数。**取り消したものの中身は、どの照会でも出さない**。数だけを出す
+- 取り消しがあった領域（`withdrawn` が 1 以上）で有効なものが 0 件のときは、取り消しより後の確認（`reviewedAt` が `lastWithdrawnAt` より後）が無ければ「未確認（取り消した禁忌が n 件）」と出す。同じ時刻・前の確認は数えない
+- `withdrawn` が 0 でも、`confirmed` が偽なら「未確認」（確認の記録が取り消されて、残っていないことがある）
+- この照会は、禁忌の理由（`reason`）を読む照会と分けて流す（照会口は、操作の記録と `reason` が同じ文にあると止める）
+- 図には、取り消したものの節を描かない。図の下に「未確認（取り消した禁忌が n 件）」のように、数だけを書く
 
 ## 図の形
 
@@ -177,7 +200,7 @@ flowchart LR
 - 失効した禁忌 … 件、失効した推奨ケア … 件（図には描いていない）
 - 終わった続柄 … 件、終わった関わり … 件（図には描いていない）
 - 親の役割ごとに、今の担い手として描かなかった人（担い手の続柄が終了（要確認）／開始前（日付）／終了／無効）
-- 0 件の枝：未確認／確認済み（0 件）の書き分け
+- 0 件の枝：未確認／確認済み（0 件）の書き分け（照会 3 の `confirmed` で決める。取り消しより後の確認が無い領域は「未確認（取り消した禁忌が n 件）」）
 ```
 
 - 色の目安：禁忌は赤・黄・緑（生命に関わる・パニックを招く・不快・ストレス）、推奨ケアは青、支える人は灰、機関は緑

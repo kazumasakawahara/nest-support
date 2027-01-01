@@ -1,0 +1,14 @@
+{
+  "_fictional": "架空の案。取り消しの通しのために、先に入れておくもの（別の人の話を取り違えて入れた、という想定）。人物・出来事はすべて架空で、実在の人とは関係がない。出す前に、この行（_fictional）を外す（手順は docs/proposals/2027-01-01-withdraw-mac-steps.md）",
+  "documentKind": "OwnCaseRecord",
+  "facts": [
+    {"quote": "母によると、そばを食べると息が苦しくなる。", "recordKind": "Interview", "certainty": "Hearsay",
+     "informantKind": "Family", "heardOn": "2026-12-20"},
+    {"quote": "母によると、大きな音がすると耳をふさいで動けなくなる。", "recordKind": "Interview", "certainty": "Hearsay",
+     "informantKind": "Family", "heardOn": "2026-12-20"}
+  ],
+  "ngActions": [
+    {"quote": "母によると、そばを食べると息が苦しくなる。", "action": "そばを食べさせる", "riskLevel": "LifeThreatening",
+     "reason": "息が苦しくなる"}
+  ]
+}

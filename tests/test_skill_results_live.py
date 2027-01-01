@@ -181,7 +181,11 @@ def test_q08_renewal_within_days(driver, fictional):
 
 def test_q09_review_domain(driver, fictional):
     rows = _run(driver, 9, code=fictional["code"])
-    assert [r["domain"] for r in rows] == ["Guardianship"] and rows[0]["informantKinds"] == ["Family"]
+    # 2027-01-01（台帳 G-170）：照会 9 は、どの領域も一行ずつ返す（取り消した数と、確認済みと言えるかを一緒に）
+    assert len(rows) == 6 and [r["domain"] for r in rows if r["lastReviewedAt"] is not None] == ["Guardianship"]
+    (row,) = [r for r in rows if r["domain"] == "Guardianship"]
+    assert row["informantKinds"] == ["Family"] and row["confirmed"] is True and row["withdrawn"] == 0
+    assert [r for r in rows if r["domain"] != "Guardianship" and (r["confirmed"] or r["withdrawn"])] == []
 
 
 def test_q10_supportlogs_newest_first(driver, fictional):

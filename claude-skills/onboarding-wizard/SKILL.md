@@ -112,13 +112,39 @@ WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, pri
 WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance,
      collect(CASE WHEN iKind IS NULL THEN NULL ELSE {kind: iKind, guardianshipType: gType, active: iA, pending: iP,
              unknownEnd: iU, ended: iE} END) AS involvements
-OPTIONAL MATCH (v:Review)-[:ABOUT]->(c) WHERE v.status = 'Active'
-WITH c, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, involvements, v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt,
-     collect(DISTINCT v.informantKind) AS informantKinds
-RETURN c.displayCode AS code, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, involvements,
-       collect(CASE WHEN domain IS NULL THEN NULL ELSE {domain: domain, lastReviewedAt: lastReviewedAt,
-               informantKinds: informantKinds} END) AS reviews
+RETURN c.displayCode AS code, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, involvements
 ```
+
+確認の状況と、取り消した数は、別の照会で読む：
+
+```cypher
+MATCH (c:Client {displayCode: $code})
+UNWIND ['NgAction', 'CarePreference', 'KeyPerson', 'Guardianship', 'Certificate', 'CareRole'] AS domain
+OPTIONAL MATCH (v:Review {domain: domain})-[:ABOUT]->(c) WHERE v.status = 'Active'
+WITH c, domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT v.informantKind) AS informantKinds
+OPTIONAL MATCH (c)--(t)<-[:AUDIT_FOR]-(a:AuditLog)
+  WHERE a.action = 'Inactivate' AND t.status = 'Inactive' AND (a.targetLabel = domain OR (domain = 'Guardianship' AND a.targetLabel = 'Involvement' AND t.kind = 'Guardianship'))
+WITH c, domain, lastReviewedAt, informantKinds, count(DISTINCT t) AS items, max(a.at) AS itemsAt
+OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
+  WHERE domain = 'KeyPerson' AND rt.kind = 'KeyPerson' AND rt.status = 'Inactive'
+OPTIONAL MATCH (b:AuditLog)-[:AUDIT_FOR]->(p) WHERE b.action = 'Inactivate' AND b.targetLabel = 'RELATED_TO'
+WITH domain, lastReviewedAt, informantKinds, items, itemsAt,
+     count(DISTINCT CASE WHEN b IS NULL THEN NULL ELSE p END) AS people, max(b.at) AS peopleAt
+WITH domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
+     CASE WHEN itemsAt IS NULL THEN peopleAt WHEN peopleAt IS NULL OR peopleAt < itemsAt THEN itemsAt ELSE peopleAt END AS lastWithdrawnAt
+RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
+       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
+```
+
+領域ごとに、最後の確認（`lastReviewedAt`）、誰に聞いたか（`informantKinds`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
+
+`confirmed` が真の領域だけ、0 件のときに「確認済み（0 件）」と言える。時刻を自分で比べず、`confirmed` で決める。取り消しの読み方（SEMANTICS SEM-WDR-01）：
+
+- `withdrawn` は、その領域で取り消したもの（そもそも事実でなかったと職員が承認したもの。取り違え・別人の書面・読み違い）の数。**取り消したものの中身は、どの照会でも出さない**。数だけを出す
+- 取り消しがあった領域（`withdrawn` が 1 以上）で有効なものが 0 件のときは、取り消しより後の確認（`reviewedAt` が `lastWithdrawnAt` より後）が無ければ「未確認（取り消した禁忌が n 件）」と出す。同じ時刻・前の確認は数えない
+- `withdrawn` が 0 でも、`confirmed` が偽なら「未確認」（確認の記録が取り消されて、残っていないことがある）
+- この照会は、禁忌の理由（`reason`）を読む照会と分けて流す（照会口は、操作の記録と `reason` が同じ文にあると止める）
+- **取り消したものは「登録済み」「聞いた」に数えない**（上の照会の `active`・`pending` には入らない）。取り消しがあった領域は、もう一度聞き取る項目としてチェックリストに書く
 
 **0 行は「仮名が見つからない」。** チェックリストを作らず、そう伝える。「今日」は日本の日付（`Asia/Tokyo`）。
 
@@ -129,7 +155,7 @@ RETURN c.displayCode AS code, history, wishes, ngActions, carePreferences, condi
 - `involvements` は種類（`kind`）ごと。後見は類型（`guardianshipType`）ごとに分かれる。医療の関わり（`Medical`）と主治医（`primaryDoctors`）は柱 3 に書く。`ended` は終わった関わり（終わり方が終了、または終了日が今日以前）で、「聞いた」に数えない。`unknownEnd` は終わったかどうか未確認の数（`active`・`pending` に含まれる）
 - `assistance` は種類ごと（年金・手当・生活保護など）。`ended` は終了日が今日以前のもの
 - `keyPersons`・`primaryDoctors` の `ended` は、終わった続柄（`until` が今日以前）。「聞いた」に数えない
-- `reviews` は、確認の記録の領域・最後に確かめた日・誰に聞いたか（本人・家族・機関）
+- 確認の記録（二つ目の照会）は、領域・最後に確かめた日・誰に聞いたか（本人・家族・機関）。「0 件で確認あり」と書けるのは、`confirmed` が真の領域だけ。偽で取り消しがあれば「未確認（取り消した禁忌が n 件）」
 
 **0 件のときの書き分け：**
 

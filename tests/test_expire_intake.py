@@ -93,7 +93,7 @@ def test_a_care_preference_is_a_target_too():
 
 
 @pytest.mark.parametrize("change, word", [
-    (_new(kind="Withdraw"), "Expire"), (_new(kind="Handover"), "Expire"), ({k: v for k, v in _new().items() if k != "kind"}, "Expire"),
+    (_new(kind="Withdraw"), "kind と targetId だけ"), (_new(kind="Handover"), "Expire"),  # v0.17：取り消しの案に、引用・日付は書けない ({k: v for k, v in _new().items() if k != "kind"}, "Expire"),
     (_new(targetId="REC-01AAAAAAAAAAAAAAAAAAAAAAAA"), "targetId"), (_new(targetId="卵の禁忌"), "targetId"),
     (_new(targetId="PER-01AAAAAAAAAAAAAAAAAAAAAAAA"), "targetId"),
     (_new(quote="卵はもう食べられる"), "quote"), (_new(quote=""), "quote"), ({k: v for k, v in _new().items() if k != "quote"}, "quote"),

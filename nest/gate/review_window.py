@@ -43,6 +43,8 @@ REASON_MIN = 4     # 差し戻しの理由の短すぎ
 TITLE = "nest 承認・差し戻し"
 STORE = choice.Store("続きの印")
 REJECT_STORE = choice.Store("差し戻しの印")  # 差し戻しの理由の窓のための印
+WITHDRAW_STORE = choice.Store("取り消しの印")  # 取り消しの理由の窓のための印（正典 v0.17。台帳 G-170）
+WITHDRAW = "取り消す"  # 取り消しの理由の窓のボタン
 
 CLOSERS = "）)」』】〕］]》〉”’"
 _BREAK = re.compile(r"。[%s]*(?:【[^【】\n]{0,20}】)*|\n" % re.escape(CLOSERS))
@@ -279,10 +281,209 @@ def _compose_change(raw, places):
     return "\n".join(out)
 
 
+# ---- 取り消しの案の窓（正典 v0.17。SEM-WDR-01。2027-01-01 河原さん。台帳 G-170。計画の 3 と 6 の (オ)） ----
+WITHDRAW_NOTE = ("  取り消しは、そもそも事実でなかったものに使う（取り違え・別人の書面・読み違い）。\n"
+                 "  前は事実で、今は当てはまらなくなったものは、失効で扱う。")
+
+
+def _is_withdraw(raw):
+    return raw.get("label") == "ChangeProposal" and (raw.get("node") or {}).get("kind") == "Withdraw"
+
+
+def _fact_line(label, node):
+    """「禁忌（生命に関わる）　卵を食べさせる」の形。事実の文の無いものは、頭だけ。"""
+    main = SHAPES.get(label, (None, None))[1]
+    head = _head(label, node or {})
+    return "%s　%s" % (head, node[main]) if main and (node or {}).get(main) not in (None, "") else head
+
+
+def _japan_day(text):
+    """日時の文字を、日本の日付（YYYY-MM-DD）にする。読めなければ初めの 10 字。"""
+    import datetime as dt
+    from nest import semantics
+    try:
+        at = dt.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+        return (at.astimezone(semantics.JAPAN) if at.tzinfo else at).date().isoformat()
+    except ValueError:
+        return str(text)[:10]
+
+
+def _valid_lines(subject, plan, today, pad):
+    """失効の案を取り消すと、対象の終わりの日がどうなるか（計画の 6 の (オ)）。subject は失効の案の対象（禁忌・推奨ケア）。"""
+    from nest import semantics
+    name = ap.gv.CHANGE_TARGETS.get(subject.get("label"), "対象")
+    before = semantics.iso_day(subject.get("validTo"))
+    was = semantics.expired(before, today)
+    out = ["%s今の終わりの日：%s" % (pad, "無い（有効）" if before is None else "%s（今は%s）" % (before, "失効" if was else "有効"))]
+    same = next((u for u in plan["unchanged"] if u["id"] == subject.get("id")), None)
+    if same:
+        return out + ["%s取り消すと：終わりの日は変わらない。後の失効の案 %s が残る" % (pad, same["by"])]
+    new = next((v for v in plan["validTo"] if v["id"] == subject.get("id")), None)
+    if new is None:
+        return out + ["%s対象ごと取り消す（終わりの日は決め直さない）" % pad]
+    after = new["after"]
+    will = semantics.expired(after, today)
+    base = "%s取り消すと：終わりの日が%s" % (pad, "無くなる" if after is None else " %s に戻る" % after)
+    if was and not will:
+        to = ("緊急時の表示の、有効な禁忌に戻る" if subject.get("label") == "NgAction" else "有効な%sに戻る" % name) if after is None \
+            else "%s までは、有効な%sとして出る" % (after, name)
+        return out + [base, "%s【この%sは、また有効になる】%s" % (pad, name, to)]
+    if not was and will:
+        return out + [base, "%s【この%sは、失効になる】今日から、失効として出る" % (pad, name)]
+    if was:
+        return out + [base + "。失効のまま（失効の日付が変わる）"]
+    return out + [base + ("。今も有効で、この先も有効のまま" if after is None else "。今も有効で、%s までは有効のまま" % after)]
+
+
+def _restored_mark(world, plan):
+    """最後の一枚にもう一度出す印：有効に戻るもの、失効に変わるもの（2027-01-01 河原さん。台帳 G-171）"""
+    out = ""
+    for key, words in (("restored", "また有効になる"), ("expired", "失効になる")):
+        names = []
+        for r in plan[key]:
+            name = ap.gv.CHANGE_TARGETS.get(r["label"], "対象")
+            if name not in names:
+                names.append(name)
+        out += "".join("　【この%sは、%s】" % (n, words) for n in names)
+    return out
+
+
+STATE_WORDS = {"Inactive": "差し戻し済みか、取り消し済み", "Pending": "未確定"}
+
+
+def _stop_line(stop):
+    """承認できない理由を、窓の言葉で（英語の値・ラベル・ID を出さない。2027-01-01 河原さん。台帳 G-171）。ゲートの理由の文は別にある。"""
+    kind = stop.get("kind")
+    name = ap.gv.CHANGE_TARGETS.get(stop.get("label")) or ap.gv.WITHDRAW_TARGETS.get(stop.get("label"), "対象")
+    if kind == "shape":
+        return "この案は、取り消しの案の形でない。管理者が確かめる"
+    if kind == "missing":
+        return "取り消す対象が見つからない。管理者が確かめる"
+    if kind == "notMine":
+        return "取り消す対象は、この本人の%sでない" % name
+    if kind == "notActive":
+        return "取り消す対象は、有効でない（%s）。取り消せるのは、有効なものだけ" % STATE_WORDS.get(stop.get("status"), "状態を読めない")
+    if kind == "notExpire":
+        return "取り消す対象は、失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ"
+    if kind == "subjectNotActive":
+        return "失効の案の対象（禁忌・推奨ケア）が有効でない。この失効の案は取り消せない"
+    if kind == "dayMismatch":
+        return "%sの終わりの日が、承認済みの失効の案から決まる日と合わない。管理者が確かめる" % name
+    return "この案は承認できない。管理者が確かめる"
+
+
+def _domain_name(domain):
+    from nest import semantics
+    return semantics.enum_names().get("reviewDomain", {}).get(domain, "この領域")
+
+
+def _compose_withdraw(raw, places):
+    """取り消しの案：何を取り消すか → 取り消しと失効の違い → 一緒に取り消すもの（一つずつ。数だけにしない） → 残すもの → 承認するとどう出るか。
+    対象の ID・英語の値は出さない。止まる理由があるとき（plan の errors）は、承認のボタンを出さない（_found の blocked）。"""
+    from nest import semantics
+    world = raw.get("withdraw") or {}
+    plan = ap.withdraw_plan(world)
+    target = world.get("target") or {}
+    label, node, today = target.get("label"), target.get("node") or {}, world.get("today")
+    name = ap.gv.WITHDRAW_TARGETS.get(label, "対象")
+    evidence = raw.get("evidence") or []
+    if label == "Record":
+        out = ["取り消しの案（記録）"]
+        out += _record_lines(evidence[0], places) if evidence else ["  引用：「%s」" % (node.get("quote") or "")]
+    elif label == "ChangeProposal":
+        subject = target.get("subject") or {}
+        out = ["取り消しの案（承認済みの失効の案）", "  %s" % _fact_line(subject.get("label"), subject.get("node"))]
+        if not plan["errors"]:
+            out += _valid_lines(subject, plan, today, "  ")
+    else:
+        _, shown, main = ap.change_subject(label, node)
+        out = ["取り消しの案（%s）" % "・".join(x for x in (name, shown) if x)]
+        if main not in (None, ""):
+            out.append("  %s" % main)
+    if plan["errors"]:
+        return "\n".join(out + ["承認できない：%s" % _stop_line(s) for s in plan["stops"]] + ["差し戻すか、やめる"])
+    out.append(WITHDRAW_NOTE)
+    kept = []
+    if label == "Record":
+        by_id = {d["id"]: d for d in world.get("dependents") or []}
+        reviews = {v["id"]: v for v in world.get("reviews") or []}
+        people = {(r["personId"], r["kind"]): r for r in world.get("relations") or []}
+        facts_out = {i["id"] for i in plan["items"]}
+        lines, n = [], 0
+        for item in [i for i in plan["items"][1:] if i["label"] != "Review"]:
+            n += 1
+            d = by_id.get(item["id"]) or {}
+            if item["label"] == "ChangeProposal":
+                subject = d.get("subject") or {}
+                lines.append("  %d 失効の案　%s" % (n, _fact_line(subject.get("label"), subject.get("node"))))
+                lines += ["    対象ごと取り消す（終わりの日は決め直さない）"] if subject.get("id") in facts_out or subject.get("status") != "Active" \
+                    else _valid_lines(subject, plan, today, "    ")
+            else:
+                lines.append("  %d %s" % (n, _fact_line(item["label"], d.get("node"))))
+        for r in plan["relations"]:
+            n += 1
+            p = people.get((r["personId"], r["kind"])) or {}
+            lines.append("  %d 続柄　%s　%s" % (n, _relation({"code": raw["code"], "kind": r["kind"]}),
+                                            " ".join(x for x in (p.get("familyName"), p.get("givenName")) if x) or "名前の登録なし"))
+        for item in [i for i in plan["items"][1:] if i["label"] == "Review"]:
+            n += 1
+            v = reviews.get(item["id"]) or {}
+            lines.append("  %d 確認の記録（%s・確認した日 %s）" % (n, _domain_name(v.get("domain")), _japan_day(v.get("reviewedAt"))))
+            if v.get("domain") in plan["unconfirmed"]:
+                lines.append("    %sは、確認済み（0 件）から、未確認に変わる" % _domain_name(v.get("domain")))
+        out += ["一緒に取り消すもの（この記録だけを根拠にしている。%d 件）" % n] + lines if n else ["一緒に取り消すもの：無い"]
+        if plan["kept"]["facts"]:
+            kept.append("  ほかに有効な根拠がある事実：%d 件（有効のまま残る）" % plan["kept"]["facts"])
+        if plan["kept"]["pending"]:
+            kept.append("  この記録を根拠にする未確定の事実：%d 件（未確定のまま残る。後で差し戻す）" % len(plan["kept"]["pending"]))
+        siblings = len(plan["kept"]["siblings"]["active"]) + len(plan["kept"]["siblings"]["pending"])
+        if siblings:
+            kept.append("  同じ書面から入った、ほかの有効・未確定の記録：%d 件。別人の書面なら、残りも一件ずつ取り消す（未確定は差し戻す）" % siblings)
+        done = "承認すると：上の記録%sは、どの表示にも出なくなる。数だけ出る。" % ("と %d 件" % n if n else "")
+    else:
+        what = "失効の案" if label == "ChangeProposal" else name
+        for e in evidence:
+            out.append("%sの根拠の記録 %s%s" % ("失効の案" if label == "ChangeProposal" else "この" + name, e["recordId"], _state(e)))
+            out += _record_lines(e, places)
+        staying = len([e for e in evidence if e.get("status") == "Active"])
+        if label in ("NgAction", "CarePreference") and staying:  # 2027-01-01 河原さん。台帳 G-171
+            kept.append("  根拠の記録：%d 件（有効のまま残る）。記録そのものが取り違えなら、記録のほうを取り消す" % staying)
+        if plan["kept"]["pendingChanges"]:
+            kept.append("  この%sの未確定の失効の案：%d 件（未確定のまま残る。取り消しの後、差し戻す）" % (name, len(plan["kept"]["pendingChanges"])))
+        done = "承認すると：この失効の案は、無かったことになる。" if label == "ChangeProposal" \
+            else "承認すると：この%sは、どの表示にも出なくなる。「取り消した%sが 1 件」と数だけ出る。" % (what, what)
+    if kept:
+        out += ["残すもの"] + kept
+    out.append(done)
+    out += ["  この後、有効な%sは 0 件になる。%sは「未確認」と出る。" % (_domain_name(d), _domain_name(d)) for d in plan["emptied"]]
+    return "\n".join(out)
+
+
+def _recap_withdraw(raw):
+    world = raw.get("withdraw") or {}
+    plan = ap.withdraw_plan(world)
+    target = world.get("target") or {}
+    label, node = target.get("label"), target.get("node") or {}
+    if label == "Record":
+        n = max(len(plan["items"]) - 1, 0) + len(plan["relations"])
+        text = "確かめているもの：取り消しの案（記録）　「%s」%s" % (_short(node.get("quote") or ""), "　一緒に取り消すもの %d 件" % n if n else "")
+    elif label == "ChangeProposal":
+        subject = target.get("subject") or {}
+        main = SHAPES.get(subject.get("label"), (None, None))[1]
+        text = "確かめているもの：取り消しの案（承認済みの失効の案）　%s　%s" % (
+            _head(subject.get("label"), subject.get("node") or {}), _short((subject.get("node") or {}).get(main) or ""))
+    else:
+        name, shown, main = ap.change_subject(label, node)
+        text = "確かめているもの：取り消しの案（%s）　%s" % ("・".join(x for x in (name, shown) if x), _short(main or ""))
+    return text + _restored_mark(world, plan)
+
+
 def compose(raw, places):
     """窓に出す文（頭の行と末尾の ID の行を除く）。計画の 4 の形。英語の値・由来・機関の番号を出さない。"""
     from nest import semantics
     label, node = raw["label"], raw["node"]
+    if _is_withdraw(raw):
+        return _compose_withdraw(raw, places)
     if label == "ChangeProposal":
         return _compose_change(raw, places)
     out = [_head(label, node)]
@@ -339,6 +540,8 @@ def _short(text):
 def recap(raw):
     """最後の一枚（承認のボタンがある枚）にもう一度出す、確かめているもの：事実の文。人は名前と続柄、記録は引用の初めの部分。"""
     label, node = raw["label"], raw["node"]
+    if _is_withdraw(raw):
+        return _recap_withdraw(raw)
     if label == "ChangeProposal":
         found = ap.gv.payload_of(node.get("payload"))
         main = ap.change_subject((raw.get("change") or {}).get("label"), (raw.get("change") or {}).get("node"))[2]
@@ -357,7 +560,10 @@ def _found(raw, body):
     """窓に出すものの一式。text は分ける元の文、head・foot・recap は枚ごとに繰り返す行。"""
     found = {"text": _with_note(body, raw["state"]), "head": "%s の未確定を確かめる（1 件）" % raw["code"],
              "foot": "（対象の ID：%s）" % raw["id"], "recap": recap(raw), "evidence": raw["state"]}
-    if raw["label"] == "ChangeProposal":  # 窓が見た、対象の今の終わりの日。書く直前に、ゲートが同じかを確かめる
+    if _is_withdraw(raw):  # 窓が見た、外すものの指紋。書く直前に、ゲートが同じかを確かめる。止まる理由があれば、承認のボタンを出さない
+        plan = ap.withdraw_plan(raw.get("withdraw") or {})
+        found.update(expect={"withdraw": ap.withdraw_mark(plan)}, withdraw=True, blocked=bool(plan["errors"]))
+    elif raw["label"] == "ChangeProposal":  # 窓が見た、対象の今の終わりの日。書く直前に、ゲートが同じかを確かめる
         found["expect"] = {"validTo": (raw.get("change") or {}).get("validTo")}
     return found
 
@@ -406,6 +612,17 @@ def _read(driver, code, label, target_id):
             raw["toldOther"] = told[0] if told else 0
             return raw
         quotes = s.execute_read(ap._quotes, label, key, target_id)
+        if _is_withdraw(raw):  # 取り消しの案：対象のまわり（一緒に外れるもの）を読む。根拠の線は無いので、対象の側の記録を読む
+            world = s.execute_read(ap.withdraw_world, target_id)
+            target = (world or {}).get("target")
+            if not world or not target:
+                return {"errors": ["ChangeProposal %s の対象を読めない。窓は出していない。何も書いていない。管理者が確かめる" % target_id]}
+            raw["withdraw"] = world
+            found = s.execute_read(ap._quotes, target["label"], gw.key_of(target["label"]), target["id"])
+            if target["label"] == "Record":
+                found = [q for q in found if q["recordId"] == target["id"]]
+            raw["evidence"] = [_with_providers(s, q) for q in found]
+            return raw
         if label == "ChangeProposal":  # 失効の案：対象の今の様子と、日本の日付の「今日」も読む
             from nest import semantics
             row = s.execute_read(ap.change_target, target_id)
@@ -518,7 +735,7 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
         return dict(base, errors=[CHANGED], restart=True)
     base["pages"] = len(texts)
     deadline = window.now() + window.WINDOW_SECONDS
-    out = window.pages(TITLE, texts, deadline, start=start, can_approve=kind != "rejected")
+    out = window.pages(TITLE, texts, deadline, start=start, can_approve=kind != "rejected" and not found.get("blocked"))
     if out["kind"] in ("more", "timeout") and out.get("seen", 0) > 0:
         again = STORE.issue({"code": code, "id": target_id, "seen": out["seen"], "digest": mark}, window.now())
         note = "続きがある。%d 枚のうち %d 枚まで見た。何も書いていない" % (len(texts), out["seen"])
@@ -533,6 +750,9 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
     if out["kind"] == "reject":
         again = REJECT_STORE.issue({"code": code, "label": label, "id": target_id, "digest": mark}, window.now())
         return dict(base, decision="reject", rejectToken=again)
+    if found.get("withdraw"):  # 取り消しの案は、ここでは書かない。理由を打つ窓（withdraw）で、理由と一緒に書く
+        again = WITHDRAW_STORE.issue({"code": code, "label": label, "id": target_id, "digest": mark, "expect": found["expect"]}, window.now())
+        return dict(base, decision="withdraw", withdrawToken=again)
     now = load(driver, code, label, target_id, open_resource)  # 書く直前：窓に出した中身のままか
     if now.get("errors") or mark_of(now) != mark:
         return dict(base, errors=[CHANGED], restart=True)
@@ -611,3 +831,54 @@ def reason(driver, staff, code, token, open_resource=None):
         return dict(base, errors=["差し戻しをゲートが止めた。何も書いていない。管理者が確かめる"])
     return dict(base, ok=True, decision="rejected", dependents=done.get("dependents") or [],
                 relations=len(done.get("relations") or []))
+
+
+def withdraw(driver, staff, code, token, open_resource=None):
+    """取り消しの理由を打つ窓を出し、打たれた理由で、取り消しの案を承認する（正典 v0.17。2027-01-01 河原さん。台帳 G-170）。
+    token は、確かめの窓で「承認する」が選ばれたときの印。理由は返さない。返すのは、外したもの・残したもののラベルと ID だけ。"""
+    base = {"ok": False, "errors": [], "code": code, "decision": None}
+    if not is_display_code(code):
+        return dict(base, errors=["本人の仮名（C-と 6 字）の形でない。何も書いていない"])
+    entry, why = WITHDRAW_STORE.take(token, window.now())
+    if entry is None:
+        return dict(base, errors=[why], restart=True)
+    if entry["code"] != code:
+        return dict(base, errors=["取り消しの印は、別の本人のもの。何も書いていない。印は使い切った。初めから確かめ直す"], restart=True)
+    label, target_id, mark, expect = entry["label"], entry["id"], entry["digest"], entry["expect"]
+    base["target"] = {"label": label, "id": target_id}
+
+    def keep():
+        return WITHDRAW_STORE.issue({"code": code, "label": label, "id": target_id, "digest": mark, "expect": expect}, window.now())
+    deadline = window.now() + window.WINDOW_SECONDS
+    prompt = ("%s を承認して取り消す理由を打つ（%d 字まで）。例：別の人の書面を取り違えた\n"
+              "記録に残り、管理者が端末で読む。Claude には渡らない。人の名前は書かない" % (target_id, ap.REASON_MAX))
+    out = window.ask_text(TITLE, prompt, WITHDRAW, deadline)
+    if out["kind"] == "busy":
+        return _stop(base, "busy", withdrawToken=keep())
+    if out["kind"] == "timeout":
+        return _stop(base, "timeout", withdrawToken=keep())
+    if out["kind"] != "typed":
+        return _stop(base, out["kind"], out.get("reason"))
+    problem = reason_problem(out["text"])
+    if problem:
+        return dict(base, errors=[REASON_STOPS[problem]], reason=problem, withdrawToken=keep())
+    if window.now() >= deadline:
+        return _stop(base, "timeout", withdrawToken=keep())
+    now = load(driver, code, label, target_id, open_resource)  # 書く直前：窓に出した中身のままか
+    if now.get("errors") or mark_of(now) != mark or now.get("expect") != expect:
+        return dict(base, errors=[CHANGED], restart=True)
+    kept = out["text"].strip()
+    done = _within(lambda: ap.approve_withdraw(driver, staff, base["target"], "req-window-" + uuid.uuid4().hex, kept, expect=expect))
+    if done is None:
+        return dict(base, errors=[UNKNOWN], unknown=True)
+    if not done["ok"]:
+        return dict(base, errors=["取り消しの承認をゲートが止めた。何も変えていない。初めから確かめ直す（%s %s）" % (label, target_id)])
+    found = done.get("withdrawn") or {}
+    return dict(base, ok=True, decision="withdrawn", selfApproval=bool(done.get("selfApproval")),
+                withdrawn=[{"label": i["label"], "id": i["id"]} for i in found.get("items") or []],
+                relations=[{"label": "Person", "id": r["personId"]} for r in found.get("relations") or []],
+                restored=[{"label": r["label"], "id": r["id"]} for r in found.get("restored") or []],
+                expired=[{"label": r["label"], "id": r["id"]} for r in found.get("expired") or []],
+                kept={"facts": (found.get("kept") or {}).get("facts", 0), "pending": (found.get("kept") or {}).get("pending") or [],
+                      "pendingChanges": (found.get("kept") or {}).get("pendingChanges") or [],
+                      "siblings": (found.get("kept") or {}).get("siblings") or {"active": [], "pending": []}})

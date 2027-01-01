@@ -43,7 +43,7 @@ QUOTE = "母から、卵はもう食べられるようになったと聞いた�
 # ---- 正典 ----
 
 def test_the_schema_is_v016_and_the_drift_is_zero():
-    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.16"
+    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.17"  # 2027-01-01：取り消しで v0.17（台帳 G-170）。v0.16 の履歴は下で確かめる
     assert C["version"] == "0.5", "機械が読む JSON の形の版は変えない"
     (history,) = [l for l in SCHEMA.splitlines() if l.startswith("- v0.16（2027-01-01）")]
     for word in ("G-167", "ChangeProposal", "TARGETS", "changeKind", "Expire", "v0.17", "v0.18"):
@@ -57,12 +57,13 @@ def test_the_change_proposal_has_its_shape_and_only_expire():
     spec = C["personal"]["nodes"]["ChangeProposal"]
     assert spec == {"required": ["changeProposalId", "kind", "targetLabel", "targetId", "payload"], "optional": [],
                     "unique": ["changeProposalId"]}
-    assert C["enums"]["changeKind"] == ["Expire"], "取り消しは v0.17、交代は v0.18 で足す。使わない値を置かない"
+    assert C["enums"]["changeKind"] == ["Expire", "Withdraw"], "取り消しは v0.17 で足した（台帳 G-170）。交代は v0.18 で足す。使わない値を置かない"
     assert C["enumBindings"]["ChangeProposal.kind"] == "changeKind"
     assert C["idPrefixes"]["ChangeProposal"] == "CHP" and ids.LABEL_PREFIX["ChangeProposal"] == "CHP"
     assert C["personal"]["immutableByLabel"]["ChangeProposal"] == ["kind", "targetLabel", "targetId", "payload"]
     rels = C["personal"]["relationships"]
-    assert rels["TARGETS"] == {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference"], "required": [], "optional": []}
+    assert rels["TARGETS"] == {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal"],
+                               "required": [], "optional": []}  # v0.17：終点の Record・ChangeProposal は、取り消しの案だけ
     assert "ChangeProposal" in rels["ABOUT"]["from"] and "ChangeProposal" in rels["EVIDENCED_BY"]["from"]
     assert "Expire" not in C["enums"]["auditAction"], "記録の種類に Expire は足さない（2026-12-30 の決定）"
     assert "CREATE CONSTRAINT ChangeProposal_changeProposalId_unique IF NOT EXISTS FOR (n:ChangeProposal) " \
@@ -73,7 +74,7 @@ def test_the_change_proposal_has_its_shape_and_only_expire():
 def test_the_words_shown_to_people_are_in_semantics():
     fields, enums = semantics.field_names(), semantics.enum_names()
     assert set(fields["ChangeProposal"]) == {"kind", "targetLabel", "targetId", "payload"}
-    assert enums["changeKind"] == {"Expire": "失効"}
+    assert enums["changeKind"] == {"Expire": "失効", "Withdraw": "取り消し"}  # v0.17（台帳 G-170）
     (start,) = [i for i, l in enumerate(SEMANTICS.splitlines()) if l.startswith("### SEM-EXP-01")]
     body = "\n".join(SEMANTICS.splitlines()[start:start + 40])
     for word in ("当日まで有効", "翌日から失効", "Asia/Tokyo", "until", "endDate", "今日以前なら終了", "交代の計画", "Inactive", "G-167"):
@@ -141,7 +142,7 @@ def test_a_change_request_of_the_right_shape_passes_and_is_pending():
 
 @pytest.mark.parametrize("nodes, rels, word", [
     ([_change(origin="Human")], None, "未確定"),                                   # 人が直接作ると、承認を通らずに有効になる
-    ([_change(kind="Withdraw")], None, "changeKind"),
+    ([_change(kind="Withdraw")], None, "payload"),                                  # v0.17：取り消しの案に、終わりの日と根拠は書けない
     ([_change(kind="Handover")], None, "changeKind"),
     ([_change(label="Record", target=REC)], _rels("Record", REC), "禁忌"),
     ([_change(target="NGA-bad")], None, "targetId"),
@@ -387,7 +388,7 @@ def test_approving_a_care_preference_and_changing_a_day_already_written():
     ({"status": "Inactive"}, "absent", "有効"), ({"status": "Pending"}, "absent", "有効"), ({"mine": False}, "absent", "この本人の"),
     ({"label": None, "id": None, "status": None}, "absent", "対象"), ({"validTo": DAY}, "absent", "同じ日"),
     ({"validFrom": "2027-02-01"}, "absent", "始まり"), ({"validTo": "2027-03-31"}, None, "変わった"),
-    ({"validTo": None}, "2027-03-31", "変わった"), ({"payload": "{}"}, "absent", "payload"), ({"kind": "Withdraw"}, "absent", "Expire"),
+    ({"validTo": None}, "2027-03-31", "変わった"), ({"payload": "{}"}, "absent", "payload"), ({"kind": "Withdraw"}, "absent", "理由"),  # v0.17：取り消しの案は、理由なしでは承認できない
     ({"label": "CarePreference"}, "absent", "対象")])
 def test_nothing_is_written_when_the_target_changed_before_the_write(change, expect, word):
     out, tx = _decide(change=change, expect=expect)
