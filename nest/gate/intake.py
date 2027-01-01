@@ -20,7 +20,9 @@ Claude が語り・書面・自分の面談記録から作った「書き込み�
    "wishes": [{"quote", "content"}]（任意。本人の希望）,
    "careRoles": [{"quote", "name", "frequency"?, "note"?, "performedBy"?}]（任意。親などが担っている役割）,
    "publicAssistances": [{"quote", "type", "startDate"?, "endDate"?}]（任意。年金・手当）,
-   "lifeHistories": [{"quote", "episode", "era"?}]（任意。生活歴）}
+   "lifeHistories": [{"quote", "episode", "era"?}]（任意。生活歴）,
+   "changes": [{"kind": "Expire", "targetId": "NGA-…" | "CPF-…", "validTo": "YYYY-MM-DD", "quote", "evidenceRecordId"?}]
+              （任意。失効の案。正典 v0.16。自分の記録だけ）}
 
 点検：
 - quote は原文にそのまま有ること（空白・改行の違いだけは無視する）（N-12）
@@ -67,6 +69,14 @@ Claude が語り・書面・自分の面談記録から作った「書き込み�
   年月までの日付は止め、日を職員に聞くよう理由に出す（補わない。G-124 (3)）。例外は一つ：値が YYYY-MM で、引用に同じ年月の
   「○年○月末まで」「○年○月末日」があるときだけ、点検が月の末日に換算し、換算したことを注意（warnings）と関わりの note に残す。
   「ごろ」が付くもの、年が引用に無いもの、月だけのものは換算しない（G-127 (4)）。Claude が自分で末日を書いたら、引用に無い数字として止まる
+- 失効の案（changes。2027-01-01 河原さん。台帳 G-167。SEM-EXP-01）：今ある禁忌・推奨ケアに終わりの日（validTo）を書く案。変更の案
+  （ChangeProposal。AI 由来・Pending）になり、本人に ABOUT、対象に TARGETS、根拠の記録に EVIDENCED_BY で結ぶ。対象はここでは変えない。
+  (ア) evidenceRecordId が無ければ、quote は同じ案の事実の引用のどれか（その新しい記録を根拠にする）。
+  (イ) evidenceRecordId があれば、既にある有効な記録を根拠にする。quote がその記録の引用の中にあるかは、DB を読む受付（proposal.submit）が確かめる。
+  (イ) だけの案は、事実（facts）も原文も無くてよい（原文は出し直させない）。
+  終わりの日は、根拠の引用に「日」まで書かれた日付（和暦・月末の換算は上の日付の決まりと同じ）か、根拠の事実の heardOn・aboutDate と同じ日だけ。
+  合わなければ止め、職員の補足メモを原文にして出し直すよう理由に出す。根拠が見立て（Inference）だけなら、禁忌は止め、推奨ケアは注意で通す。
+  同じ対象は一つの案に一度だけ。kind は Expire だけ（取り消しは v0.17、交代は v0.18）
 - 案に、上の形に無い項目があれば止める。snake_case などの別の綴りも直さない（N-15）。ゲートの検証（validate.py）も同じ考え方
 """
 import calendar
@@ -85,7 +95,10 @@ VIEW_RECORD_KIND = {"Self": "Interview", "Family": "Interview", "Neighbor": "Int
                     "Agency": "Observation", "DocumentOnly": "Document"}
 TOP_KEYS = {"documentKind", "providerName", "clientId", "receivedOn", "newPeople", "facts", "involvements",
             "ngActions", "carePreferences", "supportLog",
-            "certificates", "conditions", "wishes", "careRoles", "publicAssistances", "lifeHistories"}
+            "certificates", "conditions", "wishes", "careRoles", "publicAssistances", "lifeHistories", "changes"}
+# 失効の案（正典 v0.16。台帳 G-167）
+CHANGE_KEYS = {"kind", "targetId", "validTo", "quote", "evidenceRecordId"}
+CHANGE_TARGET_BY_PREFIX = {"NGA": "NgAction", "CPF": "CarePreference"}
 # 面接記録の欄（確認点 L-0。正典 v0.13）。effectiveness は案に書かせない（決めごと 5）
 SUPPORT_LOG_KEYS = {"quote", "date", "contactKind", "situation", "action", "nextAction", "note"}
 SUPPORT_LOG_TEXTS = ("situation", "action", "nextAction", "note")
@@ -153,7 +166,7 @@ RELATION_REDO = "続柄を書かない案で出し直せる。その人は本人
 # 名札（newPeople の ref）。依頼の中の目印で、照会の文には入らない。途中の大文字は許す（2026-11-11 河原さん）
 REF = re.compile(r"^[a-z][A-Za-z0-9-]*$")
 # 点検が自分で付ける名札。新しい人の名札に使うとぶつかる
-RESERVED_REF = re.compile(r"^(client|provider|support-log|(fact|involvement|ngAction|carePreference|estimated-org"
+RESERVED_REF = re.compile(r"^(client|provider|support-log|(fact|involvement|ngAction|carePreference|estimated-org|change"
                           r"|certificate|condition|wish|careRole|publicAssistance|lifeHistory)-\d+)$")
 REF_RULE = "英小文字で始め、英字・数字・ハイフンだけ（例：supportWorker、mother、sister-2）"
 DIGITS = re.compile(r"[0-9０-９]+")
@@ -467,6 +480,126 @@ def _check_involvements(p, estimate, errors, warnings, original=None):
             errors.append("%s: 成年後見センターを推定で選んだ関わりは Consultation だけ（後見制度の相談の窓口。%r は作らない）" % (where, inv.get("kind")))
 
 
+# 失効の案（正典 v0.16。SEM-EXP-01。2027-01-01 河原さん。台帳 G-167）
+DATE_GUIDE = ("終わりの日（validTo）%s は、根拠の引用に「日」まで書かれた日付とも、根拠の記録の聞いた日（heardOn）・出来事の日（aboutDate）とも"
+              "合わない（年月までの日付、実在しない日も受けない）。終わりの日を推し量って決めない。職員の補足メモ（いつからかを書いたもの）を"
+              "原文にして、新しい記録を根拠に出し直す")
+SOURCE_WORDS = {"quote": "根拠の引用に書かれた日付", "heardOn": "根拠の記録の「聞いた日」", "aboutDate": "根拠の記録の「出来事の日」"}
+
+
+def date_source(day, quote, heard_on=None, about_date=None):
+    """終わりの日が、根拠のどこから来たか。返り値 (種類, 換算した書き方 | None) か None（どこにも無い）。
+    種類は quote（引用に「日」まで書かれた日付。和暦と「○年○月末まで」は、今の受付と同じ換算）・heardOn（聞いた日）・aboutDate（出来事の日）。
+    受付・ゲート・承認の窓が同じこれを使う。"""
+    text = semantics.iso_day(day)
+    try:
+        date = dt.date.fromisoformat(text or "")
+    except ValueError:
+        return None
+    found = written_dates([quote or ""])
+    if date in found["days"]:
+        return "quote", found["days"][date]
+    if date.day == calendar.monthrange(date.year, date.month)[1] and (date.year, date.month) in found["ends"]:
+        return "quote", found["ends"][(date.year, date.month)]
+    if text == semantics.iso_day(heard_on):
+        return "heardOn", None
+    if text == semantics.iso_day(about_date):
+        return "aboutDate", None
+    return None
+
+
+TWO_DATES = ("根拠の引用に、違う日付が二つ以上ある。どれが終わりの日かを職員に確かめる"
+             "（受診した日・聞いた日を、終わりの日と取り違えない）。承認の窓でも、引用を読んで確かめる")
+
+
+def quote_days(quote):
+    """引用に「日」まで書かれた日付（月末の書き方は、その月の末日）を、重なりを除いて古い順に返す。
+    二つ以上あるときは、どれが終わりの日かを人が確かめる（2027-01-01 河原さん。台帳 G-168）。"""
+    found = written_dates([quote or ""])
+    days = set(found["days"]) | {dt.date(y, m, calendar.monthrange(y, m)[1]) for y, m in found["ends"]}
+    return [d.isoformat() for d in sorted(days)]
+
+
+def _held_only(p):
+    """失効の案だけで、どれも既にある記録を根拠にする案（事実も原文も要らない）。"""
+    changes = p.get("changes") if isinstance(p, dict) else None
+    return (isinstance(changes, list) and bool(changes) and not (p.get("facts") or [])
+            and all(isinstance(c, dict) and c.get("evidenceRecordId") is not None for c in changes))
+
+
+def _check_changes(p, original, errors, warnings):
+    """失効の案（正典 v0.16。台帳 G-167）。返り値は、既にある記録を根拠にする案の一覧（受付が DB の記録と照らす）。"""
+    changes = p.get("changes")
+    if changes is None:
+        return []
+    if not isinstance(changes, list):
+        errors.append("changes は一覧（[{…}]）でなければならない")
+        p["changes"] = []
+        return []
+    if changes and p.get("documentKind") != "OwnCaseRecord":
+        errors.append("changes（失効の案）は、自分の記録（OwnCaseRecord）の案にだけ書ける。他の機関の書面の内容を根拠にするときは、"
+                      "先に書面の記録を入れて承認し、その記録を evidenceRecordId で指す")
+    facts = {_norm(f.get("quote")): f for f in p.get("facts") or [] if isinstance(f, dict) and isinstance(f.get("quote"), str)}
+    held, seen = [], set()
+    for n, c in enumerate(changes, start=1):
+        where = "changes %d" % n
+        if not isinstance(c, dict):
+            errors.append("%s: オブジェクトでなければならない" % where)
+            continue
+        before = len(errors)
+        for k in sorted(set(c) - CHANGE_KEYS):
+            errors.append("%s: %s という項目は無い（直さずに止める。変えられるのは終わりの日 validTo だけ）" % (where, k))
+        if c.get("kind") != "Expire":
+            errors.append("%s: kind は Expire（失効）だけ（%r。取り消し・交代は、まだ受けない）" % (where, c.get("kind")))
+        target = c.get("targetId")
+        label = CHANGE_TARGET_BY_PREFIX.get(target[:3]) if isinstance(target, str) else None
+        if label is None or not ids.is_valid_id(target, target[:3]):
+            errors.append("%s: targetId は、既にある禁忌の ID（NGA-…）か推奨ケアの ID（CPF-…）（%r）" % (where, target))
+            label = None
+        elif target in seen:
+            errors.append("%s: 同じ対象（%s）の失効の案が、この案の中に二つある。一つにする" % (where, target))
+        seen.add(target)
+        quote, record_id, day = c.get("quote"), c.get("evidenceRecordId"), c.get("validTo")
+        if not isinstance(quote, str) or not quote.strip():
+            errors.append("%s: 根拠の引用（quote）が要る" % where)
+            continue
+        if record_id is not None:  # (イ) 既にある有効な記録を根拠にする
+            if not ids.is_valid_id(record_id, "REC"):
+                errors.append("%s: evidenceRecordId は、既にある記録の ID（REC-…）（%r）" % (where, record_id))
+            try:
+                full = isinstance(day, str) and bool(FULL_DATE.match(day)) and bool(dt.date.fromisoformat(day))
+            except ValueError:
+                full = False
+            if not full:
+                errors.append("%s: %s" % (where, DATE_GUIDE % repr(day)))
+            if len(errors) == before:
+                held.append({"n": n, "evidenceRecordId": record_id, "quote": quote, "validTo": day,
+                             "fromQuote": date_source(day, quote) is not None})
+            continue
+        fact = facts.get(_norm(quote))  # (ア) 同じ案の新しい記録を根拠にする
+        if fact is None:
+            errors.append("%s: quote は案の事実の引用のどれか（その記録を根拠に結ぶ）。既にある記録を根拠にするときは、"
+                          "evidenceRecordId にその記録の ID を書く" % where)
+            continue
+        fixed, why, note = date_from_quote(day, fact["quote"], original)
+        if fixed is None and isinstance(day, str) and FULL_DATE.match(day) and date_source(day, None, fact.get("heardOn"), fact.get("aboutDate")):
+            fixed, note = day, None
+        if fixed is None:
+            errors.append("%s: %s" % (where, DATE_GUIDE % repr(day)))
+        else:
+            c["validTo"] = fixed
+            if note:
+                warnings.append("%s: 終わりの日。%s" % (where, note))
+            if len(quote_days(fact["quote"])) > 1:
+                warnings.append("%s: %s" % (where, TWO_DATES))
+        if fact.get("certainty") == "Inference" and label == "NgAction":
+            errors.append("%s: 根拠が見立て（確度 推測）の記録だけの、禁忌の失効の案は作らない（推測だけで禁忌を外さない）。"
+                          "確かめた記録を根拠に出し直す" % where)
+        elif fact.get("certainty") == "Inference" and label:
+            warnings.append("%s: 根拠が見立て（確度 推測）の記録だけの、推奨ケアの失効の案。承認の前に、今も要らない支え方かを確かめる" % where)
+    return held
+
+
 def _check_candidates(p, errors, warnings):
     """G-63。禁忌・推奨ケアの候補は、同じ案の事実の引用を根拠に指す。確度を持たせない。引用に無い数字を足さない。
     根拠が見立て（Inference）の記録だけなら、禁忌は止め、推奨ケアは注意を出して通す（確認点 L-0 の決めごと 8）。"""
@@ -593,7 +726,8 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
     （PROVIDED_BY）に、原文の名前（nameInDocument。案の providerName のまま）と並べて残す（正典 v0.15。SEM-REC-07）。"""
     p = copy.deepcopy(proposal)
     errors, warnings = [], []
-    if not isinstance(p, dict) or not isinstance(original, str) or not original.strip():
+    held_only = _held_only(p)  # 既にある記録を根拠にする失効の案だけなら、事実も原文も要らない（原文は出し直させない）
+    if not isinstance(p, dict) or not isinstance(original, str) or (not original.strip() and not held_only):
         return {"ok": False, "errors": ["案はオブジェクト、原文は空でない文字列"], "warnings": [], "request": None}
     for k in sorted(set(p) - TOP_KEYS):
         if k == "providerOrgId":
@@ -635,7 +769,7 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
         errors.append("clientId は既にいる本人の ID（CLI-…）")
     facts = p.get("facts") or []
     enums = canon.load(SCHEMA)["enums"]
-    if not facts:
+    if not facts and not held_only:
         errors.append("事実（facts）が無い")
     for n, f in enumerate(facts, start=1):
         where = "事実 %d" % n
@@ -695,6 +829,7 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
     _check_candidates(p, errors, warnings)
     _check_support_log(p, original, errors)
     _check_relations(p, errors)
+    held = _check_changes(p, original, errors, warnings)
     used = {f.get("toldBy") for f in facts} | {inv.get("concerns") for inv in p.get("involvements") or [] if isinstance(inv, dict)}
     used |= {x.get("ref") for x in p.get("newPeople") or [] if isinstance(x, dict) and "relation" in x}  # SEM-REC-04：続柄でも結ばれる
     for ref in sorted(r for r in refs if isinstance(r, str) and r not in used):  # N-46 #10。確認点 L-0 の決めごと 10 で止める形に
@@ -706,8 +841,11 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
         if needs_choice is not None:
             out["needsProviderChoice"] = needs_choice
         return out
-    return {"ok": True, "errors": [], "warnings": warnings, "notes": notes,
-            "request": _request(p, original, actor_staff_id, request_id, provider_org_id, estimate, searched_name)}
+    out = {"ok": True, "errors": [], "warnings": warnings, "notes": notes,
+           "request": _request(p, original, actor_staff_id, request_id, provider_org_id, estimate, searched_name)}
+    if p.get("changes"):
+        out["changes"] = held  # 既にある記録を根拠にする失効の案。受付が、記録の引用・日付と照らす
+    return out
 
 
 def document_hash(original):
@@ -725,7 +863,8 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
     for person in p.get("newPeople") or []:
         nodes.append({"ref": person["ref"], "label": "Person", "origin": "AiExtracted",
                       "properties": {k: v for k, v in person.items() if k not in ("ref", "relation")}})
-    for n, f in enumerate(p["facts"], start=1):
+    facts = p.get("facts") or []  # 既にある記録を根拠にする失効の案だけのときは、facts の欄が無くてよい（台帳 G-168）
+    for n, f in enumerate(facts, start=1):
         ref = "fact-%d" % n
         props = {"kind": f.get("recordKind"), "text": f.get("text") or f["quote"], "quote": f["quote"],
                  "certainty": f.get("certainty"), "informantKind": f.get("informantKind"), "documentHash": doc_hash}
@@ -748,7 +887,7 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
             rels.append({"type": "TOLD_BY", "from": ref, "to": client})
         elif told:
             rels.append({"type": "TOLD_BY", "from": ref, "to": {"label": "Person", "id": told} if told.startswith("PER-") else told})
-    fact_refs = {_norm(f["quote"]): "fact-%d" % n for n, f in enumerate(p["facts"], start=1)}
+    fact_refs = {_norm(f["quote"]): "fact-%d" % n for n, f in enumerate(facts, start=1)}
     for person in p.get("newPeople") or []:  # 続柄は根拠の記録の確度を写す。強くしない（SEM-REC-06）。状態はゲートが Pending にする
         rel = person.get("relation")
         if rel:
@@ -812,4 +951,13 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
         rels.append({"type": "ABOUT", "from": "support-log", "to": client})
         rels.append({"type": "AUTHORED_BY", "from": "support-log", "to": staff})
         rels.append({"type": "EVIDENCED_BY", "from": "support-log", "to": fact_refs[_norm(log["quote"])]})
+    for n, c in enumerate(p.get("changes") or [], start=1):  # 失効の案（正典 v0.16）。対象は変えず、変更の案だけを作る
+        ref = "change-%d" % n
+        nodes.append({"ref": ref, "label": "ChangeProposal", "origin": "AiExtracted",
+                      "properties": {"kind": "Expire", "targetLabel": CHANGE_TARGET_BY_PREFIX[c["targetId"][:3]], "targetId": c["targetId"],
+                                     "payload": '{"validTo":"%s"}' % c["validTo"]}})
+        rels.append({"type": "ABOUT", "from": ref, "to": client})
+        rels.append({"type": "TARGETS", "from": ref, "to": {"label": nodes[-1]["properties"]["targetLabel"], "id": c["targetId"]}})
+        rels.append({"type": "EVIDENCED_BY", "from": ref,
+                     "to": {"label": "Record", "id": c["evidenceRecordId"]} if c.get("evidenceRecordId") else fact_refs[_norm(c["quote"])]})
     return {"requestId": request_id, "actorStaffId": actor_staff_id, "nodes": nodes, "relationships": rels}

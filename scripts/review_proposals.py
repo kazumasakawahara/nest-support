@@ -15,6 +15,8 @@
   長ければ切る。どれを承認するか一覧で選べるように（2026-11-12 河原さん）
 - 確度と情報源は、必ず並べて日本語の表示名で出す（list・show・approve・reject。例：「伝聞／家族・親族」）。根拠の記録の出どころ
   （他の機関の書面／他の機関の人から聞いた話／記録者の観察／機関の情報（出どころの記録なし））も出す（2027-01-01 河原さん。台帳 G-161・G-163）
+- 失効の案（ChangeProposal。正典 v0.16。2027-01-01 河原さん。台帳 G-167）の show には、対象の事実の文、今と新しい終わりの日、
+  終わりの日の出どころ、承認するとどう出るか、対象を登録したときの根拠の記録の件数を出す。承認の結果には、対象に書いた終わりの日を出す
 - list --rejected：差し戻したものを、差し戻した順に理由と出す（台帳 G-91）
 - approve・reject：一件ずつ承認（Active）・差し戻し（Inactive）する。差し戻しには理由を一行添えられる（--reason。AuditLog の reason。名前を書かない）。ゲートの承認（nest.gate.approve）を通すので、
   AuditLog（Approve・Reject）が残る。自分で登録したものを承認したら selfApproval が付く（自己承認）
@@ -305,6 +307,17 @@ def _org_lines(s, resource_driver, target_id):
     return lines
 
 
+def _change_lines(row, node, quotes):
+    """失効の案（正典 v0.16。台帳 G-167）：対象の事実の文と、終わりの日の行（承認の窓と同じ行。ap.change_lines）。"""
+    if not row or not row.get("label"):
+        return ["  対象：読めない（管理者が確かめる）"]
+    name, shown, main = ap.change_subject(row["label"], dict(row.get("node") or {}))
+    out = ["  対象：%s%s「%s」" % (name, "（%s）" % shown if shown else "", main or "")]
+    out += ap.change_lines(row, node.get("payload"), quotes, semantics.today())
+    out.append("  この%sを登録したときの根拠の記録：%d 件" % (name, row.get("registered") or 0))
+    return out
+
+
 def _show(d, label, target_id, resource_driver=None, open_resource=None):
     with d.session(database="neo4j") as s:
         rows = s.execute_read(lambda tx: [r.data() for r in tx.run(
@@ -321,6 +334,7 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
             orgs += _provider_lines(s, target_id, resource_driver, open_resource)
         twins = _twin_lines(s, label, target_id)
         providers = _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource)
+        change = s.execute_read(ap.change_target, target_id) if label == "ChangeProposal" else None
     node = dict(rows[0]["node"])
     print("%s  %s  状態 %s  由来 %s" % (target_id, label, node.get("status"), node.get("origin")))
     items = items_of(label, node)
@@ -330,6 +344,9 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
         print("  %s：%s" % (key, value))
     for line in orgs:
         print(line)
+    if label == "ChangeProposal":
+        for line in _change_lines(change, node, quotes):
+            print(line)
     _print_quotes(quotes, target_id, providers)
     for line in twins:
         print(line)
@@ -364,6 +381,8 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             print("自己承認（自分で登録したもの）として記録した（selfApproval）")
     else:
         print("差し戻した：%s %s → Inactive（理由：%s）" % (label, a.id, a.reason or "―（書いていない）"))
+    for c in out.get("changes") or []:  # 失効の案を承認したとき：対象に書いた終わりの日
+        print("終わりの日を書いた：%s %s の終わりの日（validTo）を %s に（前は %s）" % (c["label"], c["id"], c["validTo"], c.get("before") or "無い"))
     dependents = out.get("dependents") or []
     if dependents:  # 自動では差し戻さない（2026-12-31 河原さん。台帳 G-145）
         print("この記録を根拠にしている未確定の事実が %d 件ある。自動では差し戻していない。残りも差し戻すか、確かめる：" % len(dependents))

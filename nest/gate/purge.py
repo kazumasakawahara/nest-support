@@ -39,6 +39,7 @@ PARENTS = {
     "Review": {("ABOUT", True), ("CONFIRMS", True)},
     "Involvement": {("CONCERNS", True)},
     "RetentionDecision": {("DECIDES_ON", True)},
+    "ChangeProposal": {("ABOUT", True)},  # 変更の案（正典 v0.16）。本人と一緒に消える
     "Person": {("RELATED_TO", True), ("PERFORMS", True), ("HAS_INVOLVEMENT", True), ("CAN_BE_PERFORMED_BY", False),
                ("TOLD_BY", False)},
 }

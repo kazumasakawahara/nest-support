@@ -27,6 +27,7 @@ description: 個人の側の DB（nest-support）の品質を点検し、更新�
 | 6 | 機関未確定の関わり・終わり方を確かめていない関わり | 参考 |
 | 7 | キーパーソンの順位の重なり・欠け | 注意 |
 | 8 | 列挙値の外れ（ゲートを通らずに入ったもの） | 参考 |
+| 9 | 失効：未確定の失効の案（承認がまだ）、終わりの日が近い禁忌・推奨ケア、失効したもの | 注意 |
 
 意味の近い禁忌どうしで危険の度合いがばらついていないかの点検（前の版の「重みの横断の一貫性」）は、埋め込みをやめたので行わない（ADR-001 D10）。
 
@@ -59,22 +60,25 @@ RETURN c.displayCode AS code, ct.type AS type, ct.certificateId AS id
 
 ```cypher
 MATCH (c:Client) WHERE c.status = 'Active'
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
-WITH c, count(n) AS ng
-WITH c, ng, date({timezone: 'Asia/Tokyo'}) AS today
+WITH c, today, sum(CASE WHEN n IS NULL OR (n.validTo IS NOT NULL AND n.validTo < today) THEN 0 ELSE 1 END) AS ng,
+     sum(CASE WHEN n.validTo IS NOT NULL AND n.validTo < today THEN 1 ELSE 0 END) AS ngExpired
 OPTIONAL MATCH (p:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c)
   WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
-WITH c, ng, today, count(p) AS keyPersons
+WITH c, ng, ngExpired, today, count(p) AS keyPersons
 OPTIONAL MATCH (i:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c)
   WHERE i.status IN ['Active', 'Pending'] AND i.howEnded IN ['Ongoing', 'Unknown'] AND (i.endDate IS NULL OR i.endDate > today)
-WITH c, ng, keyPersons, count(i) AS guardianship
+WITH c, ng, ngExpired, keyPersons, count(i) AS guardianship
 OPTIONAL MATCH (v:Review)-[:ABOUT]->(c) WHERE v.status = 'Active'
-WITH c, ng, keyPersons, guardianship, collect(DISTINCT v.domain) AS reviewed
-WHERE (ng = 0 AND NOT 'NgAction' IN reviewed) OR (keyPersons = 0 AND NOT 'KeyPerson' IN reviewed)
+WITH c, ng, ngExpired, keyPersons, guardianship, collect(DISTINCT v.domain) AS reviewed
+WHERE (ng = 0 AND (ngExpired > 0 OR NOT 'NgAction' IN reviewed)) OR (keyPersons = 0 AND NOT 'KeyPerson' IN reviewed)
    OR (guardianship = 0 AND NOT 'Guardianship' IN reviewed)
-RETURN c.displayCode AS code, ng, keyPersons, guardianship, reviewed
+RETURN c.displayCode AS code, ng, ngExpired, keyPersons, guardianship, reviewed
 ORDER BY code
 ```
+
+`ng` は有効な禁忌だけの数で、失効した禁忌（`ngExpired`）は数えない（終わりの日 `validTo` の翌日から失効。当日までは有効。SEMANTICS SEM-EXP-01）。**有効 0 件で失効した禁忌だけがある本人は、確認があっても必ず返る。** 確認（`Review`）が失効より前のものかもしれないので、`neo4j-support-db` の照会 9 で確認の日を見て、失効の後の確認が無ければ「未確認（有効 0 件・失効 … 件）」と書く。後の確認があれば「確認済み（0 件）」でよい。
 
 報告では「禁忌は未確認」のように書く。「禁忌なし」と書かない。キーパーソンと後見は、今のものだけを数える（「今日」は日本の日付）。終了予定（先の日付の `until`・`endDate`）があるものは今のものに数え、終わった後見（終わり方が終了、または `endDate` が今日以前）は数えない。終わった後見しか無い本人は「後見は未確認」に出る。
 
@@ -83,6 +87,7 @@ ORDER BY code
 ```cypher
 MATCH (n {status: 'Pending'})
 WHERE n:NgAction OR n:CarePreference OR n:Condition OR n:Wish OR n:LifeHistory OR n:Involvement OR n:Record OR n:Person
+   OR n:ChangeProposal
 RETURN labels(n)[0] AS label, count(*) AS pending, min(n.registeredAt) AS oldest
 ORDER BY pending DESC
 ```
@@ -151,6 +156,33 @@ RETURN 'Record.certainty' AS field, r.certainty AS value, count(*) AS n
 
 値の一覧は正典（`personal_schema()` の `enums`）が正。ここに写した値とずれたら、正典に合わせて直す。
 
+### 9. 失効（未確定の失効の案・終わりの日が近いもの・失効したもの）
+
+```cypher
+MATCH (c:Client) WHERE c.status = 'Active'
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
+OPTIONAL MATCH (ch:ChangeProposal {status: 'Pending'})-[:ABOUT]->(c)
+WITH c, today, count(ch) AS pendingChanges, min(ch.registeredAt) AS oldestChange
+OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status = 'Active' AND n.validTo IS NOT NULL
+WITH c, today, pendingChanges, oldestChange,
+     sum(CASE WHEN n.validTo IS NOT NULL AND n.validTo < today THEN 1 ELSE 0 END) AS ngExpired,
+     sum(CASE WHEN n IS NOT NULL AND NOT (n.validTo IS NOT NULL AND n.validTo < today)
+                   AND n.validTo < today + duration({days: $days}) THEN 1 ELSE 0 END) AS ngEndingSoon
+OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status = 'Active' AND p.validTo IS NOT NULL
+WITH c, pendingChanges, oldestChange, ngExpired, ngEndingSoon,
+     sum(CASE WHEN p.validTo IS NOT NULL AND p.validTo < today THEN 1 ELSE 0 END) AS cpExpired,
+     sum(CASE WHEN p IS NOT NULL AND NOT (p.validTo IS NOT NULL AND p.validTo < today)
+                   AND p.validTo < today + duration({days: $days}) THEN 1 ELSE 0 END) AS cpEndingSoon
+WHERE pendingChanges > 0 OR ngExpired > 0 OR ngEndingSoon > 0 OR cpExpired > 0 OR cpEndingSoon > 0
+RETURN c.displayCode AS code, pendingChanges, oldestChange, ngExpired, ngEndingSoon, cpExpired, cpEndingSoon
+ORDER BY code
+```
+
+- `pendingChanges`：**未確定の失効の案**（変更の案 `ChangeProposal`。ID は `CHP-…`）の数。承認されるまで、対象の禁忌・推奨ケアは今までどおり有効。たまっていれば、職員に承認・差し戻しを促す（`review_item`）
+- `ngEndingSoon`・`cpEndingSoon`：**終わりの日が近い**もの（今日から `$days` 日のうちに終わりの日が来る、有効な禁忌・推奨ケア）。終わった後も続くのかを職員が確かめる
+- `ngExpired`・`cpExpired`：**失効した禁忌**・失効した推奨ケアの数。有効な禁忌が 0 件になった本人は、照会 2 にも出る（失効の後の確認があるかを見る）
+- 終わりの日は当日まで有効で、翌日から失効（「今日」は日本の日付）
+
 ### 全体の数
 
 ```cypher
@@ -170,6 +202,7 @@ ORDER BY label, status
 ### 注意
 - 期限が未記入（要確認）：……（仮名・種類）
 - 未確定：……件（いちばん古いもの：……）／根拠の無い事実／食い違い／キーパーソンの順位
+- 失効：未確定の失効の案 ……件／終わりの日が近い ……件／失効した禁忌・推奨ケア ……件（仮名ごと）
 ### 参考
 - 機関未確定・終わり方未確認／列挙値の外れ
 ### 次にすること（職員の操作。このスキルからは直さない）

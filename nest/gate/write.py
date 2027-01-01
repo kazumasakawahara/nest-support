@@ -8,6 +8,8 @@
      sourceHash の重複）を確かめてから書く。前提が崩れていたら何も書かずに戻す
   4. 書いたノードとリレーションごとに AuditLog を作り、AUDIT_FOR（対象）と ACTED_BY（職員）でつなぐ
 
+変更の案（ChangeProposal。正典 v0.16。台帳 G-167）は、未確定で書くだけで、対象の禁忌・推奨ケアは変えない（変えるのは承認）。
+書く前に、対象・同じ対象の未確定の案・根拠の記録・終わりの日の出どころを、同じトランザクションの中で確かめる（_check_changes）。
 書き込みの問い合わせは CREATE だけ。既にあるノードの項目を書き換えない。似たものを自動でまとめない（D5）。
 禁忌などの事実と聞いた記録：
   - 依頼の中で作った事実と記録は、依頼の中で EVIDENCED_BY で結べる（linkedBy・at はゲートが付ける）
@@ -22,7 +24,8 @@ import threading
 import unicodedata
 from datetime import datetime, timezone
 
-from nest import area_code, ids
+from nest import area_code, ids, semantics
+from nest.gate import intake
 from nest.gate import validate as gv
 
 HASHED = ("kind", "aboutDate", "heardOn", "text", "quote", "certainty", "informantKind",
@@ -218,6 +221,7 @@ def _apply(tx, plan):
             elif row["id"] not in seen:
                 seen.add(row["id"])
                 warnings.append(_inactive_twin(row))
+    _check_changes(tx, plan, errors, warnings)
     if errors:
         raise Rejected(errors)
     for node in plan["nodes"]:
@@ -229,6 +233,79 @@ def _apply(tx, plan):
         if row["ref"] not in skip:
             tx.run(AUDIT_QUERY % (row["label"], row["key"]), id=row["id"], actor=row["actor"], props=row["props"])
     return {"warnings": warnings}
+
+
+# ---- 変更の案（失効）の前提（正典 v0.16。SEM-EXP-01） ----
+CLIENT_TIE = {"NgAction": "MUST_AVOID", "CarePreference": "REQUIRES"}
+# 対象の今の様子。対象がその本人のものかは、本人からの線で見る
+TARGET_NOW = """MATCH (t:%s {%s: $id})
+OPTIONAL MATCH (c:Client {clientId: $client})-[:%s]->(t)
+RETURN t.status AS status, toString(t.validTo) AS validTo, toString(t.validFrom) AS validFrom, c IS NOT NULL AS mine"""
+PENDING_CHANGES = """MATCH (p:ChangeProposal {status: 'Pending'})-[:TARGETS]->(t:%s {%s: $id})
+RETURN p.changeProposalId AS id ORDER BY id"""
+EVIDENCE_NOW = """MATCH (r:Record {recordId: $id})
+OPTIONAL MATCH (r)-[:ABOUT]->(c:Client {clientId: $client})
+RETURN r.status AS status, r.certainty AS certainty, r.quote AS quote, toString(r.heardOn) AS heardOn,
+       toString(r.aboutDate) AS aboutDate, c IS NOT NULL AS mine"""
+
+
+def _check_changes(tx, plan, errors, warnings):
+    """変更の案ごとに、書く前の前提を確かめる。理由の文に、記録の文・事実の文を入れない（ID と日付だけ）。"""
+    made = {n["props"][n["key"]]: n for n in plan["nodes"] if n["label"] == "Record"}
+    for node in plan["nodes"]:
+        if node["label"] != "ChangeProposal":
+            continue
+        props, cid = node["props"], node["props"][node["key"]]
+        where = "変更の案 %s" % node["ref"]
+        label, target = props["targetLabel"], props["targetId"]
+        what = gv.CHANGE_TARGETS[label]
+        day = gv.payload_of(props["payload"])["validTo"]
+        client = next(r["to"][2] for r in plan["relationships"] if r["type"] == "ABOUT" and r["from"][2] == cid)
+        rows = list(tx.run(TARGET_NOW % (label, key_of(label), CLIENT_TIE[label]), id=target, client=client))
+        now = rows[0] if rows else None
+        if not now or not now["mine"]:
+            errors.append("%s: 対象 %s は、この本人の%sでない（無いか、ほかの本人のもの）" % (where, target, what))
+        elif now["status"] != "Active":
+            errors.append("%s: 対象 %s は有効でない（%s）。失効にできるのは、有効な%sだけ" % (where, target, now["status"], what))
+        else:
+            older = [r["id"] for r in tx.run(PENDING_CHANGES % (label, key_of(label)), id=target)]
+            if older:
+                errors.append("%s: 対象 %s には、未確定の失効の案が既にある（%s）。先にある案を承認するか差し戻してから、出し直す"
+                              % (where, target, "・".join(older)))
+            if semantics.iso_day(now["validTo"]) == day:
+                errors.append("%s: 対象 %s の今の終わりの日と同じ日（%s）。変わらないので入れない" % (where, target, day))
+            start = semantics.iso_day(now["validFrom"])
+            if start and day < start:
+                errors.append("%s: 終わりの日 %s が、対象 %s の有効の始まり（%s）より前" % (where, day, target, start))
+        evidence, bad = [], False
+        for rel in plan["relationships"]:
+            if rel["type"] != "EVIDENCED_BY" or rel["from"][2] != cid:
+                continue
+            rid = rel["to"][2]
+            if rid in made:  # 同じ依頼の新しい記録（未確定で入る。承認は、根拠の記録が先）
+                mine = any(r["type"] == "ABOUT" and r["from"][2] == rid and r["to"][2] == client for r in plan["relationships"])
+                if not mine:
+                    bad = True
+                    errors.append("%s: 根拠にする新しい記録 %s は、同じ本人の記録（ABOUT）でなければならない" % (where, made[rid]["ref"]))
+                evidence.append(made[rid]["props"])
+                continue
+            got = list(tx.run(EVIDENCE_NOW, id=rid, client=client))
+            if not got or got[0]["status"] != "Active" or not got[0]["mine"]:
+                bad = True
+                errors.append("%s: 根拠の記録 %s は、この本人の有効な記録でない（無い・未確定・差し戻し済み・ほかの本人の記録）。"
+                              "有効な記録を根拠にするか、新しい記録を根拠に出し直す" % (where, rid))
+            else:
+                evidence.append(got[0])
+        if bad or not evidence:
+            continue
+        if all(e.get("certainty") == "Inference" for e in evidence):
+            if label == "NgAction":
+                errors.append("%s: 根拠が見立て（確度 推測）の記録だけの、禁忌の失効の案は作らない（推測だけで禁忌を外さない）。"
+                              "確かめた記録を根拠に出し直す" % where)
+            else:
+                warnings.append("%s: 根拠が見立て（確度 推測）の記録だけの、推奨ケアの失効の案。承認の前に、今も要らない支え方かを確かめる" % where)
+        if not any(intake.date_source(day, e.get("quote"), e.get("heardOn"), e.get("aboutDate")) for e in evidence):
+            errors.append("%s: %s" % (where, intake.DATE_GUIDE % day))
 
 
 def _create_rel(tx, rtype, frm, to, props):

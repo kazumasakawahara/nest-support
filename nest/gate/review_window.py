@@ -19,6 +19,8 @@
 - 窓を出した時と、書く直前とで、窓に出す中身の全部（事実・根拠の記録・提供元・続柄）が同じかを確かめる。違えば書かない。
   続きの印で続きを出す前にも確かめ、違えば初めから
 - 差し戻しは二つの道具：確かめの窓で「差し戻す」→ 理由を打つ窓（reason）。理由は必須で、approve.REASON_MAX 字まで
+- 失効の案（ChangeProposal。正典 v0.16。台帳 G-167）の窓は、前の事実の文・今と新しい終わりの日・終わりの日の出どころ・承認するとどう出るか・
+  根拠の記録（引用を全部）・登録したときの根拠の記録の件数を出す。承認のとき、窓が見た今の終わりの日をゲートに渡す（書く直前に同じかを確かめる）
 - 書くのはゲートの承認（approve.approve・approve.reject）。書き込みは window.WRITE_SECONDS まで待ち、返らなければ「分からない」
 """
 import hashlib
@@ -151,7 +153,7 @@ def digest(text):
 LABELS = {"Record": "記録", "NgAction": "禁忌", "CarePreference": "推奨ケア", "Condition": "特性・診断", "Wish": "本人の願い",
           "LifeHistory": "生活の歴史", "CareRole": "親が担ってきた役割", "Certificate": "手帳・受給者証",
           "PublicAssistance": "年金・手当・生活保護", "Residence": "住まい", "SupportLog": "支援の記録", "Involvement": "関わり",
-          "Person": "人", "Review": "確認の記録", "RetentionDecision": "保存の判断", "Client": "本人"}
+          "Person": "人", "Review": "確認の記録", "RetentionDecision": "保存の判断", "Client": "本人", "ChangeProposal": "変更の案"}
 # ラベルごとの (頭の行の括弧に出す項目, 事実の文にする項目)
 SHAPES = {"Record": ("kind", None), "NgAction": ("riskLevel", "action"), "CarePreference": ("category", "instruction"),
           "Condition": (None, "name"), "Wish": (None, "content"), "LifeHistory": (None, "episode"), "CareRole": (None, "name"),
@@ -250,10 +252,39 @@ def _as_record(raw):
                                                                     "aboutDate", "heardOn", "receivedOn")})
 
 
+def _change_head(raw):
+    """失効の案の頭の行：「失効の案（禁忌・生命に関わる）」。"""
+    from nest import semantics
+    change = raw.get("change") or {}
+    name, shown, _ = ap.change_subject(change.get("label"), change.get("node"))
+    kind = semantics.enum_names().get("changeKind", {}).get(raw["node"].get("kind"), "変更")
+    return "%sの案（%s）" % (kind, "・".join(x for x in (name, shown) if x))
+
+
+def _compose_change(raw, places):
+    """失効の案（正典 v0.16。2027-01-01 河原さん。台帳 G-167）：種類と危険度 → 前の事実の文 → 終わりの日（今と新しい） → 出どころ →
+    承認するとどう出るか → 根拠の記録（引用を全部） → この禁忌を登録したときの根拠の記録の件数。対象の ID は出さない。"""
+    change = raw.get("change") or {}
+    name, _, main = ap.change_subject(change.get("label"), change.get("node"))
+    out = [_change_head(raw)]
+    if main not in (None, ""):
+        out.append("  %s" % main)
+    out += ap.change_lines(change, raw["node"].get("payload"), raw.get("evidence") or [], raw.get("today"))
+    if not raw.get("evidence"):
+        out.append("根拠の記録：無い")
+    for e in raw.get("evidence") or []:
+        out.append("根拠の記録 %s%s" % (e["recordId"], _state(e)))
+        out += _record_lines(e, places)
+    out.append("この%sを登録したときの根拠の記録：%d 件（ここには出さない）" % (name, change.get("registered") or 0))
+    return "\n".join(out)
+
+
 def compose(raw, places):
     """窓に出す文（頭の行と末尾の ID の行を除く）。計画の 4 の形。英語の値・由来・機関の番号を出さない。"""
     from nest import semantics
     label, node = raw["label"], raw["node"]
+    if label == "ChangeProposal":
+        return _compose_change(raw, places)
     out = [_head(label, node)]
     if label == "Record":
         e = _as_record(raw)
@@ -308,6 +339,10 @@ def _short(text):
 def recap(raw):
     """最後の一枚（承認のボタンがある枚）にもう一度出す、確かめているもの：事実の文。人は名前と続柄、記録は引用の初めの部分。"""
     label, node = raw["label"], raw["node"]
+    if label == "ChangeProposal":
+        found = ap.gv.payload_of(node.get("payload"))
+        main = ap.change_subject((raw.get("change") or {}).get("label"), (raw.get("change") or {}).get("node"))[2]
+        return "確かめているもの：%s　%s　終わりの日 %s" % (_change_head(raw), _short(main or ""), found["validTo"] if found else "読めない")
     head = "確かめているもの：%s" % _head(label, node)
     if label == "Record":
         return "%s　「%s」" % (head, _short(node.get("quote") or ""))
@@ -320,8 +355,11 @@ def recap(raw):
 
 def _found(raw, body):
     """窓に出すものの一式。text は分ける元の文、head・foot・recap は枚ごとに繰り返す行。"""
-    return {"text": _with_note(body, raw["state"]), "head": "%s の未確定を確かめる（1 件）" % raw["code"],
-            "foot": "（対象の ID：%s）" % raw["id"], "recap": recap(raw), "evidence": raw["state"]}
+    found = {"text": _with_note(body, raw["state"]), "head": "%s の未確定を確かめる（1 件）" % raw["code"],
+             "foot": "（対象の ID：%s）" % raw["id"], "recap": recap(raw), "evidence": raw["state"]}
+    if raw["label"] == "ChangeProposal":  # 窓が見た、対象の今の終わりの日。書く直前に、ゲートが同じかを確かめる
+        found["expect"] = {"validTo": (raw.get("change") or {}).get("validTo")}
+    return found
 
 
 def sheets(found):
@@ -368,6 +406,17 @@ def _read(driver, code, label, target_id):
             raw["toldOther"] = told[0] if told else 0
             return raw
         quotes = s.execute_read(ap._quotes, label, key, target_id)
+        if label == "ChangeProposal":  # 失効の案：対象の今の様子と、日本の日付の「今日」も読む
+            from nest import semantics
+            row = s.execute_read(ap.change_target, target_id)
+            if not row or not row.get("label") or not row.get("id"):
+                return {"errors": ["ChangeProposal %s の対象を読めない。窓は出していない。何も書いていない。管理者が確かめる" % target_id]}
+            raw["change"] = {"label": row["label"], "id": row["id"], "node": {k: _plain(v) for k, v in dict(row.get("node") or {}).items()},
+                             "status": row.get("status"), "validTo": semantics.iso_day(row.get("validTo")),
+                             "validFrom": semantics.iso_day(row.get("validFrom")), "registered": row.get("registered") or 0}
+            raw["today"] = semantics.today().isoformat()
+            raw["evidence"] = [_with_providers(s, q) for q in quotes]
+            return raw
         if label == "Record":
             own = [q for q in quotes if q["recordId"] == target_id]
             raw["record"] = _with_providers(s, own[0] if own else {"recordId": target_id})
@@ -487,13 +536,17 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
     now = load(driver, code, label, target_id, open_resource)  # 書く直前：窓に出した中身のままか
     if now.get("errors") or mark_of(now) != mark:
         return dict(base, errors=[CHANGED], restart=True)
-    done = _within(lambda: ap.approve(driver, staff, base["target"], "req-window-" + uuid.uuid4().hex))
+    saw = {"expect": found["expect"]} if "expect" in found else {}  # 失効の案：窓が見た終わりの日を渡す
+    done = _within(lambda: ap.approve(driver, staff, base["target"], "req-window-" + uuid.uuid4().hex, **saw))
     if done is None:
         return dict(base, errors=[UNKNOWN], unknown=True)
     if not done["ok"]:
         return dict(base, errors=done["errors"])
-    return dict(base, ok=True, decision="approved", selfApproval=bool(done.get("selfApproval")),
-                relations=len(done.get("relations") or []))
+    out = dict(base, ok=True, decision="approved", selfApproval=bool(done.get("selfApproval")),
+               relations=len(done.get("relations") or []))
+    if done.get("changes"):  # 失効の案を当てた対象（ラベルと ID だけ。日付・事実の文は返さない）
+        out["applied"] = [{"label": c["label"], "id": c["id"]} for c in done["changes"]]
+    return out
 
 
 def _with_note(text, evidence):

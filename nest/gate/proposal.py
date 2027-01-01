@@ -7,6 +7,8 @@
 - 原文は引用の照合と原本の指紋（documentHash）にだけ使う。原文そのものは DB に入れない
 - ここは自分の記録（OwnCaseRecord）だけを受ける。情報提供の書面（ProvisionDocument）は、提供元を職員が選ぶ手順
   （nest/gate/provider_choice.py。書き込み受付の submit_proposal → choose_provider）で受ける。ここでは止める
+- 失効の案（changes。正典 v0.16。台帳 G-167）が既にある記録を根拠にするときは、その記録の引用・日付と照らす（held_evidence_errors）。
+  原文の無い案（既にある記録を根拠にする失効の案だけ）も受ける
 - 通ったら、orgName のある関わりごとに機関の候補（nest.org_candidates.for_involvement。資源の側を読むだけ）を orgChoices で返す。
   候補が 0 件でも、候補を引けなくても、書いたことは変わらない（関わりは機関未確定のまま入っている。2026-11-11 河原さん）
 """
@@ -72,6 +74,37 @@ def held_quotes(driver, client_id, original, quotes):
     return out
 
 
+# 失効の案が根拠にする、既にある記録（正典 v0.16。台帳 G-167）。読むだけ
+HELD_EVIDENCE = """MATCH (r:Record {recordId: $id})
+OPTIONAL MATCH (r)-[:ABOUT]->(c:Client {clientId: $clientId})
+RETURN r.status AS status, c IS NOT NULL AS mine, r.quote AS quote, toString(r.heardOn) AS heardOn, toString(r.aboutDate) AS aboutDate"""
+
+
+def held_evidence_errors(driver, client_id, changes, warnings=None):
+    """既にある記録を根拠にする失効の案を、その記録と照らす。理由の文に、引用・記録の文を入れない（ID と日付だけ）。
+    - 記録は、この本人の有効な記録であること
+    - 案の引用は、記録に残っている引用（Record.quote）の中にある文字と一字も違わないこと（全文の一致ではない。空白も変えない）
+    - 終わりの日は、記録の引用に「日」まで書かれた日付か、記録の聞いた日・出来事の日と同じ日であること
+    warnings を渡すと、記録の引用に違う日付が二つ以上あるときの注意を足す（止めない）。"""
+    errors = []
+    for c in changes or []:
+        where, rid = "changes %d" % c["n"], c["evidenceRecordId"]
+        records, _, _ = driver.execute_query(HELD_EVIDENCE, {"id": rid, "clientId": client_id}, database_="neo4j")
+        row = records[0] if records else None
+        if not row or row["status"] != "Active" or not row["mine"]:
+            errors.append("%s: 根拠の記録 %s は、この本人の有効な記録でない（無い・未確定・差し戻し済み・ほかの本人の記録）。"
+                          "有効な記録を根拠にするか、新しい記録を根拠に出し直す" % (where, rid))
+        elif not isinstance(row["quote"], str) or c["quote"] not in row["quote"]:
+            errors.append("%s: 引用が、記録 %s に残っている引用の中に無い（一字も違わないこと。空白や句読点も変えない）。"
+                          "記録に残っていない所を根拠にするときは、原文を添えて新しい記録として出す" % (where, rid))
+        elif intake.date_source(c["validTo"], row["quote"], row["heardOn"], row["aboutDate"]) is None:
+            errors.append("%s: %s" % (where, intake.DATE_GUIDE % c["validTo"]))
+        elif warnings is not None and len(intake.quote_days(row["quote"])) > 1:
+            # 終わりの日は記録の引用の全体から探すので、注意も全体で見る。注意に、日付と記録の文を入れない（台帳 G-168）
+            warnings.append("%s: %s" % (where, intake.TWO_DATES))
+    return errors
+
+
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
     """orgName のある関わりごとに、候補の数と候補の印を返す。候補の中身は返さない（職員が、受付の出す窓で見て選ぶ）。"""
     out = []
@@ -112,7 +145,10 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
-    held = same_document_count(driver, client_id, original)
+    stopped = held_evidence_errors(driver, client_id, checked.get("changes"), warnings)
+    if stopped:
+        return _stop("intake", stopped, warnings)
+    held = same_document_count(driver, client_id, original) if original.strip() else 0
     if held:  # 自分の記録は止めない（同じ原文から後で事実を足すことがある）。注意だけ出す
         warnings.append("同じ原文から、すでに %d 件の記録が入っている（未確定・有効）。同じ事実を二度入れていないかを、職員が一覧で確かめる" % held)
     out = gw.submit(checked["request"], driver)

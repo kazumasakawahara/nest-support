@@ -23,11 +23,14 @@
 - 確認の記録（Review）は人の記録（Human）。依頼の職員の REVIEWED、本人への ABOUT、記録への CONFIRMS が要る（N-20a）
 - 保存の判断（RetentionDecision）は人の記録（Human）。本人一人に DECIDES_ON 一本で結ぶ。書けるのは Administrator だけ（write が確かめる。N-32）
 - 既にあるノードは {"label", "id"} だけで指す。名前を添えたり名前で指したりしたら止める（D8。N-16）
+- 変更の案（ChangeProposal。正典 v0.16。台帳 G-167）：AI 由来だけ（いつも未確定で入る）。kind は Expire、対象は禁忌か推奨ケア、
+  payload は {"validTo": 実在する日} だけ。本人への ABOUT 一本、対象への TARGETS 一本（項目と同じもの）、根拠の記録への EVIDENCED_BY が一本以上
 - 情報提供の書面の記録：PROVIDED_BY を持つ記録は providerCertainty を持ち、certainty は receiver_certainty の値に限る。
   PROVIDED_BY の無い記録は providerCertainty を持たない。documentHash は SHA-256 の 16 進 64 字
 手本：tsunagu-net の tsunagu/gate/validate.py（読むだけ）。
 """
 import datetime as dt
+import json
 import re
 from pathlib import Path
 
@@ -228,6 +231,7 @@ def validate(req):
     _check_ngaction_evidence(ck, nodes_out, rels_out)
     _check_provided(ck, nodes_out, rels_out)
     _check_review(ck, nodes_out, rels_out, req.get("actorStaffId"))
+    _check_change(ck, nodes_out, rels_out)
     _check_retention(ck, nodes_out, rels_out)
     return {"ok": not ck.errors, "errors": ck.errors, "corrections": ck.corrections,
             "nodes": nodes_out, "relationships": rels_out, "requestId": req.get("requestId")}
@@ -368,3 +372,64 @@ def _check_provided(ck, nodes, rels):
             ck.errors.append("ノード %s: 提供元（PROVIDED_BY）の無い記録に、提供元の確度を書かない" % ref)
         if "documentHash" in p and not (isinstance(p["documentHash"], str) and DOCUMENT_HASH.match(p["documentHash"])):
             ck.errors.append("ノード %s: documentHash は SHA-256 の 16 進 64 字（%r）" % (ref, p["documentHash"]))
+
+
+CHANGE_TARGETS = {"NgAction": "禁忌", "CarePreference": "推奨ケア"}  # 失効にできるもの（正典 v0.16）
+
+
+def payload_of(text):
+    """変更の案の payload（JSON の文字列）を読む。{"validTo": "YYYY-MM-DD"（実在する日）} だけを受け、ほかは None。"""
+    try:
+        data = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or set(data) != {"validTo"}:
+        return None
+    day = data["validTo"]
+    if not (isinstance(day, str) and FULL_DATE.match(day)):
+        return None
+    try:
+        dt.date.fromisoformat(day)
+    except ValueError:
+        return None
+    return {"validTo": day}
+
+
+def payload_text(day):
+    """payload の書き方を一つにそろえる（空白の無い JSON）。"""
+    return json.dumps({"validTo": day}, separators=(",", ":"))
+
+
+def _check_change(ck, nodes, rels):
+    """変更の案（正典 v0.16。2027-01-01 河原さん。台帳 G-167）。今ある事実を変える案は、いつも未確定で入り、承認で対象に当てる。
+    対象がその本人の有効な禁忌・推奨ケアか、根拠の記録が有効か、終わりの日の出どころは、DB を読む write が確かめる。"""
+    labels = {n["ref"]: n["label"] for n in nodes}
+
+    def label_of(end):
+        return end.get("label") if isinstance(end, dict) else labels.get(end)
+    for n in nodes:
+        if n["label"] != "ChangeProposal":
+            continue
+        ref, p = n["ref"], n["properties"]
+        if n["origin"] != "AiExtracted":
+            ck.errors.append("ノード %s: 変更の案は、いつも未確定（Pending）で入り、人が承認して当てる。origin は AiExtracted だけ"
+                             "（人が直接作ると、承認を通らずに有効になる）" % ref)
+        label, target = p.get("targetLabel"), p.get("targetId")
+        if label not in CHANGE_TARGETS:
+            ck.errors.append("ノード %s: targetLabel は NgAction（禁忌）か CarePreference（推奨ケア）（%r）" % (ref, label))
+        elif not existing_id_ok(label, target):
+            ck.errors.append("ノード %s: targetId %r は、targetLabel（%s）の ID でない" % (ref, target, label))
+        found = payload_of(p.get("payload"))
+        if found is None:
+            ck.errors.append("ノード %s: payload は {\"validTo\": \"YYYY-MM-DD\"}（実在する日）だけを書いた JSON の文字列。"
+                             "ほかの項目は変えられない" % ref)
+        else:
+            p["payload"] = payload_text(found["validTo"])
+        about = [r["to"] for r in rels if r["type"] == "ABOUT" and r["from"] == ref]
+        if len(about) != 1 or label_of(about[0]) != "Client":
+            ck.errors.append("ノード %s: 変更の案は ABOUT 一本で本人（Client）一人に結ぶ（%d 本）" % (ref, len(about)))
+        targets = [r["to"] for r in rels if r["type"] == "TARGETS" and r["from"] == ref]
+        if targets != [{"label": label, "id": target}]:
+            ck.errors.append("ノード %s: 変更の案は TARGETS 一本で、targetLabel・targetId と同じ対象に結ぶ（%d 本）" % (ref, len(targets)))
+        if not any(r["type"] == "EVIDENCED_BY" and r["from"] == ref and label_of(r["to"]) == "Record" for r in rels):
+            ck.errors.append("ノード %s: 変更の案には根拠の記録（EVIDENCED_BY → Record）が要る" % ref)

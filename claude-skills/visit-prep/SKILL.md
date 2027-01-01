@@ -34,22 +34,27 @@ description: 訪問・同行支援の前に、本人（仮名 displayCode、例 
 
 ```cypher
 MATCH (c:Client {displayCode: $code})
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
 OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(nr:Record)
 OPTIONAL MATCH (n)-[:IN_CONTEXT]->(ncd:Condition)
-WITH c, n, nr, ncd, EXISTS { (nr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (nr)-[:TOLD_BY]->(:Person) } AS told
-WITH c, n, collect(DISTINCT {certainty: nr.certainty, informantKind: nr.informantKind, kind: nr.kind,
+WITH c, today, n, nr, ncd, EXISTS { (nr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (nr)-[:TOLD_BY]->(:Person) } AS told
+WITH c, today, n, collect(DISTINCT {certainty: nr.certainty, informantKind: nr.informantKind, kind: nr.kind,
                              provided: provided, told: told}) AS ngEvidence, collect(DISTINCT ncd.name) AS ngContext
-WITH c, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, reason: n.reason,
-       status: n.status, evidence: ngEvidence, context: ngContext} END) AS ngActions
+WITH c, today, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, reason: n.reason,
+       status: n.status, validTo: n.validTo, expired: n.validTo IS NOT NULL AND n.validTo < today,
+       evidence: ngEvidence, context: ngContext} END) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status IN ['Active', 'Pending']
 OPTIONAL MATCH (p)-[:EVIDENCED_BY]->(pr:Record)
-WITH ngActions, p, pr, EXISTS { (pr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (pr)-[:TOLD_BY]->(:Person) } AS told
-WITH ngActions, p, collect(DISTINCT {certainty: pr.certainty, informantKind: pr.informantKind, kind: pr.kind,
+WITH today, ngActions, p, pr, EXISTS { (pr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (pr)-[:TOLD_BY]->(:Person) } AS told
+WITH today, ngActions, p, collect(DISTINCT {certainty: pr.certainty, informantKind: pr.informantKind, kind: pr.kind,
                                      provided: provided, told: told}) AS cpEvidence
 RETURN ngActions, collect(CASE WHEN p IS NULL THEN NULL ELSE {category: p.category, instruction: p.instruction,
-       priority: p.priority, status: p.status, evidence: cpEvidence} END) AS carePreferences
+       priority: p.priority, status: p.status, validTo: p.validTo,
+       expired: p.validTo IS NOT NULL AND p.validTo < today, evidence: cpEvidence} END) AS carePreferences
 ```
+
+**失効**（`neo4j-support-db` の「読み方の決まり」8）：`expired` が真のものは失効した禁忌・推奨ケア。「絶対に避けること」「効果的な関わり方」には入れず、それぞれの段の終わりに、事実の文と終わりの日だけを短く出す（黙って落とさない）。`expired` は今日（日本の日付）で決めている。**訪問の日が先のときは、終わりの日（`validTo`）と訪問の日を比べる**：訪問の日が終わりの日より後なら、今日は有効でも「訪問の日には失効している（…… まで有効）」と添える。終わりの日があって有効なものには「（…… まで有効）」と添える。
 
 ### 2. 特性と、前回からの申し送り
 
@@ -127,11 +132,14 @@ RETURN v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT
 
 ### 絶対に避けること（生命に関わる → パニックを招く → 不快・ストレス）
 - ……（根拠の確度・情報源：……（例：伝聞／家族・親族）、未確定なら「未確定」）
+（失効したものがあるとき）▫️ 失効した禁忌：……（失効：2027-01-10 まで）。今は禁忌として扱わない。事実の文と終わりの日だけ
+（有効 0 件で失効だけのとき）「有効 0 件・失効 … 件」と書き、失効の後の確認が無ければ 🚨 未確認
 （0 件で確認が無いとき）🚨 禁忌は未確認。避けることが無いとは確かめられていない。今回の訪問で聞き取る
 （0 件で確認があるとき）✅ 確認済み（0 件）— 確認の日・情報源
 
 ### 効果的な関わり方
 - 推奨ケア（優先度の順）／効果のあった支援記録
+（失効したものがあるとき）▫️ 失効した推奨ケア：……（失効：…… まで）。今の関わり方として勧めない
 
 ### 特性
 ### 支える人・関わっている機関（連絡先は連絡網で確かめる）

@@ -42,7 +42,7 @@ NOW = datetime.datetime(2026, 12, 31, 12, 0, tzinfo=datetime.timezone(datetime.t
 # ---- 正典 ----
 
 def test_the_schema_is_v015_and_the_drift_is_zero():
-    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.15"
+    assert SCHEMA.splitlines()[0].startswith("# nest-support スキーマ正典 — v0.1"), "後の版（v0.16 から）でも通す（台帳 G-167）"
     assert C["version"] == "0.5", "機械が読む JSON の形の版は変えない"
     (history,) = [l for l in SCHEMA.splitlines() if l.startswith("- v0.15（2026-12-31）")]
     for word in ("G-155", "nameInDocument", "searchedName", "PROVIDED_BY", "v0.16", "ChangeProposal"):

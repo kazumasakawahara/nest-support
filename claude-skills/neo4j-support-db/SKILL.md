@@ -36,6 +36,11 @@ description: 親なき後支援の個人の側の DB（nest-support）を読む�
 5. **禁忌を最初に出す**：生命に関わる → パニックを招く → 不快・ストレス の順
 6. 照会は必ず `$param` で値を渡す。文字列をつないで Cypher を作らない
 7. 照会の結果の `truncated` が true のときは、一覧が上限（`maxRows`、500 行）で切れていることを答えに書き、仮名や期間で絞り直す（台帳 G-87）
+8. **失効**（SEMANTICS SEM-EXP-01）：禁忌・推奨ケアの終わりの日（`validTo`）が空なら有効。日付があれば、その日までは有効で（**当日までは有効**）、翌日から失効。「今日」は日本の日付（`Asia/Tokyo`）。失効しても状態は `Active` のままなので、状態だけで決めない。照会の `expired` で決める
+   - 有効で終わりの日があるものは「（2027-01-10 まで有効）」と添える
+   - 失効したものは、有効なものの後に分けて、事実の文と終わりの日だけを短く出す（「（失効：2027-01-10 まで）」）。黙って落とさない。今の禁忌・今の推奨ケアとしては扱わない
+   - 有効なものが 0 件で失効したものだけがあるとき、「確認済み（0 件）」とだけ言わない。「有効 0 件・失効 … 件」と書き、失効の後の確認（`Review`）が無ければ「未確認」と書く
+   - 失効は「前は事実だったが、今は当てはまらない」。そもそも事実でなかったもの（取り違えなど）の取り消しとは別（取り消しは、まだ作っていない）
 
 ## 照会
 
@@ -55,32 +60,39 @@ ORDER BY code
 ```cypher
 MATCH (c:Client {displayCode: $code})-[:MUST_AVOID]->(n:NgAction)
 WHERE n.status IN ['Active', 'Pending']
+WITH n, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(r:Record)
 OPTIONAL MATCH (x:Record)-[k:CONTRADICTS]->(n) WHERE k.resolvedAt IS NULL
 OPTIONAL MATCH (n)-[:IN_CONTEXT]->(cd:Condition)
-WITH n, r, k, cd, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told
+WITH n, today, r, k, cd, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told
 RETURN n.ngActionId AS id, n.action AS action, n.riskLevel AS riskLevel, n.reason AS reason, n.status AS status,
+       n.validTo AS validTo, n.validTo IS NOT NULL AND n.validTo < today AS expired,
        collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, informantKind: r.informantKind, heardOn: r.heardOn,
                          kind: r.kind, provided: provided, told: told}) AS evidence,
        count(DISTINCT k) AS openContradictions, collect(DISTINCT cd.name) AS conditions
-ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, n.ngActionId
+ORDER BY expired, CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, n.ngActionId
 ```
+
+`expired` が真のものは失効した禁忌（読み方の決まり 8）。有効なものが先に、失効したものが後に返る。
 
 ### 3. 推奨ケア
 
 ```cypher
 MATCH (c:Client {displayCode: $code})-[:REQUIRES]->(p:CarePreference)
 WHERE p.status IN ['Active', 'Pending']
+WITH p, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (p)-[:EVIDENCED_BY]->(r:Record)
 OPTIONAL MATCH (p)-[:RESPONDS_TO]->(cd:Condition)
-WITH p, r, cd, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told
+WITH p, today, r, cd, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told
 RETURN p.carePreferenceId AS id, p.category AS category, p.instruction AS instruction, p.priority AS priority,
-       p.status AS status,
+       p.status AS status, p.validTo AS validTo, p.validTo IS NOT NULL AND p.validTo < today AS expired,
        collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, informantKind: r.informantKind, heardOn: r.heardOn,
                          kind: r.kind, provided: provided, told: told}) AS evidence,
        collect(DISTINCT cd.name) AS conditions
-ORDER BY CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, p.carePreferenceId
+ORDER BY expired, CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, p.carePreferenceId
 ```
+
+`expired` が真のものは失効した推奨ケア（読み方の決まり 8）。今の関わり方として勧めない。
 
 ### 4. 特性・本人の願い・生活の歴史
 
@@ -216,11 +228,14 @@ ORDER BY r.heardOn DESC
 
 ```cypher
 MATCH (n {status: 'Pending', origin: 'AiExtracted'})
-WHERE n:NgAction OR n:CarePreference OR n:Condition OR n:Wish OR n:LifeHistory OR n:Involvement OR n:Record
+WHERE n:NgAction OR n:CarePreference OR n:Condition OR n:Wish OR n:LifeHistory OR n:Involvement OR n:Record OR n:ChangeProposal
 RETURN labels(n)[0] AS label, n.registeredAt AS registeredAt,
-       coalesce(n.ngActionId, n.carePreferenceId, n.conditionId, n.wishId, n.lifeHistoryId, n.involvementId, n.recordId) AS id
+       coalesce(n.ngActionId, n.carePreferenceId, n.conditionId, n.wishId, n.lifeHistoryId, n.involvementId, n.recordId,
+                n.changeProposalId) AS id, n.targetId AS targetId
 ORDER BY registeredAt
 ```
+
+`ChangeProposal`（`CHP-…`）は変更の案（今は失効の案だけ）。`targetId` が対象の禁忌・推奨ケアの ID。承認されるまで、対象は今までどおり有効。
 
 承認は職員がゲートの承認の操作で一つずつ行う（正典 §7）。このスキルからは承認しない。
 
