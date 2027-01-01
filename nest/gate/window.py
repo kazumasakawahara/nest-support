@@ -27,6 +27,8 @@ import time
 # （2026-12-31 河原さんの Mac で測った。70 秒・130 秒は返り、310 秒は「Request timed out」）。打ち切りは受付に伝わらないので、
 # 受付の側で、上限より前に必ず終える。書き込みは、その後の WRITE_SECONDS まで。合わせて 120 秒
 WINDOW_SECONDS = 110
+# 時間切れの文に添える（2027-01-01 河原さん。台帳 G-165）：窓が出ている間にほかの画面を触ると、窓が Claude の後ろに隠れる
+HIDDEN = "窓が見えなかったときは、Claude の画面の後ろに隠れていることがある。Claude の画面をよけて探す"
 WRITE_SECONDS = 10
 
 OSASCRIPT = "/usr/bin/osascript"

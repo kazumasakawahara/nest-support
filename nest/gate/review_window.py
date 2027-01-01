@@ -39,8 +39,8 @@ PAGE_LINES = 20    # 一枚の行数の上限（Mac の試しで直す）
 RECAP_CHARS = 60   # 最後の一枚に繰り返す事実の文の字数
 REASON_MIN = 4     # 差し戻しの理由の短すぎ
 TITLE = "nest 承認・差し戻し"
-STORE = choice.Store()         # 続きの印
-REJECT_STORE = choice.Store()  # 差し戻しの理由の窓のための印
+STORE = choice.Store("続きの印")
+REJECT_STORE = choice.Store("差し戻しの印")  # 差し戻しの理由の窓のための印
 
 CLOSERS = "）)」』】〕］]》〉”’"
 _BREAK = re.compile(r"。[%s]*(?:【[^【】\n]{0,20}】)*|\n" % re.escape(CLOSERS))
@@ -49,7 +49,7 @@ _JOINERS = {0x200D}  # 合成の字・絵文字をつなぐ字（この後では
 
 STOPS = {
     "declined": "職員が窓で「%s」を選んだ。何も書いていない" % window.CANCEL,
-    "timeout": "時間切れ（窓は %d 秒で閉じる）。何も書いていない" % window.WINDOW_SECONDS,
+    "timeout": "時間切れ（窓は %d 秒で閉じる）。何も書いていない。%s" % (window.WINDOW_SECONDS, window.HIDDEN),
     "busy": "別の窓が開いている。その窓が閉じるまで、新しい窓を出さない。何も書いていない",
     "closed": "受付が終わるところなので、窓を閉じた。何も書いていない",
 }
@@ -474,7 +474,8 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
         again = STORE.issue({"code": code, "id": target_id, "seen": out["seen"], "digest": mark}, window.now())
         note = "続きがある。%d 枚のうち %d 枚まで見た。何も書いていない" % (len(texts), out["seen"])
         if out["kind"] == "timeout":
-            note = "時間切れ（窓は %d 秒で閉じる）。%d 枚のうち %d 枚まで見た。何も書いていない" % (window.WINDOW_SECONDS, len(texts), out["seen"])
+            note = "時間切れ（窓は %d 秒で閉じる）。%d 枚のうち %d 枚まで見た。何も書いていない。%s" % (
+                window.WINDOW_SECONDS, len(texts), out["seen"], window.HIDDEN)
         return dict(base, decision="more", seen=out["seen"], continueToken=again, errors=[note], window=out["kind"])
     if out["kind"] not in ("approve", "reject"):
         return _stop(base, out["kind"], out.get("reason"))

@@ -114,9 +114,12 @@ def _review_next(out):
     return REVIEW_NEXT["restart" if out.get("restart") else "stopped"]
 
 
-def _review_summary(out):
+def _review_summary(out, no_target="本人の仮名か対象の ID を確かめられなかった"):
     target = out.get("target")
-    name = "%s %s" % (target["label"], target["id"]) if target else "対象"
+    if not target:  # 印を読めなかったときなど、対象が分からない（2027-01-01 河原さん。台帳 G-165）
+        return "%s：対象が分からない（%s）。%s" % (out["code"], no_target,
+                                           "書かれたかどうかは分からない" if out.get("unknown") else "何も変えていない")
+    name = "%s %s" % (target["label"], target["id"])
     if out.get("unknown"):
         return "%s：%s が書かれたかどうかは分からない" % (out["code"], name)
     return "%s：%s %s" % (out["code"], name, {"approved": "を承認した", "rejected": "を差し戻した"}.get(out.get("decision"), "は何も変えていない"))
@@ -131,7 +134,7 @@ def _review(driver, code, target_id, token, open_resource=None):
 def _reject_reason(driver, code, token, open_resource=None):
     mcp_guard.require_personal_allowed(driver)
     out = review_window.reason(driver, staff_id(), code, token, open_resource)
-    return dict(out, summary=_review_summary(out), next=_review_next(out))
+    return dict(out, summary=_review_summary(out, "差し戻しの印を読めなかった"), next=_review_next(out))
 
 
 server = mcp_entry.Server("nest-gate")

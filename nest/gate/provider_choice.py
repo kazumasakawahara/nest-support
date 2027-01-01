@@ -138,7 +138,7 @@ ALIAS_STOPS = {
 }
 ALIAS_WINDOW = {
     "declined": "職員が窓で呼び名を打たなかった（「%s」）。候補を引いていない。何も書いていない" % window.CANCEL,
-    "timeout": "時間切れ（窓は %d 秒で閉じる）。候補を引いていない。何も書いていない" % window.WINDOW_SECONDS,
+    "timeout": "時間切れ（窓は %d 秒で閉じる）。候補を引いていない。何も書いていない。%s" % (window.WINDOW_SECONDS, window.HIDDEN),
 }
 
 

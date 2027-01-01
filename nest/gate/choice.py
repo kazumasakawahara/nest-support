@@ -18,7 +18,11 @@ TWO_GATES = ("受付が二組動いていると、印を出した組と別の組
 
 
 class Store(dict):
-    """候補の印 → 控え。メモリの中だけ。"""
+    """印 → 控え。メモリの中だけ。name は、断るときの文に出す印の呼び名（候補の印・続きの印・差し戻しの印）。"""
+
+    def __init__(self, name="候補の印"):
+        super().__init__()
+        self.name = name
 
     def sweep(self, now):
         for token in [t for t, e in self.items() if e["expires"] < now]:
@@ -35,9 +39,9 @@ class Store(dict):
         entry = self.pop(token, None) if isinstance(token, str) else None
         self.sweep(now)
         if entry is None:
-            return None, MISSING + "。" + TWO_GATES
+            return None, MISSING.replace("候補の印", self.name, 1) + "。" + TWO_GATES
         if entry["expires"] < now:
-            return None, "候補の印の有効な時間（%d 秒）を過ぎた" % VALID_SECONDS
+            return None, "%sの有効な時間（%d 秒）を過ぎた" % (self.name, VALID_SECONDS)
         return entry, None
 
 
@@ -47,7 +51,7 @@ TRUNCATED = "候補が多く、全部は出ていない。"
 STOPS = {
     "declined": "職員が窓で選ばなかった（「%s」か「%s」）。何も書いていない" % (window.NONE, window.CANCEL),
     "refused": "職員が窓で選んだ機関は、名前も所在地も見分ける情報も同じ機関がほかにあり、見分けられない。選べない。何も書いていない",
-    "timeout": "時間切れ（窓は %d 秒で閉じる）。何も書いていない。もう一度出す" % window.WINDOW_SECONDS,
+    "timeout": "時間切れ（窓は %d 秒で閉じる）。何も書いていない。もう一度出す。%s" % (window.WINDOW_SECONDS, window.HIDDEN),
     "busy": "別の窓が開いている。その窓が閉じるまで、新しい窓を出さない。何も書いていない（候補の印は使っていない）",
     "closed": "受付が終わるところなので、窓を閉じた。何も書いていない",
 }

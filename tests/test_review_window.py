@@ -648,7 +648,8 @@ def test_a_continue_token_works_only_once(world, monkeypatch):
     before = len(world["screen"].calls)
     _, text, again = review(token=token)
     assert not again["ok"] and again["restart"] is True and len(world["screen"].calls) == before, "使った印では窓を出さない"
-    assert choice.MISSING in "".join(again["errors"]) and choice.TWO_GATES in "".join(again["errors"]), "受付の別の組に届いたときの文も同じ"
+    assert "続きの印が無いか、使用済み（印は一度だけ使える）" in "".join(again["errors"]) and choice.TWO_GATES in "".join(again["errors"]), \
+        "受付の別の組に届いたときの文も同じ"
     assert "初めから" in again["next"]
 
 
