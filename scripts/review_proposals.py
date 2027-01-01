@@ -13,6 +13,8 @@
   サービスの種類・終わり方の行を出す。名前は資源の側から引く（2026-11-12 河原さん。journal 2026-11-11 の論点 5）
 - list の各行に、根拠の引用の冒頭を短く添える（記録はその引用、ほかは根拠の一つ目の引用。人は続柄の根拠の一つ目。記録の ID の順）。
   長ければ切る。どれを承認するか一覧で選べるように（2026-11-12 河原さん）
+- 確度と情報源は、必ず並べて日本語の表示名で出す（list・show・approve・reject。例：「伝聞／家族・親族」）。根拠の記録の出どころ
+  （他の機関の書面／他の機関の人から聞いた話／記録者の観察／機関の情報（出どころの記録なし））も出す（2027-01-01 河原さん。台帳 G-161・G-163）
 - list --rejected：差し戻したものを、差し戻した順に理由と出す（台帳 G-91）
 - approve・reject：一件ずつ承認（Active）・差し戻し（Inactive）する。差し戻しには理由を一行添えられる（--reason。AuditLog の reason。名前を書かない）。ゲートの承認（nest.gate.approve）を通すので、
   AuditLog（Approve・Reject）が残る。自分で登録したものを承認したら selfApproval が付く（自己承認）
@@ -52,6 +54,9 @@ RETURN labels(n)[0] AS label, n.origin AS origin, n.registeredAt AS at, codes, r
        COLLECT { MATCH (n)-[p:PROVIDED_BY]->(po:Organization)
                  RETURN {nameInDocument: p.nameInDocument, searchedName: p.searchedName} ORDER BY po.orgId } AS providerNames,
        COLLECT { MATCH (n)-[:EVIDENCED_BY]->(ev:Record) RETURN ev.quote ORDER BY ev.recordId } AS evidenceQuotes,
+       COLLECT { MATCH (n)-[:EVIDENCED_BY]->(ev:Record) RETURN [ev.certainty, ev.informantKind] ORDER BY ev.recordId } AS evidenceMarks,
+       COLLECT { MATCH (n)-[rr:RELATED_TO]->(:Client) MATCH (re:Record) WHERE re.recordId IN rr.evidenceRecordIds
+                 RETURN [re.certainty, re.informantKind] ORDER BY re.recordId } AS relationMarks,
        COLLECT { MATCH (n)-[rr:RELATED_TO]->(:Client) MATCH (re:Record) WHERE re.recordId IN rr.evidenceRecordIds
                  RETURN re.quote ORDER BY re.recordId } AS relationQuotes
 ORDER BY at, label"""
@@ -101,9 +106,13 @@ def _print_quotes(quotes, target_id=None, providers=None):
     for q in quotes:
         state = "" if q["recordId"] == target_id else (
             "・未確定。先に承認する" if q.get("status") == "Pending" else "・差し戻し済み" if q.get("status") == "Inactive" else "")
-        print("  根拠 %s（確度 %s・話し手 %s%s）：%s" % (q["recordId"], q["certainty"], q["informantKind"], state, q["quote"]))
-        for line in (providers or {}).get(q["recordId"], []):
+        print("  根拠 %s（確度／情報源：%s%s）：%s" % (q["recordId"], semantics.marks(q["certainty"], q["informantKind"]), state, q["quote"]))
+        lines = (providers or {}).get(q["recordId"], [])
+        for line in lines:
             print(line)
+        source = semantics.source_of(q["informantKind"], q.get("provided") or bool(lines), q.get("told"), q.get("kind"))
+        if source:
+            print("  出どころ（根拠 %s）：%s" % (q["recordId"], source))
 
 
 def _snippet(r):
@@ -114,6 +123,15 @@ def _snippet(r):
     if not quote:
         return "引用 無い"
     return "「%s」" % (quote if len(quote) <= SNIPPET else quote[:SNIPPET] + "…")
+
+
+def _marks(r):
+    """一覧の行に添える、確度と情報源（_snippet と同じ記録のもの。2027-01-01 河原さん。台帳 G-163）。"""
+    node = r["node"]
+    found = ([[node.get("certainty"), node.get("informantKind")]] if r["label"] == "Record" else []) \
+        + list(r.get("evidenceMarks") or []) + list(r.get("relationMarks") or [])
+    mark = next((m for m in found if m and m[0] and m[1]), None)
+    return "確度／情報源 %s" % semantics.marks(mark[0], mark[1]) if mark else "確度／情報源 無い"
 
 
 def _places(resource_driver, org_ids, open_resource=None):
@@ -208,7 +226,7 @@ def _list(d, code=None, resource_driver=None, open_resource=None):
             line += "  原文の名前「%s」" % names["nameInDocument"] if names.get("nameInDocument") else "  %s" % ap.NAME_NOT_HELD
             if names.get("searchedName"):
                 line += "  呼び名「%s」" % names["searchedName"]
-        print(line + "  " + _snippet(r))
+        print(line + "  " + _marks(r) + "  " + _snippet(r))
     if not code and any(not r["codes"] for r in rows):
         print(DASH)
     return 0
@@ -266,7 +284,10 @@ def _relation_lines(relations):
             r["code"], _relation_name(r["kind"]), status, r["certainty"], names["certainty"].get(r["certainty"], r["certainty"])))
         for e in r["evidence"]:
             state = "・未確定。先に承認する" if e.get("status") == "Pending" else "・差し戻し済み" if e.get("status") == "Inactive" else ""
-            out.append("  続柄の根拠 %s（確度 %s・話し手 %s%s）：%s" % (e["recordId"], e["certainty"], e["informantKind"], state, e["quote"]))
+            out.append("  続柄の根拠 %s（確度／情報源：%s%s）：%s" % (e["recordId"], semantics.marks(e["certainty"], e["informantKind"]), state, e["quote"]))
+            source = semantics.source_of(e["informantKind"], e.get("provided"), e.get("told"), e.get("kind"))
+            if source:
+                out.append("  出どころ（続柄の根拠 %s）：%s" % (e["recordId"], source))
     return out
 
 

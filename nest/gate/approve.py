@@ -30,13 +30,17 @@ OPTIONAL MATCH (t:Record)-[:TOLD_BY]->(n)
 WITH n, collect(DISTINCT e) + collect(DISTINCT t) + CASE WHEN n:Record THEN [n] ELSE [] END AS recs
 UNWIND recs AS r
 WITH DISTINCT r
-RETURN r.recordId AS recordId, r.quote AS quote, r.certainty AS certainty, r.informantKind AS informantKind, r.status AS status
+RETURN r.recordId AS recordId, r.quote AS quote, r.certainty AS certainty, r.informantKind AS informantKind, r.status AS status,
+       r.kind AS kind, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->() } AS told,
+       toString(r.heardOn) AS heardOn, toString(r.aboutDate) AS aboutDate, toString(r.receivedOn) AS receivedOn
 ORDER BY recordId"""
 EVIDENCE = "MATCH (t:%s {%s: $id})-[:EVIDENCED_BY]->(e:Record) RETURN e.recordId AS id, e.status AS status ORDER BY id"
 # 人の続柄（正典 v0.14 §7。台帳 G-102）。未確定の続柄は、その人の承認・却下で一緒に変わる
 RELATIONS = """MATCH (p:Person {personId: $id})-[r:RELATED_TO]->(c:Client)
 OPTIONAL MATCH (e:Record) WHERE e.recordId IN r.evidenceRecordIds
-WITH r, c, collect(e {.recordId, .quote, .certainty, .informantKind, .status}) AS evidence
+WITH r, c, e, EXISTS { (e)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (e)-[:TOLD_BY]->() } AS told
+WITH r, c, collect(e {.recordId, .quote, .certainty, .informantKind, .status, .kind, provided: provided, told: told,
+                       heardOn: toString(e.heardOn), aboutDate: toString(e.aboutDate), receivedOn: toString(e.receivedOn)}) AS evidence
 RETURN r.kind AS kind, r.status AS status, r.certainty AS certainty, c.displayCode AS code, evidence
 ORDER BY kind, code"""
 RELATION_EVIDENCE = """MATCH (:Person {personId: $id})-[r:RELATED_TO {status: 'Pending'}]->(:Client)
@@ -75,18 +79,29 @@ def _check(tx, action, actor, label, key, target_id):
     return [], rows[0]["origin"]
 
 
-def _evidence_errors(tx, label, key, target_id):
-    """承認の前に、根拠の記録の状態を確かめる。根拠の無い対象（記録・人など）は確かめることが無い。"""
+def evidence_state(tx, label, key, target_id):
+    """根拠の記録の状態。返り値 (種類, 記録の ID の並び)。種類は pending（未確定がある）・rejected（すべて差し戻し済み）・None（承認を止めない）。
+    承認の窓（L-エ。2027-01-01 河原さん。台帳 G-163）が、窓を出す前に同じ点検をするのに使う。読むだけ。"""
     rows = list(tx.run(EVIDENCE % (label, key), id=target_id))
     if label == "Person":  # 人は、未確定の続柄の根拠の記録を見る（人が話した記録は見ない。2026-11-12 河原さん）
         rows = list(tx.run(RELATION_EVIDENCE, id=target_id))
     pending = [r["id"] for r in rows if r["status"] == "Pending"]
     if pending:
-        return ["%s %s の根拠の記録が未確定（%s）。先に根拠の記録を一件ずつ承認してから、この対象を承認する"
-                "（根拠が未確定のまま有効にしない。正典 §7）" % (label, target_id, "・".join(pending))]
+        return "pending", pending
     if rows and not any(r["status"] == "Active" for r in rows):
+        return "rejected", [r["id"] for r in rows]
+    return None, []
+
+
+def _evidence_errors(tx, label, key, target_id):
+    """承認の前に、根拠の記録の状態を確かめる。根拠の無い対象（記録・人など）は確かめることが無い。"""
+    kind, found = evidence_state(tx, label, key, target_id)
+    if kind == "pending":
+        return ["%s %s の根拠の記録が未確定（%s）。先に根拠の記録を一件ずつ承認してから、この対象を承認する"
+                "（根拠が未確定のまま有効にしない。正典 §7）" % (label, target_id, "・".join(found))]
+    if kind == "rejected":
         return ["%s %s の根拠の記録がすべて差し戻し済み（%s）。この対象は承認できない。差し戻すか、新しい根拠で出し直す"
-                % (label, target_id, "・".join(r["id"] for r in rows))]
+                % (label, target_id, "・".join(found))]
     return []
 
 

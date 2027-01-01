@@ -83,3 +83,31 @@ def relation_words():
 def neutral_relation_words():
     """続柄の語を含むが続柄にしない語（「大丈夫」の「夫」、「母方」の「母」など）。"""
     return list(_relation_words()[1])
+
+
+# ---- 確度と情報源を並べる表示・記録の出どころ（L-エ。2027-01-01 河原さん。台帳 G-161・G-163。SEM-REC-04） ----
+SOURCE_DOCUMENT = "他の機関の書面"
+SOURCE_TOLD = "他の機関の人から聞いた話"
+SOURCE_OBSERVED = "記録者の観察"
+SOURCE_UNKNOWN = "機関の情報（出どころの記録なし）"
+
+
+def marks(certainty, informant_kind):
+    """確度と情報源を、並べて日本語の表示名で（例：「伝聞／家族・親族」。区切りは「／」。2027-01-01 河原さん。台帳 G-164）。表示名の無い値は、値のまま出す。"""
+    names = enum_names()
+    return "%s／%s" % (names.get("certainty", {}).get(certainty, certainty), names.get("informantKind", {}).get(informant_kind, informant_kind))
+
+
+def source_of(informant_kind, provided, told, kind):
+    """記録の出どころの表示。提供元の線があれば「他の機関の書面」。情報源が機関（Agency）で線が無いときは、
+    話した人の線があれば「他の機関の人から聞いた話」、記録の種類が観察なら「記録者の観察」、どれでもなければ「出どころの記録なし」。
+    情報源が機関でなく、提供元の線も無い記録（本人・家族の話など）は、出どころを出さない（None）。"""
+    if provided:
+        return SOURCE_DOCUMENT
+    if informant_kind != "Agency":
+        return None
+    if told:
+        return SOURCE_TOLD
+    if kind == "Observation":
+        return SOURCE_OBSERVED
+    return SOURCE_UNKNOWN
