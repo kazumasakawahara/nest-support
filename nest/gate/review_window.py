@@ -478,6 +478,31 @@ def _recap_withdraw(raw):
     return text + _restored_mark(world, plan)
 
 
+def twin_lines(label, twins):
+    """同じ記録を根拠にする、同じ内容の事実の行（台帳 G-173）：前に取り消した・差し戻したもの（日付と理由）と、危険度の違う同じ禁忌。
+    理由は、窓と端末にだけ出す。受付の返事には入れない。"""
+    from nest import semantics
+    what, out, risk = LABELS.get(label, label), [], False
+    for t in twins or []:
+        if t["kind"] == "risk":
+            risk = True
+            out.append("  同じ記録を根拠に、危険度の違う同じ禁忌が%s：%s（今の危険度：%s）" % (
+                "未確定" if t.get("status") == "Pending" else "有効", t["id"],
+                semantics.enum_names()["riskLevel"].get(t.get("riskLevel"), "記載なし")))
+        else:
+            word = "取り消" if t["kind"] == "withdrawn" else "差し戻"
+            out.append("  同じ記録を根拠に、同じ内容の%sが前に%sされた：%s（%sした日 %s）理由：%s" % (
+                what, word, t["id"], word, t["day"], t.get("reason") or "―（書いていない）"))
+    if risk:
+        out.append("  承認した後に、古いほうを取り消す（先に取り消すと、その間、緊急時に出ない）")
+    return out
+
+
+def older_of(twins):
+    """承認の後に取り消す、危険度の違う古い禁忌（ラベルと ID だけ）。"""
+    return [{"label": "NgAction", "id": t["id"]} for t in twins or [] if t["kind"] == "risk"]
+
+
 def compose(raw, places):
     """窓に出す文（頭の行と末尾の ID の行を除く）。計画の 4 の形。英語の値・由来・機関の番号を出さない。"""
     from nest import semantics
@@ -528,6 +553,7 @@ def compose(raw, places):
     for e in raw.get("evidence") or []:
         out.append("根拠の記録 %s%s" % (e["recordId"], _state(e)))
         out += _record_lines(e, places)
+    out += twin_lines(label, raw.get("factTwins"))
     out.append("同じ記録を根拠にする、ほかの未確定：%d 件" % raw.get("others", 0))
     return "\n".join(out)
 
@@ -560,6 +586,8 @@ def _found(raw, body):
     """窓に出すものの一式。text は分ける元の文、head・foot・recap は枚ごとに繰り返す行。"""
     found = {"text": _with_note(body, raw["state"]), "head": "%s の未確定を確かめる（1 件）" % raw["code"],
              "foot": "（対象の ID：%s）" % raw["id"], "recap": recap(raw), "evidence": raw["state"]}
+    if older_of(raw.get("factTwins")):
+        found["older"] = older_of(raw.get("factTwins"))
     if _is_withdraw(raw):  # 窓が見た、外すものの指紋。書く直前に、ゲートが同じかを確かめる。止まる理由があれば、承認のボタンを出さない
         plan = ap.withdraw_plan(raw.get("withdraw") or {})
         found.update(expect={"withdraw": ap.withdraw_mark(plan)}, withdraw=True, blocked=bool(plan["errors"]))
@@ -641,6 +669,7 @@ def _read(driver, code, label, target_id):
             raw["others"] = len(s.execute_read(ap.pending_dependents, label, target_id))
             return raw
         raw["evidence"] = [_with_providers(s, q) for q in quotes]
+        raw["factTwins"] = s.execute_read(gw.fact_twins, label, target_id)
         others = s.execute_read(lambda tx: [r["n"] for r in tx.run(OTHERS % (label, key), id=target_id)])
         raw["others"] = others[0] if others else 0
         if label == "Involvement":
@@ -766,6 +795,8 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
                relations=len(done.get("relations") or []))
     if done.get("changes"):  # 失効の案を当てた対象（ラベルと ID だけ。日付・事実の文は返さない）
         out["applied"] = [{"label": c["label"], "id": c["id"]} for c in done["changes"]]
+    if found.get("older"):  # 危険度の違う古い禁忌（ラベルと ID だけ）。承認の後に、古いほうを取り消す
+        out["older"] = found["older"]
     return out
 
 

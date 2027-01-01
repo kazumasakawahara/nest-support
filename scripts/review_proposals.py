@@ -47,6 +47,7 @@ sys.path.insert(0, str(REPO))
 
 from nest import canon, ids, mcp_guard, semantics  # noqa: E402
 from nest.gate import approve as ap  # noqa: E402
+from nest.gate import review_window  # noqa: E402
 from nest.gate import write as gw  # noqa: E402
 
 PENDING = """MATCH (n) WHERE n.status = 'Pending' AND labels(n)[0] IN $labels
@@ -206,11 +207,32 @@ def _provider_lines(s, target_id, resource_driver, open_resource=None):
     return lines + ["  原文の提供元と、選んだ機関が違っていれば差し戻す（reject）"]
 
 
+def when(at):
+    """日時を、日本時間で出す（「2027-01-01 19:20（日本時間）」。2027-01-01 河原さん。台帳 G-173）。DB の日時は世界標準時で入っている。"""
+    import datetime as dt
+    import re
+    from nest import semantics
+    if at is None or at == "":
+        return "―"
+    native = at.to_native() if hasattr(at, "to_native") else at
+    if isinstance(native, str):
+        text = re.sub(r"(\.\d{6})\d+", r"\1", native.strip()).replace("Z", "+00:00")
+        try:
+            native = dt.datetime.fromisoformat(text)
+        except ValueError:
+            return native
+    if not hasattr(native, "astimezone"):
+        return str(native)
+    if native.tzinfo is None:  # 時差の無い日時は、世界標準時とみる（ゲートは時差つきで書く）
+        native = native.replace(tzinfo=dt.timezone.utc)
+    return native.astimezone(semantics.JAPAN).strftime("%Y-%m-%d %H:%M") + "（日本時間）"
+
+
 def _twin_lines(s, label, target_id):
     """記録と同じ内容で、前に差し戻した記録の ID・日付・理由（2026-12-31 河原さん。台帳 G-146）。
     理由の文は、受付（Claude Desktop）には返さず、承認する人がここ（端末）で見る。"""
-    if label != "Record":
-        return []
+    if label != "Record":  # 事実：同じ記録を根拠にする、前に取り消した・差し戻した同じ内容と、危険度の違う同じ禁忌（台帳 G-173）
+        return review_window.twin_lines(label, s.execute_read(gw.fact_twins, label, target_id))
     return ["  前に差し戻した同じ内容の記録：%s（差し戻した日 %s）理由：%s" % (t["id"], gw.day(t["at"]), t["reason"] or "―（書いていない）")
             for t in s.execute_read(gw.rejected_twins, target_id)]
 
@@ -243,7 +265,7 @@ def _list(d, code=None, resource_driver=None, open_resource=None):
     for r in rows:
         node_id = r["node"][gw.key_of(r["label"])]
         codes = list(dict.fromkeys(r["codes"]))  # 続柄と話した記録の両方から同じ本人に着くので、一度だけ出す
-        line = "%s  %s  %s  %s  本人 %s" % (node_id, r["label"], r["origin"], r["at"], "・".join(codes) or "―")
+        line = "%s  %s  %s  %s  本人 %s" % (node_id, r["label"], r["origin"], when(r["at"]), "・".join(codes) or "―")
         if r["label"] == "Person":
             line += "  続柄 %s" % ("、".join("%s・%s" % (_relation_name(x["kind"]), x["status"]) for x in r.get("relations") or []) or "無い")
         for o in r.get("providerOrgs") or []:  # 他の機関の書面の記録：職員が選んだ提供元
@@ -283,7 +305,7 @@ def _rejected(s, target_id=None):
 
 
 def _print_rejected(r):
-    print("  差し戻し %s（%s）理由：%s" % (r["at"], r["by"], r["reason"] or "―（書いていない）"))
+    print("  差し戻し %s（%s）理由：%s" % (when(r["at"]), r["by"], r["reason"] or "―（書いていない）"))
 
 
 def _list_rejected(d):
@@ -306,7 +328,7 @@ def _list_withdrawn(d):
     print("取り消したもの %d 件（取り消した順）" % len(rows))
     for r in rows:
         print("%s  本人 %s  対象 %s %s" % (r["id"], r["code"] or "―", r["label"], r["target"]))
-        print("  取り消し %s（%s）理由：%s" % (r["at"], r["by"], r["reason"] or "―（書いていない）"))
+        print("  取り消し %s（%s）理由：%s" % (when(r["at"]), r["by"], r["reason"] or "―（書いていない）"))
         others = [i for i in r["items"] or [] if i["id"] != r["target"]]
         if others:
             print("  一緒に取り消したもの %d 件：%s" % (len(others), "・".join(_item_name(i) for i in others)))
@@ -432,7 +454,7 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
     for r in rejected:
         _print_rejected(r)
     for r in withdrawn:  # 取り消した後も、中身はここで読める（出し直しのため）
-        print("  取り消し %s（%s）取り消しの案 %s　理由：%s" % (r["at"], r["by"], r["proposal"], r["reason"] or "―（書いていない）"))
+        print("  取り消し %s（%s）取り消しの案 %s　理由：%s" % (when(r["at"]), r["by"], r["proposal"], r["reason"] or "―（書いていない）"))
     return 0
 
 

@@ -524,11 +524,46 @@ def quote_days(quote):
     return [d.isoformat() for d in sorted(days)]
 
 
+HELD_FIELDS = ("ngActions", "carePreferences", "certificates", "conditions", "wishes", "careRoles", "publicAssistances", "lifeHistories")
+HELD_OWN = ("evidenceRecordId（既にある記録を根拠にする事実）は、自分の記録（OwnCaseRecord）の案にだけ書ける。他の機関の書面の記録を"
+            "根拠にするときも、自分の記録の案の形で、evidenceRecordId にその記録の ID を書く")
+
+
 def _held_only(p):
-    """失効の案だけで、どれも既にある記録を根拠にする案（事実も原文も要らない）。"""
-    changes = p.get("changes") if isinstance(p, dict) else None
-    return (isinstance(changes, list) and bool(changes) and not (p.get("facts") or [])
-            and all(isinstance(c, dict) and c.get("evidenceRecordId") is not None for c in changes))
+    """どれも既にある記録を根拠にする案（失効の案と、事実を書く八つの欄。事実も原文も要らない。台帳 G-167・G-173）。"""
+    if not isinstance(p, dict) or (p.get("facts") or []):
+        return False
+    items = []
+    for key in ("changes",) + HELD_FIELDS:
+        value = p.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, list):
+            return False
+        items += value
+    return bool(items) and all(isinstance(x, dict) and x.get("evidenceRecordId") is not None for x in items)
+
+
+def _check_held(p, where, label, item, texts, dates, errors, held):
+    """既にある記録を根拠にする事実の一件（台帳 G-173）。ここで見るのは形と数字と日付まで（DB を使わない）。
+    数字と日付は、記録の引用の全体ではなく、案の引用（指した部分）と比べる。記録と照らすのは受付とゲート。
+    返り値は、その引用（形が違えば None）。"""
+    before = len(errors)
+    rid, quote = item.get("evidenceRecordId"), item.get("quote")
+    if p.get("documentKind") != "OwnCaseRecord":
+        errors.append("%s: %s" % (where, HELD_OWN))
+    if not ids.is_valid_id(rid, "REC"):
+        errors.append("%s: evidenceRecordId は、既にある記録の ID（REC-…）（%r）" % (where, rid))
+    if not isinstance(quote, str) or not quote.strip():
+        errors.append("%s: 根拠の引用（quote）が要る（記録に残っている引用の中にある文字を、一字も変えずに書く）" % where)
+        return None
+    extra = sorted(set().union(*(_digits(item.get(t)) for t in texts if isinstance(item.get(t), str))) - _digits(quote))
+    if extra:
+        errors.append("%s: 指した引用に無い数字 %s がある（補わない。記録の引用のほかの所にあっても、指した所に無ければ書かない）"
+                      % (where, "・".join(extra)))
+    raw = {d: item[d] for d in dates if d in item}
+    held.append({"where": where, "label": label, "evidenceRecordId": rid, "quote": quote, "dates": raw, "_from": before})
+    return quote
 
 
 def _is_withdraw(p):
@@ -660,7 +695,7 @@ def _check_changes(p, original, errors, warnings):
     return held
 
 
-def _check_candidates(p, errors, warnings):
+def _check_candidates(p, errors, warnings, held=None):
     """G-63。禁忌・推奨ケアの候補は、同じ案の事実の引用を根拠に指す。確度を持たせない。引用に無い数字を足さない。
     根拠が見立て（Inference）の記録だけなら、禁忌は止め、推奨ケアは注意を出して通す（確認点 L-0 の決めごと 8）。"""
     quotes = {_norm(f.get("quote")): f.get("quote") for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
@@ -671,10 +706,13 @@ def _check_candidates(p, errors, warnings):
             if not isinstance(cand, dict):
                 errors.append("%s: オブジェクトでなければならない" % where)
                 continue
-            for k in sorted(set(cand) - keys):
+            for k in sorted(set(cand) - keys - {"evidenceRecordId"}):
                 note = ("確度は根拠の事実のものを引き継ぐ" if k == "certainty"
                         else "優先度は職員が決める。案に書かない" if k == "priority" else "直さずに止める")
                 errors.append("%s: %s という項目は無い（%s）" % (where, k, note))
+            if "evidenceRecordId" in cand:  # 既にある記録を根拠にする（台帳 G-173）。推測だけの禁忌は、記録の確度で受付とゲートが見る
+                _check_held(p, where, label, cand, texts, (), errors, [] if held is None else held)
+                continue
             quote = quotes.get(_norm(cand.get("quote")))
             if quote is None:
                 errors.append("%s: quote は案の事実の引用のどれか（根拠の記録に結ぶ。根拠が案に無ければ候補にしない）" % where)
@@ -689,7 +727,7 @@ def _check_candidates(p, errors, warnings):
                 warnings.append("%s: 根拠が見立て（確度 推測）の記録だけの推奨ケア。承認の前に、試してよい支え方か確かめる" % where)
 
 
-def _check_new_fields(p, refs, errors, warnings, original=None):
+def _check_new_fields(p, refs, errors, warnings, original=None, held=None):
     """計画 L-イ。新規の欄は、同じ案の事実の引用を根拠に指す。確度を持たせない。引用に無い数字・日付を足さない。"""
     quotes = {_norm(f.get("quote")): f.get("quote") for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
     views = {_norm(f.get("quote")) for f in p.get("facts") or [] if isinstance(f.get("quote"), str) and f.get("certainty") == "Inference"}
@@ -704,13 +742,18 @@ def _check_new_fields(p, refs, errors, warnings, original=None):
             if not isinstance(item, dict):
                 errors.append("%s: オブジェクトでなければならない" % where)
                 continue
-            for k in sorted(set(item) - keys):
+            for k in sorted(set(item) - keys - {"evidenceRecordId"}):
                 note = ("確度は根拠の事実のものを引き継ぐ" if k == "certainty"
                         else "優先度は判断を含むので案に書かない" if k == "priority" else "直さずに止める")
                 errors.append("%s: %s という項目は無い（%s）" % (where, k, note))
-            quote = quotes.get(_norm(item.get("quote")))
+            on_held = "evidenceRecordId" in item  # 既にある記録を根拠にする（台帳 G-173）
+            if on_held:
+                quote = _check_held(p, where, spec["label"], item, (), spec["dates"], errors, [] if held is None else held)
+            else:
+                quote = quotes.get(_norm(item.get("quote")))
+                if quote is None:
+                    errors.append("%s: quote は案の事実の引用のどれか（根拠の記録に結ぶ。根拠が案に無ければ書かない）" % where)
             if quote is None:
-                errors.append("%s: quote は案の事実の引用のどれか（根拠の記録に結ぶ。根拠が案に無ければ書かない）" % where)
                 continue
             required = item.get(spec["required"])
             if not isinstance(required, str) or not required.strip():
@@ -723,11 +766,11 @@ def _check_new_fields(p, refs, errors, warnings, original=None):
                     errors.append("%s: %s は文字列（%r）" % (where, t, item[t]))
             extra = sorted(set().union(*(_digits(item.get(t)) for t in spec["texts"] if isinstance(item.get(t), str))) - _digits(quote))
             if extra:
-                errors.append("%s: 原文の引用に無い数字 %s がある（補わない）" % (where, "・".join(extra)))
+                errors.append("%s: %s引用に無い数字 %s がある（補わない）" % (where, "指した" if on_held else "原文の", "・".join(extra)))
             for d in spec["dates"]:
                 if d not in item:
                     continue
-                fixed, why, note = date_from_quote(item[d], quote, original)
+                fixed, why, note = date_from_quote(item[d], quote, None if on_held else original)
                 if why:
                     errors.append("%s: %s %s" % (where, d, why))
                 else:
@@ -738,7 +781,7 @@ def _check_new_fields(p, refs, errors, warnings, original=None):
                 who = item.get(person)
                 if person in item and not (ids.is_valid_id(who, "PER") or (isinstance(who, str) and who in refs)):
                     errors.append("%s: %s %r は既にいる人の ID（PER-…）か newPeople の ref（名前で結び付けない。本人は書かない）" % (where, person, who))
-            if _norm(quote) in views:
+            if not on_held and _norm(quote) in views:
                 warnings.append("%s: 根拠が見立て（確度 推測）の記録だけ。承認の前に、原文と見比べて確かめる" % where)
 
 
@@ -894,8 +937,9 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
             if f.get("certainty") != marked:
                 errors.append("%s: 確度 %r が原文の印（%s）と違う（格上げも格下げもしない）" % (where, f.get("certainty"), marked))
     _check_involvements(p, estimate, errors, warnings, original)
-    _check_new_fields(p, refs, errors, warnings, original)
-    _check_candidates(p, errors, warnings)
+    held_facts = []  # 既にある記録を根拠にする事実（台帳 G-173）。受付が、記録の引用・日付と照らす
+    _check_new_fields(p, refs, errors, warnings, original, held_facts)
+    _check_candidates(p, errors, warnings, held_facts)
     _check_support_log(p, original, errors)
     _check_relations(p, errors)
     held = _check_changes(p, original, errors, warnings)
@@ -914,12 +958,21 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
            "request": _request(p, original, actor_staff_id, request_id, provider_org_id, estimate, searched_name)}
     if p.get("changes"):
         out["changes"] = held  # 既にある記録を根拠にする失効の案。受付が、記録の引用・日付と照らす
+    if held_facts:
+        out["heldFacts"] = [{k: v for k, v in h.items() if k != "_from"} for h in held_facts]
     return out
 
 
 def document_hash(original):
     """原本の指紋（documentHash）。原文だけから作る。"""
     return hashlib.sha256(original.encode("utf-8")).hexdigest()
+
+
+def _evidence_end(item, fact_refs):
+    """根拠の線の先：既にある記録（evidenceRecordId）か、同じ案の新しい記録。"""
+    if item.get("evidenceRecordId"):
+        return {"label": "Record", "id": item["evidenceRecordId"]}
+    return fact_refs[_norm(item["quote"])]
 
 
 def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=None, searched_name=None):
@@ -999,17 +1052,17 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
         for n, cand in enumerate(p.get(key) or [], start=1):
             ref = "%s-%d" % (label[0].lower() + label[1:], n)
             nodes.append({"ref": ref, "label": label, "origin": "AiExtracted",
-                          "properties": {k: v for k, v in cand.items() if k != "quote"}})
+                          "properties": {k: v for k, v in cand.items() if k not in ("quote", "evidenceRecordId")}})
             rels.append({"type": rel, "from": client, "to": ref})
-            rels.append({"type": "EVIDENCED_BY", "from": ref, "to": fact_refs[_norm(cand["quote"])]})
+            rels.append({"type": "EVIDENCED_BY", "from": ref, "to": _evidence_end(cand, fact_refs)})
     for key, spec in NEW_FIELDS.items():
         label, (tie, from_client) = spec["label"], spec["tie"]
         for n, item in enumerate(p.get(key) or [], start=1):
             ref = "%s-%d" % (label[0].lower() + label[1:], n)
             nodes.append({"ref": ref, "label": label, "origin": "AiExtracted",
-                          "properties": {k: v for k, v in item.items() if k not in ("quote", *spec.get("people", ()))}})
+                          "properties": {k: v for k, v in item.items() if k not in ("quote", "evidenceRecordId", *spec.get("people", ()))}})
             rels.append({"type": tie, "from": client, "to": ref} if from_client else {"type": tie, "from": ref, "to": client})
-            rels.append({"type": "EVIDENCED_BY", "from": ref, "to": fact_refs[_norm(item["quote"])]})
+            rels.append({"type": "EVIDENCED_BY", "from": ref, "to": _evidence_end(item, fact_refs)})
             who = item.get("performedBy")
             if who:
                 rels.append({"type": "PERFORMS", "from": {"label": "Person", "id": who} if who.startswith("PER-") else who, "to": ref})
