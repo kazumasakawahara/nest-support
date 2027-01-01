@@ -131,7 +131,7 @@ WITH c, today, i, collect(DISTINCT o.orgId) AS orgIds, collect(DISTINCT q.person
 WITH c, i, orgIds, personIds,
      CASE WHEN i IS NULL THEN NULL
           WHEN i.howEnded IN ['Lapsed', 'DeclinedByPerson', 'EndedByAgency', 'Transitioned']
-               OR (i.endDate IS NOT NULL AND i.endDate <= today) THEN 'Ended'
+               OR (i.endDate IS NOT NULL AND i.endDate < today) THEN 'Ended'
           WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
           WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
           WHEN i.endDate IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS state,
@@ -152,7 +152,7 @@ ORDER BY CASE state WHEN 'Ended' THEN 1 ELSE 0 END, kind
 | `ContinuingUntil` | 今の関わり（終了予定あり。`endDate` を添える）。**代わりを先に探す対象** |
 | `NotStarted` | 開始前（`startDate` を添える） |
 | `UnknownEnd` | 終わったかどうか未確認（今の関わりに入れて、そう添える） |
-| `Ended` | 終了。今の関わりと分けて、後に出す（終わり方 `howEnded` と `endDate` を添える。終わり方が `Ongoing` のままで `endDate` が今日以前のものもここに入る） |
+| `Ended` | 終了。今の関わりと分けて、後に出す（終わり方 `howEnded` と `endDate` を添える。終わり方が `Ongoing` のままで `endDate` が昨日以前のものもここに入る） |
 
 | `holder` | 書き方 |
 |---|---|

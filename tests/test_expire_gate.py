@@ -43,7 +43,7 @@ QUOTE = "母から、卵はもう食べられるようになったと聞いた�
 # ---- 正典 ----
 
 def test_the_schema_is_v016_and_the_drift_is_zero():
-    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.17"  # 2027-01-01：取り消しで v0.17（台帳 G-170）。v0.16 の履歴は下で確かめる
+    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.18"  # 2027-01-02：交代で v0.18（台帳 G-176）。2027-01-01：取り消しで v0.17（台帳 G-170）。v0.16 の履歴は下で確かめる
     assert C["version"] == "0.5", "機械が読む JSON の形の版は変えない"
     (history,) = [l for l in SCHEMA.splitlines() if l.startswith("- v0.16（2027-01-01）")]
     for word in ("G-167", "ChangeProposal", "TARGETS", "changeKind", "Expire", "v0.17", "v0.18"):
@@ -57,7 +57,7 @@ def test_the_change_proposal_has_its_shape_and_only_expire():
     spec = C["personal"]["nodes"]["ChangeProposal"]
     assert spec == {"required": ["changeProposalId", "kind", "targetLabel", "targetId", "payload"], "optional": [],
                     "unique": ["changeProposalId"]}
-    assert C["enums"]["changeKind"] == ["Expire", "Withdraw"], "取り消しは v0.17 で足した（台帳 G-170）。交代は v0.18 で足す。使わない値を置かない"
+    assert C["enums"]["changeKind"] == ["Expire", "Withdraw", "Handover"], "取り消しは v0.17（台帳 G-170）、交代は v0.18 で足した（台帳 G-176。当てる処理ができるまで、ゲートが止める）"
     assert C["enumBindings"]["ChangeProposal.kind"] == "changeKind"
     assert C["idPrefixes"]["ChangeProposal"] == "CHP" and ids.LABEL_PREFIX["ChangeProposal"] == "CHP"
     assert C["personal"]["immutableByLabel"]["ChangeProposal"] == ["kind", "targetLabel", "targetId", "payload"]
@@ -74,7 +74,7 @@ def test_the_change_proposal_has_its_shape_and_only_expire():
 def test_the_words_shown_to_people_are_in_semantics():
     fields, enums = semantics.field_names(), semantics.enum_names()
     assert set(fields["ChangeProposal"]) == {"kind", "targetLabel", "targetId", "payload"}
-    assert enums["changeKind"] == {"Expire": "失効", "Withdraw": "取り消し"}  # v0.17（台帳 G-170）
+    assert enums["changeKind"] == {"Expire": "失効", "Withdraw": "取り消し", "Handover": "交代"}  # v0.17（台帳 G-170）、v0.18（台帳 G-176）
     (start,) = [i for i, l in enumerate(SEMANTICS.splitlines()) if l.startswith("### SEM-EXP-01")]
     body = "\n".join(SEMANTICS.splitlines()[start:start + 40])
     for word in ("当日まで有効", "翌日から失効", "Asia/Tokyo", "until", "endDate", "今日以前なら終了", "交代の計画", "Inactive", "G-167"):

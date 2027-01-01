@@ -46,7 +46,7 @@ TARGET_ID = {"NgAction": NGA, "CarePreference": CPF, "Record": REC, "ChangePropo
 # ---- 正典 ----
 
 def test_the_schema_is_v017_and_the_drift_is_zero():
-    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.17"
+    assert SCHEMA.splitlines()[0] == "# nest-support スキーマ正典 — v0.18"  # 2027-01-02：交代で v0.18（台帳 G-176）。v0.17 の履歴は下で確かめる
     (history,) = [l for l in SCHEMA.splitlines() if l.startswith("- v0.17（2027-01-01）")]
     for word in ("G-170", "Withdraw", "TARGETS", "Record", "reason", "validTo", "Inactivate"):
         assert word in history, word
@@ -56,7 +56,7 @@ def test_the_schema_is_v017_and_the_drift_is_zero():
 
 
 def test_withdraw_is_added_without_a_new_label_or_item():
-    assert C["enums"]["changeKind"] == ["Expire", "Withdraw"], "交代は v0.18 で足す"
+    assert C["enums"]["changeKind"] == ["Expire", "Withdraw", "Handover"], "交代は v0.18 で足した（台帳 G-176）"
     rels = C["personal"]["relationships"]
     assert rels["TARGETS"] == {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal"],
                                "required": [], "optional": []}
@@ -68,7 +68,7 @@ def test_withdraw_is_added_without_a_new_label_or_item():
 
 
 def test_the_words_shown_to_people_are_in_semantics():
-    assert semantics.enum_names()["changeKind"] == {"Expire": "失効", "Withdraw": "取り消し"}
+    assert semantics.enum_names()["changeKind"] == {"Expire": "失効", "Withdraw": "取り消し", "Handover": "交代"}
     (start,) = [i for i, l in enumerate(SEMANTICS.splitlines()) if l.startswith("### SEM-WDR-01")]
     body = "\n".join(SEMANTICS.splitlines()[start:start + 45])
     for word in ("そもそも事実でなかった", "Inactive", "Inactivate", "CONFIRMS", "未確認", "より後", "同じ書面", "G-170", "理由"):

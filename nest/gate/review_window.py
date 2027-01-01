@@ -380,6 +380,19 @@ def _domain_name(domain):
     return semantics.enum_names().get("reviewDomain", {}).get(domain, "この領域")
 
 
+def _emptied_line(domain, later):
+    """取り消しの後、今日のものが 0 件になる領域の一行。始まりの日が先のものが残るときは、いちばん早い始まりの日と数を添える
+    （2027-01-02 河原さん。台帳 G-177）。人の名前・ID は出さない。"""
+    name = _domain_name(domain)
+    if not later:
+        return "  この後、有効な%sは 0 件になる。%sは「未確認」と出る。" % (name, name)
+    what, unit = ("後見", "件") if domain == "Guardianship" else ("人", "人")
+    first = len([d for d in later if d == later[0]])
+    rest = "。その後から始まる%sが %d %s" % (what, len(later) - first, unit) if len(later) > first else ""
+    return "  この後、今の%sは 0 件になる（%s から始まる%sが %d %s%s）。それまで、%sは「未確認」と出る。" % (
+        name, later[0], what, first, unit, rest, name)
+
+
 def _compose_withdraw(raw, places):
     """取り消しの案：何を取り消すか → 取り消しと失効の違い → 一緒に取り消すもの（一つずつ。数だけにしない） → 残すもの → 承認するとどう出るか。
     対象の ID・英語の値は出さない。止まる理由があるとき（plan の errors）は、承認のボタンを出さない（_found の blocked）。"""
@@ -458,7 +471,7 @@ def _compose_withdraw(raw, places):
     if kept:
         out += ["残すもの"] + kept
     out.append(done)
-    out += ["  この後、有効な%sは 0 件になる。%sは「未確認」と出る。" % (_domain_name(d), _domain_name(d)) for d in plan["emptied"]]
+    out += [_emptied_line(d, (plan.get("later") or {}).get(d)) for d in plan["emptied"]]
     return "\n".join(out)
 
 
@@ -485,29 +498,28 @@ def twin_lines(label, twins):
     """同じ記録を根拠にする、同じ内容の事実の行（台帳 G-173）：前に取り消した・差し戻したもの（日付と理由）と、危険度の違う同じ禁忌。
     理由は、窓と端末にだけ出す。受付の返事には入れない。"""
     from nest import semantics
-    what, out, risk, lower = LABELS.get(label, label), [], set(), False
+    what, out, keep, drop = LABELS.get(label, label), [], [], []
     for t in twins or []:
         if t["kind"] == "risk":
             names, state = semantics.enum_names()["riskLevel"], "未確定" if t.get("status") == "Pending" else "有効"
+            name = "%s：%s" % (names.get(t.get("riskLevel"), "記載なし"), t["id"])
             if t.get("lower"):  # 軽くなる案：重いほうを消す向きの案内をしない（2027-01-01 河原さん。台帳 G-174）
-                lower = True
+                keep.append("  今の危険度（%s）が正しければ、この案を差し戻す" % name)
                 out.append("  危険度が下がる：%s → %s（同じ記録を根拠に、同じ禁忌が%s：%s）" % (
                     names.get(t.get("riskLevel"), "記載なし"), names.get(t.get("newRiskLevel"), "記載なし"), state, t["id"]))
                 continue
-            risk.add(t.get("status"))
+            # 未確定のものは、取り消しの案が止まるので、差し戻しで扱う
+            drop.append("  承認した後に、軽いほう（%s）を差し戻す（未確定のものは、取り消しでなく差し戻しで扱う）" % name
+                        if t.get("status") == "Pending" else
+                        "  承認した後に、軽いほう（%s）を取り消す（先に取り消すと、その間、緊急時に出ない）" % name)
             out.append("  同じ記録を根拠に、危険度の違う同じ禁忌が%s：%s（今の危険度：%s）" % (
                 state, t["id"], names.get(t.get("riskLevel"), "記載なし")))
         else:
             word = "取り消" if t["kind"] == "withdrawn" else "差し戻"
             out.append("  同じ記録を根拠に、同じ内容の%sが前に%sされた：%s（%sした日 %s）理由：%s" % (
                 what, word, t["id"], word, t["day"], t.get("reason") or "―（書いていない）"))
-    if lower:
-        out.append("  今の危険度が正しければ、この案を差し戻す")
-    if risk - {"Pending"}:
-        out.append("  承認した後に、古いほうを取り消す（先に取り消すと、その間、緊急時に出ない）")
-    if "Pending" in risk:  # 未確定のものは、取り消しの案が止まる
-        out.append("  承認した後に、古いほうを差し戻す（未確定のものは、取り消しでなく差し戻しで扱う）")
-    return out
+    # どれのことかが分かるように、古いものごとに一行で、対象の ID と危険度を書く（2027-01-02 河原さん。台帳 G-176）
+    return out + keep + drop
 
 
 def older_of(twins):
@@ -816,9 +828,9 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
 
 def _with_note(text, evidence):
     from nest.gate import approve as ap
-    kind, records = evidence[:2]
+    kind, records, word = evidence
     if kind == "rejected":
-        word = (evidence[2] if len(evidence) > 2 else None) or ap.GONE_EITHER
+        word = word or ap.GONE_EITHER
         return text + "\n\n根拠の記録がすべて%s（%s）。この対象は承認できない。差し戻すか、やめる" % (word, "・".join(records))
     return text
 

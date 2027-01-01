@@ -74,7 +74,7 @@ RETURN conditions, collect({date: s.date, situation: s.situation, action: s.acti
 MATCH (c:Client {displayCode: $code})
 WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
-  WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
+  WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until >= today)
 WITH c, today, p, rt,
      CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 'NotStarted'
           WHEN rt.until IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS rstate
@@ -83,7 +83,7 @@ WITH c, today, collect(CASE WHEN p IS NULL THEN NULL ELSE {personId: p.personId,
        status: rt.status, state: rstate, since: rt.since, until: rt.until} END) AS people
 OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c)
   WHERE i.status IN ['Active', 'Pending'] AND i.howEnded IN ['Ongoing', 'Unknown']
-    AND (i.endDate IS NULL OR i.endDate > today)
+    AND (i.endDate IS NULL OR i.endDate >= today)
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
 OPTIONAL MATCH (q:Person)-[:HAS_INVOLVEMENT]->(i)
 WITH c, today, people, i, o, q,
@@ -104,7 +104,7 @@ RETURN people, involvements, collect(DISTINCT CASE WHEN ct IS NULL THEN NULL
 
 `state` の区分と未記入（`NotRecorded`）の書き方は `neo4j-support-db` の照会 8 と同じ。`renewals` が空なのは、期限の迫ったものも未記入のものも無いか、手帳・受給者証の登録そのものが無いとき。「更新は不要」と書かない。
 
-支える人・関わり・更新期限の「今日」は日本の日付（`Asia/Tokyo`）で決める。終わった続柄（`until` が今日以前）と、終わった関わり（終わり方が終了、または `endDate` が今日以前）は出さない。区分（`state`）を必ず添える：`ContinuingUntil` は「終了予定あり（日付）」、`NotStarted` は「開始前（日付）」、`UnknownEnd` は「終わったかどうか未確認（今回の訪問で確かめる）」。`orgId` も `personId` も無い関わりは「機関未確定」、`personId` がある関わりは個人が担っている（個人の後見人など）。
+支える人・関わり・更新期限の「今日」は日本の日付（`Asia/Tokyo`）で決める。終わった続柄（`until` が昨日以前）と、終わった関わり（終わり方が終了、または `endDate` が昨日以前）は出さない。区分（`state`）を必ず添える：`ContinuingUntil` は「終了予定あり（日付）」、`NotStarted` は「開始前（日付）」、`UnknownEnd` は「終わったかどうか未確認（今回の訪問で確かめる）」。`orgId` も `personId` も無い関わりは「機関未確定」、`personId` がある関わりは個人が担っている（個人の後見人など）。
 
 機関の名前（`orgId` から）：
 
@@ -129,12 +129,17 @@ WITH c, domain, lastReviewedAt, informantKinds, count(DISTINCT t) AS items, max(
 OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
   WHERE domain = 'KeyPerson' AND rt.kind = 'KeyPerson' AND rt.status = 'Inactive'
 OPTIONAL MATCH (b:AuditLog)-[:AUDIT_FOR]->(p) WHERE b.action = 'Inactivate' AND b.targetLabel = 'RELATED_TO'
-WITH domain, lastReviewedAt, informantKinds, items, itemsAt,
+WITH c, domain, lastReviewedAt, informantKinds, items, itemsAt,
      count(DISTINCT CASE WHEN b IS NULL THEN NULL ELSE p END) AS people, max(b.at) AS peopleAt
-WITH domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
+WITH c, domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
      CASE WHEN itemsAt IS NULL THEN peopleAt WHEN peopleAt IS NULL OR peopleAt < itemsAt THEN itemsAt ELSE peopleAt END AS lastWithdrawnAt
-RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
-       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
+OPTIONAL MATCH (:Person)-[et:RELATED_TO]->(c)
+  WHERE domain = 'KeyPerson' AND et.kind = 'KeyPerson' AND et.status = 'Active' AND et.until < date({timezone: 'Asia/Tokyo'})
+WITH domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, count(et) AS ended, max(et.until) AS lastEndedOn
+RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, ended, lastEndedOn,
+       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt)
+       AND CASE WHEN lastReviewedAt IS NULL OR lastEndedOn IS NULL THEN true
+                ELSE date({date: datetime({datetime: lastReviewedAt, timezone: 'Asia/Tokyo'})}) > lastEndedOn END AS confirmed
 ```
 
 領域ごとに、最後の確認（`lastReviewedAt`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
@@ -144,6 +149,7 @@ RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
 - `withdrawn` は、その領域で取り消したもの（そもそも事実でなかったと職員が承認したもの。取り違え・別人の書面・読み違い）の数。**取り消したものの中身は、どの照会でも出さない**。数だけを出す
 - 取り消しがあった領域（`withdrawn` が 1 以上）で有効なものが 0 件のときは、取り消しより後の確認（`reviewedAt` が `lastWithdrawnAt` より後）が無ければ「未確認（取り消した禁忌が n 件）」と出す。同じ時刻・前の確認は数えない
 - `withdrawn` が 0 でも、`confirmed` が偽なら「未確認」（確認の記録が取り消されて、残っていないことがある）
+- `ended` は、終わったキーパーソン（`until` が昨日以前）の数。**確認の後に終わった人がいて、今のキーパーソンが 0 人のときは、「確認済み（0 件）」と言わず「未確認（終わった人が n 人）」と出す**（`confirmed` が偽になる。最後の終わりの日 `lastEndedOn` より後の日の確認だけを数える。同じ日の確認は数えない。正典 v0.18。SEMANTICS SEM-HND-01）。ほかの領域では `ended` は 0
 - この照会は、禁忌の理由（`reason`）を読む照会と分けて流す（照会口は、操作の記録と `reason` が同じ文にあると止める）
 - 取り消した・差し戻した記録は、根拠に数えない（照会 1 は、有効か未確定の記録だけを読む）
 

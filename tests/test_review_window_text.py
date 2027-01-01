@@ -52,7 +52,7 @@ def doc_ev(record_id=REC, **over):
 
 def raw(label, target_id, node, **over):
     return dict({"code": CODE, "label": label, "id": target_id, "node": node, "evidence": [], "record": None, "relations": [],
-                 "toldOther": 0, "orgs": [], "twins": [], "others": 0, "state": (None, [])}, **over)
+                 "toldOther": 0, "orgs": [], "twins": [], "others": 0, "state": (None, [], None)}, **over)
 
 
 RECORD = raw("Record", REC, {"kind": "Interview", "text": "母は、朝は機嫌がよいと話した。", "quote": "母は、朝は機嫌がよいと話した。",
@@ -219,10 +219,10 @@ def test_a_fact_without_evidence_and_an_involvement_without_an_organization_say_
 
 
 def test_evidence_that_was_all_rejected_is_told_at_the_end_of_the_words():
-    data = dict(NG, evidence=[ev(status="Inactive")], state=("rejected", [REC]))
+    data = dict(NG, evidence=[ev(status="Inactive")], state=("rejected", [REC], None))
     found = rw._found(data, rw.compose(data, PLACES))
     assert found["text"].endswith("根拠の記録がすべて差し戻し済みか、取り消し済み（%s）。この対象は承認できない。差し戻すか、やめる" % REC)  # 2027-01-01（台帳 G-174）：どう終わったか分からない記録の呼び名
-    assert found["evidence"] == ("rejected", [REC])
+    assert found["evidence"] == ("rejected", [REC], None)  # 返り値は、いつも三つ（台帳 G-176）
 
 
 # ---- 英語の値・ラベル・機関の番号を出さない ----
