@@ -244,7 +244,7 @@ class _Driver:
         return False
 
 
-def found_of(text, evidence=(None, []), code=None, target_id=None):
+def found_of(text, evidence=(None, [], None), code=None, target_id=None):
     """窓に出すものの一式（rw._found と同じ形）。text は分ける元の文。頭の行・末尾の ID の行・繰り返しの行は枚ごとに付く"""
     return {"text": rw._with_note(text, evidence), "head": "%s の未確定を確かめる（1 件）" % (code or CODE),
             "foot": "（対象の ID：%s）" % (target_id or REC), "recap": "確かめているもの：記録（聞き取り）", "evidence": evidence}
@@ -253,7 +253,7 @@ def found_of(text, evidence=(None, []), code=None, target_id=None):
 @pytest.fixture
 def world(monkeypatch):
     """偽の接続・偽の中身・偽の承認・偽の窓。approved・rejected はゲートに届いた承認・差し戻し、loads は中身を読んだ回数"""
-    state = {"text": SHORT, "evidence": (None, []), "errors": None, "approved": [], "rejected": [], "loads": 0, "t": 0.0,
+    state = {"text": SHORT, "evidence": (None, [], None), "errors": None, "approved": [], "rejected": [], "loads": 0, "t": 0.0,
              "gate": None, "dependents": [], "codes": {REC: CODE, NGA: CODE}}
 
     def fake_load(driver, code, label, target_id, open_resource=None):
@@ -462,7 +462,7 @@ def test_an_item_that_is_not_pending_opens_no_window(world):
 
 def test_pending_evidence_opens_no_window_and_names_the_record_to_check_first(world):
     """承認のゲートと同じ点検を、窓を出す前にする。職員が全部読んだ後に止まらない"""
-    world["evidence"] = ("pending", [REC])
+    world["evidence"] = ("pending", [REC], None)
     world["set_screen"](APPROVE)
     is_error, text, out = review(NGA)
     assert not out["ok"] and out["first"] == [REC] and world["screen"].calls == []
@@ -472,7 +472,7 @@ def test_pending_evidence_opens_no_window_and_names_the_record_to_check_first(wo
 
 
 def test_evidence_that_was_all_rejected_shows_a_window_without_the_approve_button(world):
-    world["evidence"] = ("rejected", [REC])
+    world["evidence"] = ("rejected", [REC], None)
     world["set_screen"]((0, "WRITE\n", ""))
     is_error, text, out = review(NGA)
     (argv,) = world["screen"].calls
@@ -483,7 +483,7 @@ def test_evidence_that_was_all_rejected_shows_a_window_without_the_approve_butto
 
 
 def test_an_approve_answer_cannot_approve_when_the_evidence_was_all_rejected(world):
-    world["evidence"] = ("rejected", [REC])
+    world["evidence"] = ("rejected", [REC], None)
     world["set_screen"](APPROVE)
     is_error, text, out = review(NGA)
     assert not out["ok"] and out["decision"] is None
@@ -525,7 +525,7 @@ def test_a_long_item_is_shown_in_pages_and_only_the_last_page_can_decide(world):
     assert out["ok"] and out["decision"] == "approved" and out["pages"] == len(pages)
     shown = [argv[4] for argv in world["screen"].calls]
     assert shown == pages, "窓に出した文は、枚ごとに、頭の行・中身・末尾の ID の行"
-    assert "".join(rw.split(rw._with_note(LONG, (None, [])))) == LONG, "分けた中身をつなぐと、元の中身と一字も違わない（繰り返しの行は別）"
+    assert "".join(rw.split(rw._with_note(LONG, (None, [], None)))) == LONG, "分けた中身をつなぐと、元の中身と一字も違わない（繰り返しの行は別）"
     for n, argv in enumerate(world["screen"].calls[:-1], start=1):
         assert argv[5:] == ["やめる", "次へ"] and argv[3].endswith("%d/%d 枚目" % (n, len(pages)))
     assert world["screen"].calls[-1][5:] == ["やめる", "差し戻す", "承認する"]
@@ -860,10 +860,10 @@ def test_reading_the_item_never_reaches_stdout_and_stops_for_another_client_or_a
         def session(self, **kw):
             return S()
 
-    monkeypatch.setattr(ap, "evidence_state", lambda tx, label, key, target_id: (None, []))
+    monkeypatch.setattr(ap, "evidence_state", lambda tx, label, key, target_id: (None, [], None))
     monkeypatch.setattr(term, "_show", lambda *a, **k: pytest.fail("端末の show を写さない（2027-01-01 河原さん。台帳 G-164）"))
     found = rw.load(D(), CODE, "Record", REC)
-    assert found["evidence"] == (None, []) and QUOTE in found["text"] and found["head"].startswith("%s の未確定を確かめる" % CODE)
+    assert found["evidence"] == (None, [], None) and QUOTE in found["text"] and found["head"].startswith("%s の未確定を確かめる" % CODE)
     assert capsys.readouterr().out == "", "受付と Claude Desktop をつなぐ線（標準出力）に、中身を出さない"
     assert "print" not in vars(term), "端末の道具の出力の先を替えない"
     assert rw.load(D(), OTHER, "Record", REC) == {"errors": ["Record %s は、本人 %s の未確定に無い。何も書いていない" % (REC, OTHER)]}
@@ -903,7 +903,7 @@ def test_an_involvement_is_not_shown_when_the_resource_side_cannot_be_read(monke
 
     def closed():
         raise resource_target.Unreachable(resource_target.DOWN % "38687", None)
-    monkeypatch.setattr(ap, "evidence_state", lambda tx, label, key, target_id: (None, []))
+    monkeypatch.setattr(ap, "evidence_state", lambda tx, label, key, target_id: (None, [], None))
     out = rw.load(D(), CODE, "Involvement", inv, closed)
     assert list(out) == ["errors"] and "資源の DB が起きていない" in out["errors"][0] and "窓は出していない" in out["errors"][0]
 

@@ -67,40 +67,46 @@ OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pen
 WITH c, today, sum(CASE WHEN n IS NULL OR (n.validTo IS NOT NULL AND n.validTo < today) THEN 0 ELSE 1 END) AS ng,
      sum(CASE WHEN n.validTo IS NOT NULL AND n.validTo < today THEN 1 ELSE 0 END) AS ngExpired
 OPTIONAL MATCH (p:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c)
-  WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
+  WHERE rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until >= today)
 WITH c, ng, ngExpired, today, count(p) AS keyPersons
+OPTIONAL MATCH (:Person)-[er:RELATED_TO {kind: 'KeyPerson'}]->(c) WHERE er.status = 'Active' AND er.until < today
+WITH c, ng, ngExpired, today, keyPersons, count(er) AS kpEnded, max(er.until) AS kpEndedOn
 OPTIONAL MATCH (i:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c)
-  WHERE i.status IN ['Active', 'Pending'] AND i.howEnded IN ['Ongoing', 'Unknown'] AND (i.endDate IS NULL OR i.endDate > today)
-WITH c, ng, ngExpired, keyPersons, count(i) AS guardianship
+  WHERE i.status IN ['Active', 'Pending'] AND i.howEnded IN ['Ongoing', 'Unknown'] AND (i.endDate IS NULL OR i.endDate >= today)
+WITH c, ng, ngExpired, keyPersons, kpEnded, kpEndedOn, count(i) AS guardianship
 OPTIONAL MATCH (c)--(wn)<-[:AUDIT_FOR]-(wa:AuditLog)
   WHERE wa.action = 'Inactivate' AND wa.targetLabel = 'NgAction' AND wn.status = 'Inactive'
-WITH c, ng, ngExpired, keyPersons, guardianship, count(DISTINCT wn) AS ngWithdrawn, max(wa.at) AS ngWithdrawnAt
+WITH c, ng, ngExpired, keyPersons, kpEnded, kpEndedOn, guardianship, count(DISTINCT wn) AS ngWithdrawn, max(wa.at) AS ngWithdrawnAt
 OPTIONAL MATCH (wp:Person)-[wr:RELATED_TO {kind: 'KeyPerson'}]->(c) WHERE wr.status = 'Inactive'
 OPTIONAL MATCH (wb:AuditLog)-[:AUDIT_FOR]->(wp) WHERE wb.action = 'Inactivate' AND wb.targetLabel = 'RELATED_TO'
-WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn, ngWithdrawnAt, max(wb.at) AS kpWithdrawnAt
+WITH c, ng, ngExpired, keyPersons, kpEnded, kpEndedOn, guardianship, ngWithdrawn, ngWithdrawnAt, max(wb.at) AS kpWithdrawnAt
 OPTIONAL MATCH (wi:Involvement {kind: 'Guardianship'})-[:CONCERNS]->(c) WHERE wi.status = 'Inactive'
 OPTIONAL MATCH (wc:AuditLog)-[:AUDIT_FOR]->(wi) WHERE wc.action = 'Inactivate'
-WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn, ngWithdrawnAt, kpWithdrawnAt, max(wc.at) AS gdWithdrawnAt
+WITH c, ng, ngExpired, keyPersons, kpEnded, kpEndedOn, guardianship, ngWithdrawn, ngWithdrawnAt, kpWithdrawnAt, max(wc.at) AS gdWithdrawnAt
 OPTIONAL MATCH (v:Review)-[:ABOUT]->(c) WHERE v.status = 'Active'
-WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn, ngWithdrawnAt, kpWithdrawnAt, gdWithdrawnAt,
+WITH c, ng, ngExpired, keyPersons, kpEnded, kpEndedOn, guardianship, ngWithdrawn, ngWithdrawnAt, kpWithdrawnAt, gdWithdrawnAt,
      max(CASE WHEN v.domain = 'NgAction' THEN v.reviewedAt END) AS ngReviewedAt,
      max(CASE WHEN v.domain = 'KeyPerson' THEN v.reviewedAt END) AS kpReviewedAt,
      max(CASE WHEN v.domain = 'Guardianship' THEN v.reviewedAt END) AS gdReviewedAt
-WITH c, ng, ngExpired, keyPersons, guardianship, ngWithdrawn,
+WITH c, ng, ngExpired, keyPersons, kpEnded, kpEndedOn, guardianship, ngWithdrawn,
      ngReviewedAt IS NOT NULL AND (ngWithdrawnAt IS NULL OR ngReviewedAt > ngWithdrawnAt) AS ngConfirmed,
-     kpReviewedAt IS NOT NULL AND (kpWithdrawnAt IS NULL OR kpReviewedAt > kpWithdrawnAt) AS kpConfirmed,
+     kpReviewedAt IS NOT NULL AND (kpWithdrawnAt IS NULL OR kpReviewedAt > kpWithdrawnAt)
+       AND CASE WHEN kpReviewedAt IS NULL OR kpEndedOn IS NULL THEN true
+                ELSE date({date: datetime({datetime: kpReviewedAt, timezone: 'Asia/Tokyo'})}) > kpEndedOn END AS kpConfirmed,
      gdReviewedAt IS NOT NULL AND (gdWithdrawnAt IS NULL OR gdReviewedAt > gdWithdrawnAt) AS gdConfirmed
 WHERE (ng = 0 AND (ngExpired > 0 OR NOT ngConfirmed)) OR (keyPersons = 0 AND NOT kpConfirmed)
    OR (guardianship = 0 AND NOT gdConfirmed)
-RETURN c.displayCode AS code, ng, ngExpired, ngWithdrawn, keyPersons, guardianship, ngConfirmed, kpConfirmed, gdConfirmed
+RETURN c.displayCode AS code, ng, ngExpired, ngWithdrawn, keyPersons, kpEnded, guardianship, ngConfirmed, kpConfirmed, gdConfirmed
 ORDER BY code
 ```
 
 **取り消し**（SEMANTICS SEM-WDR-01）：`ngWithdrawn` は取り消した禁忌（そもそも事実でなかったと職員が承認したもの）の数。取り消したものの中身は出さない。`ngConfirmed`・`kpConfirmed`・`gdConfirmed` は、その領域で「確認済み」と言えるか。取り消しより後の確認（`reviewedAt` が最後の取り消しの時刻より後）だけを数え、同じ時刻や前の確認は数えない。取り消された確認の記録も数えない。有効 0 件で取り消しがあり、後の確認が無い本人は「未確認（取り消した禁忌が n 件）」と書く。
 
+**終わったキーパーソン**（正典 v0.18。SEMANTICS SEM-HND-01）：`kpEnded` は、終わったキーパーソン（`until` が昨日以前）の数。確認の後に終わった人がいて、今のキーパーソンが 0 人の本人は、確認の記録があっても返る（`kpConfirmed` が偽）。「未確認（終わった人が n 人）」と書く。最後の終わりの日より後の日の確認だけを数え、同じ日の確認は数えない。
+
 `ng` は有効な禁忌だけの数で、失効した禁忌（`ngExpired`）は数えない（終わりの日 `validTo` の翌日から失効。当日までは有効。SEMANTICS SEM-EXP-01）。**有効 0 件で失効した禁忌だけがある本人は、確認があっても必ず返る。** 確認（`Review`）が失効より前のものかもしれないので、`neo4j-support-db` の照会 9 で確認の日を見て、失効の後の確認が無ければ「未確認（有効 0 件・失効 … 件）」と書く。後の確認があれば「確認済み（0 件）」でよい。
 
-報告では「禁忌は未確認」のように書く。「禁忌なし」と書かない。キーパーソンと後見は、今のものだけを数える（「今日」は日本の日付）。終了予定（先の日付の `until`・`endDate`）があるものは今のものに数え、終わった後見（終わり方が終了、または `endDate` が今日以前）は数えない。終わった後見しか無い本人は「後見は未確認」に出る。
+報告では「禁忌は未確認」のように書く。「禁忌なし」と書かない。キーパーソンと後見は、今のものだけを数える（「今日」は日本の日付）。終了予定（今日か先の日付の `until`・`endDate`。その日までは続く）があるものは今のものに数え、終わった後見（終わり方が終了、または `endDate` が昨日以前）は数えない。終わった後見しか無い本人は「後見は未確認」に出る。
 
 ### 3. たまった未確定
 
@@ -156,12 +162,19 @@ ORDER BY code
 
 ```cypher
 MATCH (p:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c:Client)
-WHERE rt.status = 'Active' AND (rt.until IS NULL OR rt.until > date({timezone: 'Asia/Tokyo'}))
-WITH c, rt.rank AS rank, count(*) AS n
+WHERE rt.status = 'Active' AND (rt.until IS NULL OR rt.until >= date({timezone: 'Asia/Tokyo'}))
+OPTIONAL MATCH (:Person)-[ot:RELATED_TO {kind: 'KeyPerson'}]->(c)
+  WHERE ot <> rt AND ot.rank = rt.rank AND ot.status = 'Active' AND (ot.until IS NULL OR ot.until >= date({timezone: 'Asia/Tokyo'}))
+    AND (rt.until IS NULL OR ot.since IS NULL OR ot.since <= rt.until)
+    AND (ot.until IS NULL OR rt.since IS NULL OR rt.since <= ot.until)
+WITH c, rt.rank AS rank, rt, count(ot) AS clashes
+WITH c, rank, sum(CASE WHEN rank IS NULL OR clashes > 0 THEN 1 ELSE 0 END) AS n
 WHERE rank IS NULL OR n > 1
 RETURN c.displayCode AS code, rank, n
 ORDER BY code
 ```
+
+`rank` が空の行は、順位の欠け（`n` はその本数）。ほかの行は、同じ順位で**期間が重なる**キーパーソン（`n` は重なっている本数）。期間は、始まりの日（`since`。空なら初めから）から終わりの日（`until`。空なら終わりなし。その日を含む）まで。交代で、前の人の終わりの日の翌日から次の人が始まるときは、どちらも有効で同じ順位でも、重なりに数えない（正典 v0.18。SEMANTICS SEM-HND-01）。
 
 ### 8. 列挙値の外れ
 

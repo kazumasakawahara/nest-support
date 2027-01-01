@@ -224,11 +224,16 @@ RETURN coalesce(s.ngActionId, s.carePreferenceId) AS subject, p.changeProposalId
 W_PENDING = """MATCH (p:ChangeProposal {status: 'Pending'})-[:TARGETS]->(t:%s {%s: $id})
 WHERE p.changeProposalId <> $change
 RETURN p.changeProposalId AS id, p.kind AS kind ORDER BY id"""
+# 続柄と関わりは、状態だけで数えない（2027-01-02 河原さん。台帳 G-176。正典 v0.18）：終えた続柄は有効のまま、終わりの日（until）を持つ。
+# 終わりの日までは続き、翌日から終了。「今日」は日本の日付。後見は、終わり方が終了のものも数えない（スキルの数え方と同じ）
 W_COUNTS = """MATCH (c:Client {clientId: $client})
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 RETURN COUNT { (c)-[:MUST_AVOID]->(:NgAction {status: 'Active'}) } AS NgAction,
        COUNT { (c)-[:REQUIRES]->(:CarePreference {status: 'Active'}) } AS CarePreference,
-       COUNT { (:Person)-[:RELATED_TO {kind: 'KeyPerson', status: 'Active'}]->(c) } AS KeyPerson,
-       COUNT { (:Involvement {kind: 'Guardianship', status: 'Active'})-[:CONCERNS]->(c) } AS Guardianship,
+       COUNT { (:Person)-[r:RELATED_TO {kind: 'KeyPerson', status: 'Active'}]->(c)
+               WHERE r.until IS NULL OR r.until >= today } AS KeyPerson,
+       COUNT { (i:Involvement {kind: 'Guardianship', status: 'Active'})-[:CONCERNS]->(c)
+               WHERE i.howEnded IN ['Ongoing', 'Unknown'] AND (i.endDate IS NULL OR i.endDate >= today) } AS Guardianship,
        COUNT { (c)-[:HAS_CERTIFICATE]->(:Certificate {status: 'Active'}) } AS Certificate,
        COUNT { (:CareRole {status: 'Active'})-[:ROLE_FOR]->(c) } AS CareRole"""
 W_REVIEW_COUNTS = """MATCH (v:Review {status: 'Active'})-[:ABOUT]->(:Client {clientId: $client})
@@ -529,7 +534,7 @@ def _check(tx, action, actor, label, key, target_id):
 
 
 def evidence_state(tx, label, key, target_id):
-    """根拠の記録の状態。返り値 (種類, 記録の ID の並び)。種類は pending（未確定がある）・rejected（有効なものが無く、すべて差し戻し済みか取り消し済み）・None（承認を止めない）。
+    """根拠の記録の状態。返り値は、いつも三つ（種類, 記録の ID の並び, 呼び名。2027-01-02 河原さん。台帳 G-176）。種類は pending（未確定がある）・rejected（有効なものが無く、すべて差し戻し済みか取り消し済み）・None（承認を止めない）。
     三つ目は、rejected のときの呼び名（取り消し済み・差し戻し済み・どちらか分からない）。
     承認の窓（L-エ。2027-01-01 河原さん。台帳 G-163）が、窓を出す前に同じ点検をするのに使う。読むだけ。"""
     rows = list(tx.run(EVIDENCE % (label, key), id=target_id))
@@ -537,7 +542,7 @@ def evidence_state(tx, label, key, target_id):
         rows = list(tx.run(RELATION_EVIDENCE, id=target_id))
     pending = [r["id"] for r in rows if r["status"] == "Pending"]
     if pending:
-        return "pending", pending
+        return "pending", pending, None
     if rows and not any(r["status"] == "Active" for r in rows):
         words = {gone_word(_ended(r)) for r in rows}
         return "rejected", [r["id"] for r in rows], (words.pop() if len(words) == 1 else GONE_EITHER)
@@ -564,8 +569,8 @@ def gone_word(ended):
 def _evidence_errors(tx, label, key, target_id):
     """承認の前に、根拠の記録の状態を確かめる。根拠の無い対象（記録・人など）は確かめることが無い。"""
     state = evidence_state(tx, label, key, target_id)
-    kind, found = state[:2]
-    word = (state[2] if len(state) > 2 else None) or GONE_EITHER
+    kind, found, word = state
+    word = word or GONE_EITHER
     if kind == "pending":
         return ["%s %s の根拠の記録が未確定（%s）。先に根拠の記録を一件ずつ承認してから、この対象を承認する"
                 "（根拠が未確定のまま有効にしない。正典 §7）" % (label, target_id, "・".join(found))]

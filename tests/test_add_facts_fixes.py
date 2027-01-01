@@ -66,8 +66,8 @@ def test_the_window_says_that_the_risk_level_goes_down_and_how_to_keep_the_prese
     text = _window([{"kind": "risk", "id": NGA_OLD, "status": status, "riskLevel": "LifeThreatening", "newRiskLevel": "Discomfort",
                      "lower": True}])
     assert "  危険度が下がる：生命に関わる → 不快・ストレス（同じ記録を根拠に、同じ禁忌が%s：%s）" % (word, NGA_OLD) in text
-    assert "  今の危険度が正しければ、この案を差し戻す" in text
-    assert "古いほうを取り消す" not in text and "古いほうを差し戻す" not in text
+    assert "  今の危険度（生命に関わる：%s）が正しければ、この案を差し戻す" % NGA_OLD in text  # 対象の ID と危険度（台帳 G-176）
+    assert "を取り消す（" not in text and "を差し戻す（" not in text
     assert "LifeThreatening" not in text and "Discomfort" not in text
 
 
@@ -75,10 +75,10 @@ def test_the_window_tells_to_reject_a_pending_older_one_and_to_withdraw_an_activ
     def lines(status):
         return _window([{"kind": "risk", "id": NGA_OLD, "status": status, "riskLevel": "Discomfort", "newRiskLevel": "LifeThreatening",
                          "lower": False}])
-    assert "  承認した後に、古いほうを取り消す（先に取り消すと、その間、緊急時に出ない）" in lines("Active")
+    assert "  承認した後に、軽いほう（不快・ストレス：%s）を取り消す（先に取り消すと、その間、緊急時に出ない）" % NGA_OLD in lines("Active")
     pending = lines("Pending")
-    assert "  承認した後に、古いほうを差し戻す（未確定のものは、取り消しでなく差し戻しで扱う）" in pending
-    assert "古いほうを取り消す" not in pending
+    assert "  承認した後に、軽いほう（不快・ストレス：%s）を差し戻す（未確定のものは、取り消しでなく差し戻しで扱う）" % NGA_OLD in pending
+    assert "を取り消す（" not in pending
 
 
 def test_the_reply_names_the_older_one_with_its_status_and_the_way_of_the_change():

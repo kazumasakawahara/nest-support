@@ -1,6 +1,6 @@
-# nest-support スキーマ正典 — v0.17
+# nest-support スキーマ正典 — v0.18
 
-- 状態：v0.17（2027-01-01。取り消し。列挙 `changeKind` に `Withdraw` を足し、`TARGETS` の終点に `Record`・`ChangeProposal` を足した。新しいラベル・項目は無い。台帳 G-170。読み方と決まりは SEMANTICS SEM-WDR-01）。一つ前は v0.16（2027-01-01。変更の案 `ChangeProposal`（ID の頭 `CHP`）、関係 `TARGETS`、列挙 `changeKind`（値は `Expire` だけ）を足し、`ABOUT`・`EVIDENCED_BY` の始点に `ChangeProposal` を足した。台帳 G-167。読み方と決まりは SEMANTICS SEM-EXP-01）。その前は v0.15（2026-12-31。書面の提供元の線 `PROVIDED_BY` に、任意の項目 `nameInDocument`（原文に書かれた提供元の名前）と `searchedName`（職員が受付の窓に打って候補を引いた呼び名）を足した（台帳 G-155・G-156。意味と決まりは SEMANTICS SEM-REC-07）。v0.14（2026-11-12）で、AI 由来の新しい人と一緒に入る続柄 `RELATED_TO` を未確定で入れ、人の承認・却下で一緒に変える決まりを §7 に、同じ依頼の記録を根拠に指す決まりを §4.3 に書いた（台帳 G-102）。v0.13 で支援の記録 `SupportLog` に接触の種類 `contactKind` を足した（確認点 L-0。台帳 G-95）。v0.12 で監査ログに差し戻しの理由 `reason` を足した（台帳 G-91）。v0.11 で廃棄のための保存の判断 `RetentionDecision`・`DECIDES_ON`・`retentionDecision`、監査ログの `Purge` と件数の項目を、tsunagu-net の正典 v0.29〜v0.30 と同じ名前で足した（止まる点 F-1。台帳 G-74）。v0.10 で推奨ケア → 特性のリレーションを `ADDRESSES` から `RESPONDS_TO` に改めた（台帳 G-64）。v0.9 で取り込みの案から禁忌・推奨ケアの候補を作る形を §6 に書いた（台帳 G-63）。v0.8 で任意後見・任意代理を tsunagu-net の正典 v0.31（SEMANTICS v0.32 の BRS-49）に合わせた（§4.5、台帳 G-62）。v0.7 で関わりを本人以外の人にも向けられるようにした（§4.3、台帳 G-60）。v0.6 で関わりの種類の定義と推定の根拠を足した（§4.5、台帳 G-40・G-57）。それより前は 止まる点 2 の河原さんの判断（§9）と、その後の G-38〜G-41・G-43・G-44 の判断（§9 の 10〜13）を反映した）
+- 状態：v0.18（2027-01-02。交代。列挙 `changeKind` に `Handover` を足し、交代の案の中身（`payload`）を決めた。終えた続柄の状態は変えない（`until` だけを書く）。終わりの日の数え方をそろえた（その日までは続き、翌日から終了）。新しいラベル・関係・項目は無い。台帳 G-175・G-176。読み方と決まりは SEMANTICS SEM-HND-01）。一つ前は v0.17（2027-01-01。取り消し。列挙 `changeKind` に `Withdraw` を足し、`TARGETS` の終点に `Record`・`ChangeProposal` を足した。新しいラベル・項目は無い。台帳 G-170。読み方と決まりは SEMANTICS SEM-WDR-01）。一つ前は v0.16（2027-01-01。変更の案 `ChangeProposal`（ID の頭 `CHP`）、関係 `TARGETS`、列挙 `changeKind`（値は `Expire` だけ）を足し、`ABOUT`・`EVIDENCED_BY` の始点に `ChangeProposal` を足した。台帳 G-167。読み方と決まりは SEMANTICS SEM-EXP-01）。その前は v0.15（2026-12-31。書面の提供元の線 `PROVIDED_BY` に、任意の項目 `nameInDocument`（原文に書かれた提供元の名前）と `searchedName`（職員が受付の窓に打って候補を引いた呼び名）を足した（台帳 G-155・G-156。意味と決まりは SEMANTICS SEM-REC-07）。v0.14（2026-11-12）で、AI 由来の新しい人と一緒に入る続柄 `RELATED_TO` を未確定で入れ、人の承認・却下で一緒に変える決まりを §7 に、同じ依頼の記録を根拠に指す決まりを §4.3 に書いた（台帳 G-102）。v0.13 で支援の記録 `SupportLog` に接触の種類 `contactKind` を足した（確認点 L-0。台帳 G-95）。v0.12 で監査ログに差し戻しの理由 `reason` を足した（台帳 G-91）。v0.11 で廃棄のための保存の判断 `RetentionDecision`・`DECIDES_ON`・`retentionDecision`、監査ログの `Purge` と件数の項目を、tsunagu-net の正典 v0.29〜v0.30 と同じ名前で足した（止まる点 F-1。台帳 G-74）。v0.10 で推奨ケア → 特性のリレーションを `ADDRESSES` から `RESPONDS_TO` に改めた（台帳 G-64）。v0.9 で取り込みの案から禁忌・推奨ケアの候補を作る形を §6 に書いた（台帳 G-63）。v0.8 で任意後見・任意代理を tsunagu-net の正典 v0.31（SEMANTICS v0.32 の BRS-49）に合わせた（§4.5、台帳 G-62）。v0.7 で関わりを本人以外の人にも向けられるようにした（§4.3、台帳 G-60）。v0.6 で関わりの種類の定義と推定の根拠を足した（§4.5、台帳 G-40・G-57）。それより前は 止まる点 2 の河原さんの判断（§9）と、その後の G-38〜G-41・G-43・G-44 の判断（§9 の 10〜13）を反映した）
 - 根拠：ADR-001（承認 2026-11-05。D1〜D11。D3 は 2026-11-05 に 2 回改めた）、約束 v1.1（`~/Dev-Work/tsunagu-net/docs/contracts/nest-support-shared.md`。2026-11-05 改め。v1 は 2026-11-04 確定）
 - 扱う範囲：個人の側の DB の、ラベル・リレーション・プロパティ・列挙値の**名前と構造**、ID の形、制約。資源の側は tsunagu-net の正典を参照するだけ
 - 扱わない範囲：業務上の意味・運用の規則・列挙値の日本語の表示名（nest-support の意味の文書 `docs/SEMANTICS.md` に置く。まだ無い。ADR D1）。機械が読む JSON は N-07 で §11 に置き、この表と一致させる（N-08 の乖離の検査）
@@ -166,7 +166,7 @@
 - `RELATED_TO` の向きは「始点の人が、本人の〈kind〉である」。例：`(母)-[:RELATED_TO {kind: Parent}]->(本人)`。同じ人が家族でキーパーソンでもあるときは、`kind` ごとに一本ずつ張る（同じ `Person` のまま。D8）
 - `RELATED_TO` は関係そのものが事実なので、確度（`certainty`。作った後は変えない）と根拠の記録の ID の一覧（`evidenceRecordIds`）を関係に持つ。確かめ直したら、新しい `Record` の ID を一覧に足す。一覧から消さない（関係に関係をつなげないため。§9 の 6）
 - 同じ依頼の中の記録を根拠にするときは、依頼の `evidenceRecordIds` に記録の名札（ref）を書き、ゲートが書くときに発番した ID に置き換える
-- 交代・終わりは張り替えない。終わった関係・関わりに `until`・`endDate` と `Inactive` を書き、新しく作る（前の正典 §7.10 の考え方を残す）
+- 交代・終わりは張り替えない。終わった関係に `until` を書き（状態は変えない。`Active` のまま。v0.18。台帳 G-176）、新しく作る（前の正典 §7.10 の考え方を残す）。終わった関わりは、終わり方（`howEnded`）か `endDate` で表す。読むときは、終わりの日で終了を決める：`until`・`endDate` の日までは続き、翌日から終了（「今日」は日本の日付。禁忌・推奨ケアの `validTo` と同じ数え方。`RELATED_TO.until`・`Involvement.endDate`・`PERFORMS.until`・`PublicAssistance.endDate`。住まい `Residence.until` は変えない）。状態が `Inactive` の続柄は、差し戻したか取り消したもの
 - `EVIDENCED_BY.linkedBy` は `Gate`（取り込みで新しい事実と一緒に作った）か `Human`（人が既にある事実に結んだ）。既にある事実に結ぶのは人だけ（D5）
 - 資源 DB に無い個人の主治医は `Person` と `RELATED_TO {kind: PrimaryDoctor}`。医療機関は `(Organization)-[:HAS_INVOLVEMENT]->(Involvement {kind: Medical})`。医師をその関わりにつなぐときは `(Person)-[:HAS_INVOLVEMENT]->`
 - `PROVIDED_BY.nameInDocument` は、書面に書かれた提供元の名前（受付が、原文にあることを確かめた文字のまま）。`PROVIDED_BY.searchedName` は、原文の名前では候補を示せず、職員が受付の窓に打った呼び名で候補を引いたときの、その呼び名。どちらも任意で、書くのは受付だけ。作った後は変えない。項目の無い線（v0.15 より前に入ったもの）は、そのまま読む。照会口では返さない（SEMANTICS SEM-REC-07。v0.15）
@@ -207,7 +207,7 @@
 | `certificateType` | `IntellectualDisabilityHandbook`, `PhysicalDisabilityHandbook`, `MentalDisabilityHandbook`, `DisabilityServiceRecipientCertificate`, `ChildDayServiceRecipientCertificate`, `SupportiveMedicalCareCertificate`, `Other` |
 | `publicAssistanceType` | `PublicAssistance`, `DisabilityBasicPension`, `DisabilityEmployeesPension`, `SpecialDisabilityAllowance`, `SpecialChildRearingAllowance`, `Other` |
 | `inferenceBasis`（nest-support だけ） | `ResidenceAreaAtTheTime`, `CurrentResidenceArea` |
-| `changeKind`（nest-support だけ。v0.16） | `Expire`, `Withdraw`（v0.17） |
+| `changeKind`（nest-support だけ。v0.16） | `Expire`, `Withdraw`（v0.17）, `Handover`（v0.18） |
 
 - `clientRelationKind` は tsunagu-net の `relatedKind`（親族の 8 つ）をそのまま頭に置き、親族でない関係を足した。名前を分けたのは、同じ名前の列挙値の中身が二つの DB で違わないようにするため
 - `involvementKind` の nest-support だけの 2 つ（2026-11-05 河原さん。台帳 G-40）：
@@ -226,7 +226,7 @@
 - `inferenceBasis`（推定の根拠。2026-11-05 河原さん。台帳 G-57）：機関を推定した関わり（`certainty: Inference`）にだけ持つ。住所そのものと区のコードは持たない。値はゲートが推定の結果から付け、案には書かせない。作った後は変えない
   - `ResidenceAreaAtTheTime`：言及の当時の住所の区から推定した
   - `CurrentResidenceArea`：今の住所の区から推定した（当時の住所が記録に無い、または言及の時期が分からない）
-- `changeKind`（変更の案の種類。2027-01-01 河原さん。台帳 G-167）：v0.16 の値は `Expire`（失効。前は事実だったが、今は当てはまらない）だけ。v0.17 で `Withdraw`（取り消し。そもそも事実でなかった。台帳 G-170）を足した。交代（`Handover`）は v0.18 で、当てる処理を作るときに足す（使わない値を置かない）。記録の種類（`auditAction`）に `Expire`・`Withdraw` は足さない。承認して当てたときの記録は、変更の案の `Approve` 一件。取り消しで外したものには、`Inactivate` を一件ずつ足す
+- `changeKind`（変更の案の種類。2027-01-01 河原さん。台帳 G-167）：v0.16 の値は `Expire`（失効。前は事実だったが、今は当てはまらない）だけ。v0.17 で `Withdraw`（取り消し。そもそも事実でなかった。台帳 G-170）を足した。交代（`Handover`）は v0.18 で足した（台帳 G-176。当てる処理ができるまで、ゲートは交代の案を止める）。記録の種類（`auditAction`）に `Expire`・`Withdraw` は足さない。承認して当てたときの記録は、変更の案の `Approve` 一件。取り消しで外したものには、`Inactivate` を一件ずつ足す。`Inactivate` は、取り消しだけが使う（交代で終えた続柄には書かない。状態を変えないため。v0.18）
 - `certificateType`・`publicAssistanceType` の値は制度の名前から付けた英語で固定する（2026-11-05 河原さん。台帳 G-39）。日本語の表示名と根拠の条番号は `docs/SEMANTICS.md`（N-27）で持ち、この正典には書かない。条番号は e-Gov で照合するまで SEMANTICS の側に【未照合】を付ける
 
 ## 5. 資源の側
@@ -264,6 +264,7 @@
 - 却下は `status: Inactive` と `AuditLog`（`action: Reject`）。消さない
 - 変更の案（`ChangeProposal`。v0.16）の承認は、同じトランザクションで対象に当てる：`Expire` なら、対象（有効な禁忌・推奨ケア）の `validTo` に `payload` の日付を書く。対象の `status` は変えない（失効しても `Active` のまま）。`AuditLog` は変更の案の `Approve` 一件だけ（何を当てたかは変更の案を読めば分かる）。書く直前に、対象が今も有効で、その本人のもので、終わりの日が承認の窓を出した時と同じであることを確かめ、違えば何も書かない。却下では対象は変わらない
 - 取り消しの案（`Withdraw`。v0.17。台帳 G-170。SEMANTICS SEM-WDR-01）の承認は、同じトランザクションで、対象と「一緒に外れるもの」の `status` を `Inactive` にする。一緒に外れるもの：取り消す記録だけを有効な根拠にする有効な事実、その記録だけを根拠にする有効な続柄（`RELATED_TO.status`。人は変えない）、その記録だけを `CONFIRMS` する有効な確認の記録（`Review`）、その記録だけでは出せなくなる承認済みの失効の案。未確定のものは変えない。承認済みの失効の案が外れたときは、対象の `validTo` を、残っている承認済みの失効の案のうち承認がいちばん新しいものの日付に決め直す（無ければ空）。対象ごと外れるときは決め直さない。承認には理由（`AuditLog.reason`。4〜200 字、一行）が要る。理由は、取り消しの案の `Approve` の記録一件にだけ書く。外したもの一つずつに `Inactivate` の記録を書く（続柄は `targetLabel` が `RELATED_TO`、`targetId` が人の ID）。書く直前に、外すものが承認の窓を出した時と同じであることを確かめ、違えば何も書かない。却下では何も変わらない
+- 交代の案（`Handover`。v0.18。2027-01-02 河原さん。台帳 G-175・G-176。SEMANTICS SEM-HND-01）：`TARGETS` は前の人（`Person`）を指し、本人への `ABOUT` と、根拠の記録への `EVIDENCED_BY`（一件以上）を持つ。`payload` に書けるのは `kind`（終える続柄の種類）・`rank`（その続柄の順位）・`until`（終わりの日）・`successorPersonId`（次の人。終わりだけの案では書かない）の四つだけ。終える続柄は、「その人・その本人・`kind`・`rank` が一致し、有効で、`until` が空」の一本。0 本・2 本以上なら止める（同じ人が、同じ本人に同じ種類の続柄を二本持つことがあるため、人と種類だけでは決まらない）。承認は、同じトランザクションで、前の人の続柄に `until` を書き（状態は変えない）、次の人の未確定の続柄を有効にする。`AuditLog` は変更の案の `Approve` 一件だけ
 - 禁忌・推奨ケアを作るときに `validTo` を書かない（v0.17）。ゲートが止める。終わりの日を書くのは、失効の案の承認だけ（前の終わりの日を、失効の案から決め直せるようにするため）。`validFrom` は今までどおり書ける
 
 ## 8. 前の正典（v3.5）とのつき合わせ
@@ -430,7 +431,7 @@
     "publicAssistanceType": ["PublicAssistance", "DisabilityBasicPension", "DisabilityEmployeesPension", "SpecialDisabilityAllowance", "SpecialChildRearingAllowance", "Other"],
     "inferenceBasis": ["ResidenceAreaAtTheTime", "CurrentResidenceArea"],
     "contactKind": ["Visit", "OfficeVisit", "Phone", "Accompaniment", "Meeting", "Correspondence"],
-    "changeKind": ["Expire", "Withdraw"]
+    "changeKind": ["Expire", "Withdraw", "Handover"]
   },
   "enumBindings": {
     "*.status": "status", "*.origin": "origin",
@@ -469,6 +470,7 @@
 
 ## 変更履歴
 
+- v0.18（2027-01-02）：河原さんの決定（台帳 G-175・G-176。計画 `docs/proposals/2027-01-02-handover-plan.md`）。交代。列挙 `changeKind` に `Handover`（§4.5）、交代の案の中身と終える続柄の決め方（§7）、終えた続柄の状態は変えず `until` だけを書く（§3.2 の後の決まり。前は「`Inactive` を書く」）、終わりの日の数え方（`until`・`endDate` の日までは続き、翌日から終了。前は、続柄・関わりは「今日以前なら終了」）。新しいラベル・関係・項目・制約は無い。当てる処理は次の段で作る（それまで、ゲートは交代の案を止める）
 - v0.17（2027-01-01）：河原さんの決定（台帳 G-162・G-169・G-170。計画 `docs/proposals/2027-01-01-withdraw-plan.md`）。取り消し。列挙 `changeKind` に `Withdraw`（§4.5）、関係 `TARGETS` の終点に `Record`・`ChangeProposal`（§4.3）。取り消しの案は `payload` が `{}`、根拠の線を結ばない（§4.2・§4.3）。承認で、対象と一緒に外れるもの（事実・続柄・`CONFIRMS` で結ばれた確認の記録・承認済みの失効の案）を `Inactive` にし、外したもの一つずつに `Inactivate` の記録、理由（`reason`）は取り消しの案の `Approve` の記録一件にだけ書く。失効の案が外れたら対象の `validTo` を決め直す。禁忌・推奨ケアを作るときの `validTo` はゲートが止める（§7）。ラベル・項目・記録の種類は足していない。読み方は SEMANTICS SEM-WDR-01。機械検証ブロックの version は 0.5 のまま
 - v0.16（2027-01-01）：河原さんの決定（台帳 G-160〜G-162・G-167。変更案 `docs/proposals/2026-12-31-canon-v016-change-proposal.md`、計画 `docs/proposals/2027-01-01-expire-plan.md`）。ノード `ChangeProposal`（接頭辞 `CHP`。§3・§4.2）、関係 `TARGETS`（§4.3）、`ABOUT`・`EVIDENCED_BY` の始点に `ChangeProposal`、列挙 `changeKind`（値は `Expire` だけ。§4.5）、承認で対象の `validTo` を同じトランザクションで書く決まり（§7）。`validTo` は v0.15 までに既にあり、項目は足していない。取り消し（`Withdraw`）は v0.17、交代（`Handover`）は v0.18 で足す（前の決定「v0.16 で値は三つ」は「三つを、作る順に一つずつ足す」と読み替えた）。失効の読み方は SEMANTICS SEM-EXP-01。機械検証ブロックの version は 0.5 のまま
 - v0.15（2026-12-31）：河原さんの決定（台帳 G-155・G-156。変更案 `docs/proposals/2026-12-31-l-canon-provider-name.md`）。関係 `PROVIDED_BY` に任意の項目 `nameInDocument`・`searchedName` を足した（作った後に変えない。§4.3、§10、JSON の `immutableByRelationship`）。ノード・列挙値・`Record` の項目は変えていない。書面の事実の情報源を `DocumentOnly` にそろえる決まりと、二つの項目を照会口で返さない決まりは SEMANTICS SEM-REC-07。機械検証ブロックの version は 0.5 のまま。`ChangeProposal` は v0.16 にずれる

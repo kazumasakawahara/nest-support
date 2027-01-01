@@ -188,7 +188,7 @@ def test_the_ng_action_never_leaves_the_emergency_list_while_its_risk_level_is_c
     seen.append(_shown_in_emergency(driver, setup, word))
     done, shown, _ = _window_approve(setup, new)
     assert shown.count("同じ記録を根拠に、危険度の違う同じ禁忌が有効：%s（今の危険度：不快・ストレス）" % old) == 1
-    assert shown.count("承認した後に、古いほうを取り消す") == 1
+    assert shown.count("  承認した後に、軽いほう（不快・ストレス：%s）を取り消す（" % old) == 1  # 対象の ID と危険度（台帳 G-176）
     assert done["older"] == [{"label": "NgAction", "id": old, "status": "Active", "riskChange": "Higher"}], done
     seen.append(_shown_in_emergency(driver, setup, word))
     _, gone, _ = _withdraw(setup, old)
@@ -362,8 +362,8 @@ def test_a_lighter_ng_action_is_shown_as_going_down_and_nobody_is_told_to_withdr
     assert _shown_in_emergency(driver, setup, word) == ["Discomfort/Pending", "LifeThreatening/Active"]
     done, shown, text2 = _window_approve(setup, light)
     assert shown.count("  危険度が下がる：生命に関わる → 不快・ストレス（同じ記録を根拠に、同じ禁忌が有効：%s）" % heavy) == 1
-    assert shown.count("  今の危険度が正しければ、この案を差し戻す") == 1
-    assert "古いほうを取り消す" not in shown and "古いほうを差し戻す" not in shown
+    assert shown.count("  今の危険度（生命に関わる：%s）が正しければ、この案を差し戻す" % heavy) == 1  # 対象の ID と危険度（台帳 G-176）
+    assert "）を取り消す（" not in shown and "）を差し戻す（" not in shown
     assert done["older"] == [{"label": "NgAction", "id": heavy, "status": "Active", "riskChange": "Lower"}], done
     assert "Claude から取り消しを勧めない" in done["next"] and text2.count(word) == 0
     assert _shown_in_emergency(driver, setup, word) == ["Discomfort/Active", "LifeThreatening/Active"], "重いほうは残っている"
@@ -379,7 +379,7 @@ def test_a_pending_older_ng_action_is_rejected_and_not_withdrawn(driver, setup):
     assert "古いほうを差し戻す" in note and "取り消" not in note
     done, shown, _ = _window_approve(setup, new)
     assert shown.count("同じ記録を根拠に、危険度の違う同じ禁忌が未確定：%s（今の危険度：不快・ストレス）" % old) == 1
-    assert shown.count("承認した後に、古いほうを差し戻す") == 1 and "古いほうを取り消す" not in shown
+    assert shown.count("  承認した後に、軽いほう（不快・ストレス：%s）を差し戻す（" % old) == 1 and "）を取り消す（" not in shown  # 台帳 G-176
     assert done["older"] == [{"label": "NgAction", "id": old, "status": "Pending", "riskChange": "Higher"}], done
     text, stopped = call("submit_proposal", {"code": setup["code"], "original": "",
                                              "proposal": {"documentKind": "OwnCaseRecord", "changes": [{"kind": "Withdraw", "targetId": old}]}})

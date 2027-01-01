@@ -432,6 +432,9 @@ def _check_change(ck, nodes, rels):
             ck.errors.append("ノード %s: 変更の案は、いつも未確定（Pending）で入り、人が承認して当てる。origin は AiExtracted だけ"
                              "（人が直接作ると、承認を通らずに有効になる）" % ref)
         label, target = p.get("targetLabel"), p.get("targetId")
+        if p.get("kind") == "Handover":  # 正典 v0.18 に値はあるが、当てる処理は次の段（二）で作る（2027-01-02 河原さん。台帳 G-176）
+            ck.errors.append("ノード %s: changeKind の Handover（交代）は、まだ受け付けない（当てる処理を作っていない）" % ref)
+            continue
         withdraw = p.get("kind") == "Withdraw"
         if withdraw and label not in WITHDRAW_TARGETS:
             ck.errors.append("ノード %s: 取り消しの案の targetLabel は NgAction（禁忌）・CarePreference（推奨ケア）・Record（記録）・"

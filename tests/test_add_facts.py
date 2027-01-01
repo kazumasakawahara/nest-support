@@ -615,7 +615,7 @@ def test_the_window_shows_what_was_withdrawn_or_rejected_before_with_the_reason(
 def test_the_window_shows_the_same_ng_action_with_another_risk_level(status, word, after):
     text = _window([{"kind": "risk", "id": NGA_OLD, "status": status, "riskLevel": "Panic"}])
     assert "  同じ記録を根拠に、危険度の違う同じ禁忌が%s：%s（今の危険度：パニックを招く）" % (word, NGA_OLD) in text
-    assert "  承認した後に、古いほうを%s" % after in text  # 未確定は差し戻す（台帳 G-174）
+    assert "  承認した後に、軽いほう（パニックを招く：%s）を%s" % (NGA_OLD, after) in text  # 未確定は差し戻す（台帳 G-174）。対象の ID と危険度（台帳 G-176）
     assert "Panic" not in text, "英語の値を出さない"
 
 

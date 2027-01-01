@@ -55,9 +55,9 @@ description: 「もし親が倒れたら」を考え、親が担っている役�
 |---|---|
 | `Continuing` | 続いている |
 | `ContinuingUntil` | 続いている（終了予定あり。`until` の日付を添える） |
-| `Ended` | 終了（`until` が今日以前。日付を添える） |
+| `Ended` | 終了（`until` が昨日以前。日付を添える） |
 | `EndedNoDate` | 終了（日付の記入なし）。続柄は無効（`Inactive`）で、終了日が書かれていない |
-| `InactiveFutureEnd` | 続柄は無効だが終了日は先の日付（要確認。`until` の日付を添える） |
+| `InactiveFutureEnd` | 続柄は無効だが終了日は今日か先の日付（要確認。`until` の日付を添える） |
 
 `rejectedParents` は、人も続柄も無効で終了日の無い親の続柄（却下とみられる）の件数。中身は出さず、「無効の親の続柄 … 件（却下とみられる）」と件数だけ書く。
 
@@ -78,7 +78,7 @@ description: 「もし親が倒れたら」を考え、親が担っている役�
 | `ContinuingUntil` | 数える | 担い手（終了予定あり。`until` の日付を添える） |
 | `RelationEnded` | 数えない | 担い手の続柄が終了（`PERFORMS` の終了日が未記入。要確認）。本人との続柄がすべて終了か無効 |
 | `NotStarted` | 数えない | 開始前（`since` の日付を添える） |
-| `Ended` | 数えない | 終了（`until` が今日以前） |
+| `Ended` | 数えない | 終了（`until` が昨日以前） |
 | `Invalid` | 数えない | 無効（却下か終了かは不明） |
 
 | `note` | 書き方 |
@@ -97,21 +97,21 @@ description: 「もし親が倒れたら」を考え、親が担っている役�
 | `NotStarted` | 要確認 | 開始前（続柄の `since` が明日以降。日付を添える） |
 | `NoRelation` | 要確認 | 本人との続柄の登録なし |
 | `SameAsPerformer` | 数えない | 今の担い手と同じ人（代わりから除いた） |
-| `RelationEnded` | 数えない | 以前の代わりは終了（続柄の `until` が今日以前） |
-| `RelationInactive` | 数えない | 続柄が無効（終了日の記入なし。`until` が先の日付なら、その日付を添えて要確認） |
+| `RelationEnded` | 数えない | 以前の代わりは終了（続柄の `until` が昨日以前） |
+| `RelationInactive` | 数えない | 続柄が無効（終了日の記入なし。`until` が今日か先の日付なら、その日付を添えて要確認） |
 | `Invalid` | 数えない | 無効（却下か終了かは不明） |
 
-`people[].plannedEnds` が空でなければ、「終了予定あり」とその日付を添える（続いている続柄の、先の日付の `until`）。
+`people[].plannedEnds` が空でなければ、「終了予定あり」とその日付を添える（続いている続柄の、今日か先の日付の `until`。その日までは続く）。
 
 代わりの関わり（照会 2 の `involvements[].state`）：
 
 | 値 | 判定での扱い | 書き方 |
 |---|---|---|
-| `Valid` | 有効 | 代わり（`endDate` が先の日付なら「終了予定あり」と添える） |
+| `Valid` | 有効 | 代わり（`endDate` が今日か先の日付なら「終了予定あり」と添える） |
 | `NotStarted` | 要確認 | 開始前（`startDate` が明日以降。日付を添える） |
 | `UnknownEnd` | 要確認 | 終わり方が未確認 |
 | `Pending` | 要確認 | 未確定 |
-| `Ended` | 数えない | 以前の代わりは終了（終わり方 `howEnded` か、`endDate` が今日以前） |
+| `Ended` | 数えない | 以前の代わりは終了（終わり方 `howEnded` か、`endDate` が昨日以前） |
 | `Invalid` | 数えない | 無効（却下か終了かは不明） |
 
 代わりなしの役割には、`endedSubstitutes`（終了と分かる代わりの数）が 1 以上なら「以前の代わりは終了」、`invalidSubstitutes` が 1 以上なら「無効の代わりあり（却下か終了かは不明）」、`sameAsPerformer` が 1 以上なら「今の担い手と同じ人が代わりに登録されている」と添える。
@@ -128,7 +128,7 @@ WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (parent:Person)-[rt:RELATED_TO {kind: 'Parent'}]->(c)
 WITH c, parent, rt,
      CASE WHEN parent IS NULL THEN null
-          WHEN rt.until IS NOT NULL AND rt.until <= today THEN 'Ended'
+          WHEN rt.until IS NOT NULL AND rt.until < today THEN 'Ended'
           WHEN rt.status = 'Inactive' AND parent.status = 'Inactive' AND rt.until IS NULL THEN 'Rejected'
           WHEN rt.status = 'Inactive' AND rt.until IS NOT NULL THEN 'InactiveFutureEnd'
           WHEN rt.status = 'Inactive' THEN 'EndedNoDate'
@@ -160,11 +160,11 @@ WITH r, c, today, doer, pf,
      collect(CASE WHEN dr IS NULL THEN null
                   ELSE {kind: dr.kind, status: dr.status, since: dr.since, until: dr.until} END) AS drelations,
      count(dr) AS drels,
-     sum(CASE WHEN dr.status IN ['Active', 'Pending'] AND (dr.until IS NULL OR dr.until > today) THEN 1 ELSE 0 END) AS dlive,
-     sum(CASE WHEN dr.kind = 'Parent' AND (dr.status = 'Inactive' OR dr.until <= today) THEN 1 ELSE 0 END) AS dgoneParents
+     sum(CASE WHEN dr.status IN ['Active', 'Pending'] AND (dr.until IS NULL OR dr.until >= today) THEN 1 ELSE 0 END) AS dlive,
+     sum(CASE WHEN dr.kind = 'Parent' AND (dr.status = 'Inactive' OR dr.until < today) THEN 1 ELSE 0 END) AS dgoneParents
 WITH r, c, today, doer, pf, drelations,
      CASE WHEN doer IS NULL THEN null
-          WHEN pf.until IS NOT NULL AND pf.until <= today THEN 'Ended'
+          WHEN pf.until IS NOT NULL AND pf.until < today THEN 'Ended'
           WHEN doer.status = 'Inactive' THEN 'Invalid'
           WHEN pf.since IS NOT NULL AND pf.since > today THEN 'NotStarted'
           WHEN drels > 0 AND dlive = 0 THEN 'RelationEnded'
@@ -192,18 +192,18 @@ OPTIONAL MATCH (p)-[rt:RELATED_TO]->(c)
 WITH r, c, today, performers, currentIds, performerState, p,
      collect(CASE WHEN rt IS NULL THEN null
                   ELSE {kind: rt.kind, status: rt.status, since: rt.since, until: rt.until} END) AS relations,
-     collect(CASE WHEN rt.status IN ['Active', 'Pending'] AND rt.until > today THEN rt.until END) AS plannedEnds,
+     collect(CASE WHEN rt.status IN ['Active', 'Pending'] AND rt.until >= today THEN rt.until END) AS plannedEnds,
      count(rt) AS rels,
-     sum(CASE WHEN rt.until IS NOT NULL AND rt.until <= today THEN 1 ELSE 0 END) AS endedRels,
-     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until > today) AND (rt.since IS NULL OR rt.since <= today)
+     sum(CASE WHEN rt.until IS NOT NULL AND rt.until < today THEN 1 ELSE 0 END) AS endedRels,
+     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until >= today) AND (rt.since IS NULL OR rt.since <= today)
               THEN 1 ELSE 0 END) AS activeRels,
-     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until > today) AND (rt.since IS NULL OR rt.since <= today)
+     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until >= today) AND (rt.since IS NULL OR rt.since <= today)
               THEN 1 ELSE 0 END) AS pendingRels,
-     sum(CASE WHEN rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today) AND rt.since > today
+     sum(CASE WHEN rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until >= today) AND rt.since > today
               THEN 1 ELSE 0 END) AS futureRels,
-     sum(CASE WHEN rt.kind = 'Parent' AND rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until > today)
+     sum(CASE WHEN rt.kind = 'Parent' AND rt.status IN ['Active', 'Pending'] AND (rt.until IS NULL OR rt.until >= today)
               THEN 1 ELSE 0 END) AS parentRels,
-     sum(CASE WHEN rt.kind = 'Parent' AND (rt.status = 'Inactive' OR rt.until <= today) THEN 1 ELSE 0 END) AS goneParentRels
+     sum(CASE WHEN rt.kind = 'Parent' AND (rt.status = 'Inactive' OR rt.until < today) THEN 1 ELSE 0 END) AS goneParentRels
 WITH r, c, today, performers, performerState, p, relations, plannedEnds,
      CASE WHEN p IS NULL THEN null
           WHEN p.personId IN currentIds THEN 'SameAsPerformer'
@@ -233,7 +233,7 @@ WITH r, today, performers, performerState, people, validPeople, checkPeople, end
 WITH r, performers, performerState, people, validPeople, checkPeople, endedPeople, invalidPeople, samePeople, i, orgIds,
      CASE WHEN i IS NULL THEN null
           WHEN i.howEnded IN ['Lapsed', 'DeclinedByPerson', 'EndedByAgency', 'Transitioned']
-               OR (i.endDate IS NOT NULL AND i.endDate <= today) THEN 'Ended'
+               OR (i.endDate IS NOT NULL AND i.endDate < today) THEN 'Ended'
           WHEN i.status = 'Inactive' THEN 'Invalid'
           WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
           WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'

@@ -72,15 +72,15 @@ WITH c, today, history, wishes, ngActions, carePreferences, sum(CASE WHEN cd.sta
 WITH c, today, history, wishes, ngActions, carePreferences, {active: cdA, pending: cdP} AS conditions
 OPTIONAL MATCH (:Person)-[rt:RELATED_TO {kind: 'KeyPerson'}]->(c) WHERE rt.status IN ['Active', 'Pending']
 WITH c, today, history, wishes, ngActions, carePreferences, conditions,
-     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtA,
-     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtP,
-     sum(CASE WHEN rt.until <= today THEN 1 ELSE 0 END) AS rtE
+     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until >= today) THEN 1 ELSE 0 END) AS rtA,
+     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until >= today) THEN 1 ELSE 0 END) AS rtP,
+     sum(CASE WHEN rt.until < today THEN 1 ELSE 0 END) AS rtE
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, {active: rtA, pending: rtP, ended: rtE} AS keyPersons
 OPTIONAL MATCH (:Person)-[rt:RELATED_TO {kind: 'PrimaryDoctor'}]->(c) WHERE rt.status IN ['Active', 'Pending']
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons,
-     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtA,
-     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until > today) THEN 1 ELSE 0 END) AS rtP,
-     sum(CASE WHEN rt.until <= today THEN 1 ELSE 0 END) AS rtE
+     sum(CASE WHEN rt.status = 'Active' AND (rt.until IS NULL OR rt.until >= today) THEN 1 ELSE 0 END) AS rtA,
+     sum(CASE WHEN rt.status = 'Pending' AND (rt.until IS NULL OR rt.until >= today) THEN 1 ELSE 0 END) AS rtP,
+     sum(CASE WHEN rt.until < today THEN 1 ELSE 0 END) AS rtE
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, {active: rtA, pending: rtP, ended: rtE} AS primaryDoctors
 OPTIONAL MATCH (c)-[:HAS_CERTIFICATE]->(ct:Certificate) WHERE ct.status IN ['Active', 'Pending']
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, ct.type AS ctType, sum(CASE WHEN ct.status = 'Active' THEN 1 ELSE 0 END) AS ctA, sum(CASE WHEN ct.status = 'Pending' THEN 1 ELSE 0 END) AS ctP
@@ -91,16 +91,16 @@ WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPerso
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, {active: rA, pending: rP} AS careRoles
 OPTIONAL MATCH (c)-[:RECEIVES]->(pa:PublicAssistance) WHERE pa.status IN ['Active', 'Pending']
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, pa.type AS paType,
-     sum(CASE WHEN pa.status = 'Active' AND (pa.endDate IS NULL OR pa.endDate > today) THEN 1 ELSE 0 END) AS paA,
-     sum(CASE WHEN pa.status = 'Pending' AND (pa.endDate IS NULL OR pa.endDate > today) THEN 1 ELSE 0 END) AS paP,
-     sum(CASE WHEN pa.endDate <= today THEN 1 ELSE 0 END) AS paE
+     sum(CASE WHEN pa.status = 'Active' AND (pa.endDate IS NULL OR pa.endDate >= today) THEN 1 ELSE 0 END) AS paA,
+     sum(CASE WHEN pa.status = 'Pending' AND (pa.endDate IS NULL OR pa.endDate >= today) THEN 1 ELSE 0 END) AS paP,
+     sum(CASE WHEN pa.endDate < today THEN 1 ELSE 0 END) AS paE
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles,
      collect(CASE WHEN paType IS NULL THEN NULL ELSE {type: paType, active: paA, pending: paP, ended: paE} END) AS assistance
 OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c) WHERE i.status IN ['Active', 'Pending']
 WITH c, today, history, wishes, ngActions, carePreferences, conditions, keyPersons, primaryDoctors, certificates, careRoles, assistance, i,
      CASE WHEN i IS NULL THEN NULL
           WHEN i.howEnded IN ['Lapsed', 'DeclinedByPerson', 'EndedByAgency', 'Transitioned']
-               OR (i.endDate IS NOT NULL AND i.endDate <= today) THEN 'Ended'
+               OR (i.endDate IS NOT NULL AND i.endDate < today) THEN 'Ended'
           WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
           WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
           WHEN i.endDate IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS istate
@@ -128,12 +128,17 @@ WITH c, domain, lastReviewedAt, informantKinds, count(DISTINCT t) AS items, max(
 OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
   WHERE domain = 'KeyPerson' AND rt.kind = 'KeyPerson' AND rt.status = 'Inactive'
 OPTIONAL MATCH (b:AuditLog)-[:AUDIT_FOR]->(p) WHERE b.action = 'Inactivate' AND b.targetLabel = 'RELATED_TO'
-WITH domain, lastReviewedAt, informantKinds, items, itemsAt,
+WITH c, domain, lastReviewedAt, informantKinds, items, itemsAt,
      count(DISTINCT CASE WHEN b IS NULL THEN NULL ELSE p END) AS people, max(b.at) AS peopleAt
-WITH domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
+WITH c, domain, lastReviewedAt, informantKinds, items + people AS withdrawn,
      CASE WHEN itemsAt IS NULL THEN peopleAt WHEN peopleAt IS NULL OR peopleAt < itemsAt THEN itemsAt ELSE peopleAt END AS lastWithdrawnAt
-RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
-       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) AS confirmed
+OPTIONAL MATCH (:Person)-[et:RELATED_TO]->(c)
+  WHERE domain = 'KeyPerson' AND et.kind = 'KeyPerson' AND et.status = 'Active' AND et.until < date({timezone: 'Asia/Tokyo'})
+WITH domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, count(et) AS ended, max(et.until) AS lastEndedOn
+RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, ended, lastEndedOn,
+       lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt)
+       AND CASE WHEN lastReviewedAt IS NULL OR lastEndedOn IS NULL THEN true
+                ELSE date({date: datetime({datetime: lastReviewedAt, timezone: 'Asia/Tokyo'})}) > lastEndedOn END AS confirmed
 ```
 
 領域ごとに、最後の確認（`lastReviewedAt`）、誰に聞いたか（`informantKinds`）、取り消した数（`withdrawn`）、確認済みと言えるか（`confirmed`）を返す。
@@ -143,6 +148,7 @@ RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
 - `withdrawn` は、その領域で取り消したもの（そもそも事実でなかったと職員が承認したもの。取り違え・別人の書面・読み違い）の数。**取り消したものの中身は、どの照会でも出さない**。数だけを出す
 - 取り消しがあった領域（`withdrawn` が 1 以上）で有効なものが 0 件のときは、取り消しより後の確認（`reviewedAt` が `lastWithdrawnAt` より後）が無ければ「未確認（取り消した禁忌が n 件）」と出す。同じ時刻・前の確認は数えない
 - `withdrawn` が 0 でも、`confirmed` が偽なら「未確認」（確認の記録が取り消されて、残っていないことがある）
+- `ended` は、終わったキーパーソン（`until` が昨日以前）の数。**確認の後に終わった人がいて、今のキーパーソンが 0 人のときは、「確認済み（0 件）」と言わず「未確認（終わった人が n 人）」と出す**（`confirmed` が偽になる。最後の終わりの日 `lastEndedOn` より後の日の確認だけを数える。同じ日の確認は数えない。正典 v0.18。SEMANTICS SEM-HND-01）。ほかの領域では `ended` は 0
 - この照会は、禁忌の理由（`reason`）を読む照会と分けて流す（照会口は、操作の記録と `reason` が同じ文にあると止める）
 - **取り消したものは「登録済み」「聞いた」に数えない**（上の照会の `active`・`pending` には入らない）。取り消しがあった領域は、もう一度聞き取る項目としてチェックリストに書く
 
@@ -152,9 +158,9 @@ RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt,
 - `ngActions` は危険度ごと（生命に関わる・パニックを招く・不快・ストレス）に、0 件の危険度も返す。**危険度ごとに聞いたかどうかを書く。**「不快・ストレス」が 1 件あっても、「生命に関わる」が 0 件なら、そこは聞けていないかもしれない
 - **失効**：`ngActions`・`carePreferences` の `expired` は、失効した禁忌・推奨ケアの数（終わりの日 `validTo` の翌日から失効。当日までは有効。SEMANTICS SEM-EXP-01）。`active` には入らない。**失効したものは「登録済み」「聞いた」に数えない。** 前は事実だったが今は当てはまらないものなので、その危険度・その項目は**今の様子を聞く**（「前は …… を避けていたが、今はどうか」）。有効 0 件で失効だけのときは、確認があっても「確認済み（0 件）」とだけ書かず、「有効 0 件・失効 … 件。今の様子を聞く」と書く
 - `certificates` は種類ごと（療育手帳・身体障害者手帳・精神障害者保健福祉手帳・受給者証など）。返らなかった種類は登録が無い
-- `involvements` は種類（`kind`）ごと。後見は類型（`guardianshipType`）ごとに分かれる。医療の関わり（`Medical`）と主治医（`primaryDoctors`）は柱 3 に書く。`ended` は終わった関わり（終わり方が終了、または終了日が今日以前）で、「聞いた」に数えない。`unknownEnd` は終わったかどうか未確認の数（`active`・`pending` に含まれる）
-- `assistance` は種類ごと（年金・手当・生活保護など）。`ended` は終了日が今日以前のもの
-- `keyPersons`・`primaryDoctors` の `ended` は、終わった続柄（`until` が今日以前）。「聞いた」に数えない
+- `involvements` は種類（`kind`）ごと。後見は類型（`guardianshipType`）ごとに分かれる。医療の関わり（`Medical`）と主治医（`primaryDoctors`）は柱 3 に書く。`ended` は終わった関わり（終わり方が終了、または終了日が昨日以前）で、「聞いた」に数えない。`unknownEnd` は終わったかどうか未確認の数（`active`・`pending` に含まれる）
+- `assistance` は種類ごと（年金・手当・生活保護など）。`ended` は終了日が昨日以前のもの
+- `keyPersons`・`primaryDoctors` の `ended` は、終わった続柄（`until` が昨日以前）。「聞いた」に数えない
 - 確認の記録（二つ目の照会）は、領域・最後に確かめた日・誰に聞いたか（本人・家族・機関）。「0 件で確認あり」と書けるのは、`confirmed` が真の領域だけ。偽で取り消しがあれば「未確認（取り消した禁忌が n 件）」
 
 **0 件のときの書き分け：**

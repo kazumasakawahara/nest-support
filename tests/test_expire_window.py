@@ -141,7 +141,7 @@ def test_the_whole_quote_of_the_record_is_shown_even_when_it_is_long():
 
 
 def test_evidence_that_was_all_rejected_is_told_and_no_evidence_says_so():
-    found = rw._found(dict(PAST, state=("rejected", [REC])), rw.compose(PAST, PLACES))
+    found = rw._found(dict(PAST, state=("rejected", [REC], None)), rw.compose(PAST, PLACES))
     assert found["text"].endswith("根拠の記録がすべて差し戻し済みか、取り消し済み（%s）。この対象は承認できない。差し戻すか、やめる" % REC)  # 2027-01-01（台帳 G-174）：どう終わったか分からない記録の呼び名
     assert "根拠の記録：無い" in rw.compose(change(evidence=[]), PLACES)
 
@@ -214,7 +214,7 @@ def test_rejecting_in_the_window_gives_a_reject_token_and_changes_nothing(seen):
 
 
 def test_a_change_with_pending_evidence_opens_no_window(seen):
-    seen["raw"] = dict(PAST, state=("pending", [REC]))
+    seen["raw"] = dict(PAST, state=("pending", [REC], None))
     is_error, text, out = review(CHP)
     assert not out["ok"] and out["first"] == [REC] and seen["world"]["screen"].calls == [] and seen["box"]["approve"] == []
 
