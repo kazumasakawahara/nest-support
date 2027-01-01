@@ -31,14 +31,16 @@ WITH n, collect(DISTINCT e) + collect(DISTINCT t) + CASE WHEN n:Record THEN [n] 
 UNWIND recs AS r
 WITH DISTINCT r
 RETURN r.recordId AS recordId, r.quote AS quote, r.certainty AS certainty, r.informantKind AS informantKind, r.status AS status,
-       r.kind AS kind, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->() } AS told
+       r.kind AS kind, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->() } AS told,
+       toString(r.heardOn) AS heardOn, toString(r.aboutDate) AS aboutDate, toString(r.receivedOn) AS receivedOn
 ORDER BY recordId"""
 EVIDENCE = "MATCH (t:%s {%s: $id})-[:EVIDENCED_BY]->(e:Record) RETURN e.recordId AS id, e.status AS status ORDER BY id"
 # 人の続柄（正典 v0.14 §7。台帳 G-102）。未確定の続柄は、その人の承認・却下で一緒に変わる
 RELATIONS = """MATCH (p:Person {personId: $id})-[r:RELATED_TO]->(c:Client)
 OPTIONAL MATCH (e:Record) WHERE e.recordId IN r.evidenceRecordIds
 WITH r, c, e, EXISTS { (e)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (e)-[:TOLD_BY]->() } AS told
-WITH r, c, collect(e {.recordId, .quote, .certainty, .informantKind, .status, .kind, provided: provided, told: told}) AS evidence
+WITH r, c, collect(e {.recordId, .quote, .certainty, .informantKind, .status, .kind, provided: provided, told: told,
+                       heardOn: toString(e.heardOn), aboutDate: toString(e.aboutDate), receivedOn: toString(e.receivedOn)}) AS evidence
 RETURN r.kind AS kind, r.status AS status, r.certainty AS certainty, c.displayCode AS code, evidence
 ORDER BY kind, code"""
 RELATION_EVIDENCE = """MATCH (:Person {personId: $id})-[r:RELATED_TO {status: 'Pending'}]->(:Client)

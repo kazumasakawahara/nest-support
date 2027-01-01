@@ -161,6 +161,21 @@ def test_rejecting_in_the_window_keeps_the_reason_out_of_the_reply_and_the_read_
 
 # ---- 16-2：長い記録を何枚かの窓で ----
 
+def _pieces(calls, code, target_id):
+    """窓の一枚ずつから、枚ごとに繰り返す行（頭の仮名の行・末尾の ID の行・最後の枚の「確かめているもの」）を外した中身。
+    どの枚にも仮名と対象の ID があり、二枚以上なら最後の枚に「確かめているもの」があることも見る"""
+    head, foot, out = "%s の未確定を確かめる（1 件）\n\n" % code, "\n\n（対象の ID：%s）" % target_id, []
+    for n, argv in enumerate(calls):
+        page = argv[4]
+        assert page.startswith(head) and page.endswith(foot), "どの枚にも、本人の仮名と対象の ID"
+        piece = page[len(head):len(page) - len(foot)]
+        if len(calls) > 1 and n == len(calls) - 1:
+            again, _, piece = piece.partition("\n\n")
+            assert again.startswith("確かめているもの："), "最後の枚に、確かめているものをもう一度"
+        out.append(piece)
+    return out
+
+
 def _long(word):
     return "架空 %s：" % word + "".join("母はこう話した（架空の長い聞き取り %03d）。" % n for n in range(150))
 
@@ -182,8 +197,10 @@ def test_a_long_record_is_read_to_the_end_in_pages_and_then_approved(driver, set
     with windows(*([NEXT] * (total - 1) + [APPROVE])) as screen:
         text, out = call("review_item", {"code": setup["code"], "target_id": rec})
     assert out["ok"] and out["decision"] == "approved" and out["pages"] == total and text.count(word) == 0
-    shown = "".join(argv[4] for argv in screen.calls)
-    assert len(screen.calls) == total and shown.count(long_text) >= 1, "窓に出した文をつなぐと、記録の文がそのまま入っている"
+    shown = "".join(_pieces(screen.calls, setup["code"], rec))
+    assert len(screen.calls) == total and shown.count(long_text) == 1, "繰り返しの行を外してつなぐと、記録の引用がそのまま一度入っている"
+    assert "架空 %s" % word in screen.calls[-1][4].split("\n\n")[1], "最後の枚に、引用の初めの部分"
+    assert all(len(p) <= rw.PAGE_CHARS and p.count("\n") <= rw.PAGE_LINES for p in _pieces(screen.calls, setup["code"], rec))
     assert all(argv[5:] == ["やめる", "次へ"] for argv in screen.calls[:-1]) and screen.calls[-1][5:] == ["やめる", "差し戻す", "承認する"]
     assert (_status(driver, "Record", "recordId", rec), _audits(driver, "Approve", rec), _pending(driver)) == ("Active", 1, before - 1)
 
@@ -271,10 +288,13 @@ def test_a_person_with_a_relation_is_approved_in_the_window_after_the_record(dri
     from nest.gate import intake
     from nest.gate import write as gw
     quote = "母が電話で話した %s。" % uuid.uuid4().hex[:8]
+    other = "母は、夜はよく眠れていると話した %s。" % uuid.uuid4().hex[:8]  # 続柄の根拠でない、同じ人が話した記録
     p = {"documentKind": "OwnCaseRecord", "clientId": setup["client"],
          "newPeople": [{"ref": "mother", "relation": {"kind": "Parent", "quote": quote}}],
-         "facts": [{"quote": quote, "recordKind": "Interview", "certainty": "Hearsay", "informantKind": "Family", "toldBy": "mother"}]}
-    rep = intake.check(p, "架空の面接記録\n2026-11-12 電話\n%s【伝聞】\n" % quote, setup["admin"], "req-" + uuid.uuid4().hex)
+         "facts": [{"quote": quote, "recordKind": "Interview", "certainty": "Hearsay", "informantKind": "Family", "toldBy": "mother"},
+                   {"quote": other, "recordKind": "Interview", "certainty": "Hearsay", "informantKind": "Family", "toldBy": "mother"}]}
+    rep = intake.check(p, "架空の面接記録\n2026-11-12 電話\n%s【伝聞】\n%s【伝聞】\n" % (quote, other), setup["admin"],
+                       "req-" + uuid.uuid4().hex)
     assert rep["ok"], rep["errors"]
     ids = gw.submit(rep["request"], driver)["ids"]
     person, rec = ids["mother"], ids["fact-1"]
@@ -286,14 +306,23 @@ def test_a_person_with_a_relation_is_approved_in_the_window_after_the_record(dri
     with windows(APPROVE) as screen:
         text, b = call("review_item", {"code": setup["code"], "target_id": person})
     assert a["ok"] and b["ok"], (a, b)
-    assert screen.calls[0][4].count(quote) >= 1 and text.count(quote) == 0, "続柄の根拠の引用は窓に出て、返事には無い"
+    shown = screen.calls[0][4]
+    assert shown.count(quote) == 1 and text.count(quote) == 0, "続柄の根拠の引用は窓に出て、返事には無い"
+    assert shown.count(other) == 0, "その人が話したほかの記録の引用は、人の窓に出さない（それぞれ別に確かめる）"
+    assert shown.count("この人が話した、ほかの記録：1 件") == 1 and shown.count("名前：登録なし") == 1
+    assert shown.count("続柄：本人 %s の親" % setup["code"]) == 1 and shown.count("Pending") == 0 and shown.count("Parent") == 0
     assert _q(driver, "MATCH (:Person {personId: $p})-[r:RELATED_TO]->(:Client) RETURN r.status AS s", p=person) == [{"s": "Active"}]
 
 
 def test_an_involvement_and_a_document_with_an_old_provider_line_go_through_the_window(driver, setup, monkeypatch):  # noqa: F811
     from nest import resource_target
-    # 試験は試験用の DB（36687）だけで流す。資源の側は開かず、機関の名前は「名前を引けない」と出る形で通す
+    from nest.gate import approve as ap
+    # 試験は試験用の DB（36687）だけで流す。資源の側は開かず、機関の名前は偽の答えで返す（架空の機関）
     monkeypatch.setattr(resource_target, "driver", lambda *a, **k: contextlib.nullcontext(None))
+    name = "架空市しらさぎ区 相談の窓口（架空）"
+    places = {"on": True}
+    monkeypatch.setattr(ap, "_org_places", lambda resource, ids: {
+        o: {"name": name, "location": "架空市しらさぎ区", "detail": "相談の窓口"} for o in ids} if places["on"] else {})
     word = uuid.uuid4().hex[:8]
     ids = _put(driver, setup, [
         ("ra", "Record", _rec("架空 %s：週一回、事業所に通っている" % word)),
@@ -306,11 +335,20 @@ def test_an_involvement_and_a_document_with_an_old_provider_line_go_through_the_
          {"type": "CONCERNS", "from": "i", "to": "client"}, {"type": "HAS_INVOLVEMENT", "from": "org", "to": "i"},
          {"type": "EVIDENCED_BY", "from": "i", "to": "ra"}])
     before = _pending(driver)
+    places["on"] = False  # 機関の名前を引けない：書面も関わりも、窓を出さずに止まる（2027-01-01 河原さん。台帳 G-164）
+    for target in (ids["rp"], ids["i"]):
+        with windows(APPROVE) as screen:
+            text, stopped = call("review_item", {"code": setup["code"], "target_id": target})
+        assert not stopped["ok"] and len(screen.calls) == 0 and "機関の名前を引けない" in "".join(stopped["errors"]), stopped
+        assert text.count(ORG) == 0 and _pending(driver) == before
+    places["on"] = True
     with windows(APPROVE) as screen:  # 他の機関の書面（古い線）
         text, doc = call("review_item", {"code": setup["code"], "target_id": ids["rp"]})
     assert doc["ok"], doc
-    assert screen.calls[0][4].count("原文の名前の記録なし") == 1 and text.count("原文の名前の記録なし") == 0
-    assert screen.calls[0][4].count("他の機関の書面") >= 1, "出どころは「他の機関の書面」"
+    shown = screen.calls[0][4]
+    assert shown.count("原文の名前の記録なし") == 1 and text.count("原文の名前の記録なし") == 0
+    assert shown.count("出どころ：他の機関の書面") == 1 and shown.count(name) == 1 and text.count(name) == 0
+    assert shown.count(ORG) == 0 and shown.count("確度/情報源") == 1 and shown.count("Agency") == 0, "機関の番号と英語の値を出さない"
     with windows(APPROVE):
         _, a = call("review_item", {"code": setup["code"], "target_id": ids["ra"]})
     with windows(REJECT):  # 関わりは差し戻す

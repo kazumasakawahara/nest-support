@@ -244,6 +244,12 @@ class _Driver:
         return False
 
 
+def found_of(text, evidence=(None, []), code=None, target_id=None):
+    """窓に出すものの一式（rw._found と同じ形）。text は分ける元の文。頭の行・末尾の ID の行・繰り返しの行は枚ごとに付く"""
+    return {"text": rw._with_note(text, evidence), "head": "%s の未確定を確かめる（1 件）" % (code or CODE),
+            "foot": "（対象の ID：%s）" % (target_id or REC), "recap": "確かめているもの：記録（聞き取り）", "evidence": evidence}
+
+
 @pytest.fixture
 def world(monkeypatch):
     """偽の接続・偽の中身・偽の承認・偽の窓。approved・rejected はゲートに届いた承認・差し戻し、loads は中身を読んだ回数"""
@@ -256,8 +262,7 @@ def world(monkeypatch):
             return {"errors": list(state["errors"])}
         if state["codes"].get(target_id) != code:
             return {"errors": ["%s %s は、本人 %s の未確定に無い。何も書いていない" % (label, target_id, code)]}
-        return {"text": rw._with_note("本人 %s の未確定を確かめる（1 件）\n\n%s" % (code, state["text"]), state["evidence"]),
-                "evidence": state["evidence"]}
+        return found_of(state["text"], state["evidence"], code, target_id)
 
     def fake_approve(driver, staff, target, request_id, **kw):
         if state["gate"]:
@@ -512,14 +517,15 @@ def test_words_that_changed_between_the_window_and_the_write_are_not_written(wor
 
 def test_a_long_item_is_shown_in_pages_and_only_the_last_page_can_decide(world):
     world["text"] = LONG
-    pages = rw.split(rw._with_note("本人 %s の未確定を確かめる（1 件）\n\n%s" % (CODE, LONG), (None, [])))
+    pages = rw.sheets(found_of(LONG))
     assert len(pages) >= 3
     world["set_screen"](*([NEXT] * (len(pages) - 1) + [APPROVE]))
     is_error, text, out = call("review_item", {"code": CODE, "target_id": REC})
     # 時計は止めてあるので、残りは 110 秒のまま。全部の枚が出る
     assert out["ok"] and out["decision"] == "approved" and out["pages"] == len(pages)
     shown = [argv[4] for argv in world["screen"].calls]
-    assert "".join(shown) == "".join(pages), "窓に出した文をつなぐと、元の中身と一字も違わない"
+    assert shown == pages, "窓に出した文は、枚ごとに、頭の行・中身・末尾の ID の行"
+    assert "".join(rw.split(rw._with_note(LONG, (None, [])))) == LONG, "分けた中身をつなぐと、元の中身と一字も違わない（繰り返しの行は別）"
     for n, argv in enumerate(world["screen"].calls[:-1], start=1):
         assert argv[5:] == ["やめる", "次へ"] and argv[3].endswith("%d/%d 枚目" % (n, len(pages)))
     assert world["screen"].calls[-1][5:] == ["やめる", "差し戻す", "承認する"]
@@ -558,7 +564,7 @@ def _clocked(world, monkeypatch, per_page):
 
 def test_when_time_is_short_the_rest_is_shown_in_the_next_call(world, monkeypatch):
     world["text"] = LONG
-    total = len(rw.split(rw._with_note("本人 %s の未確定を確かめる（1 件）\n\n%s" % (CODE, LONG), (None, []))))
+    total = len(rw.sheets(found_of(LONG)))
     world["set_screen"](*([NEXT] * (total - 1) + [APPROVE]))
     _clocked(world, monkeypatch, 30.0)  # 一枚に 30 秒。二枚送ると残り 50 秒（60 秒未満）
     is_error, text, out = review()
@@ -606,7 +612,7 @@ def test_after_a_timeout_on_the_way_the_rest_can_be_shown(world, monkeypatch):
 
 def test_a_timeout_on_the_last_page_also_gives_the_place_to_go_on_from(world, monkeypatch):
     world["text"] = LONG
-    total = len(rw.split(rw._with_note("本人 %s の未確定を確かめる（1 件）\n\n%s" % (CODE, LONG), (None, []))))
+    total = len(rw.sheets(found_of(LONG)))
     world["set_screen"](*([NEXT] * (total - 1) + [OPEN]))
     original = world["screen"].__call__
 
@@ -824,9 +830,9 @@ def test_an_error_no_one_expected_does_not_carry_the_words(world, monkeypatch):
     no_secret(text)
 
 
-# ---- 窓に出す中身は、端末の show と同じ元 ----
+# ---- 窓に出す中身を読む所（文の形は tests/test_review_window_text.py） ----
 
-def test_the_words_of_the_window_come_from_the_terminal_show_and_never_reach_stdout(capsys, monkeypatch):
+def test_reading_the_item_never_reaches_stdout_and_stops_for_another_client_or_a_decided_item(capsys, monkeypatch):
     term = rw._terminal()
     monkeypatch.setattr(term, "PENDING", "PENDING")
 
@@ -836,7 +842,7 @@ def test_the_words_of_the_window_come_from_the_terminal_show_and_never_reach_std
                 def data(self):
                     return dict(self)
             if query == "PENDING":
-                return [Row(label="Record", node={"recordId": REC}, codes=[CODE])]
+                return [Row(label="Record", node={"recordId": REC, "kind": "Interview", "quote": QUOTE}, codes=[CODE])]
             return []
 
     class S:
@@ -853,15 +859,12 @@ def test_the_words_of_the_window_come_from_the_terminal_show_and_never_reach_std
         def session(self, **kw):
             return S()
 
-    def fake_show(d, label, target_id, resource, open_resource):
-        term.print("%s  %s  状態 Pending" % (target_id, label))
-        term.print("  根拠の引用：", QUOTE)
-        return 0
-    monkeypatch.setattr(term, "_show", fake_show)
+    monkeypatch.setattr(ap, "evidence_state", lambda tx, label, key, target_id: (None, []))
+    monkeypatch.setattr(term, "_show", lambda *a, **k: pytest.fail("端末の show を写さない（2027-01-01 河原さん。台帳 G-164）"))
     found = rw.load(D(), CODE, "Record", REC)
-    assert found["evidence"] == (None, []) and QUOTE in found["text"] and found["text"].startswith("本人 %s の未確定を確かめる" % CODE)
+    assert found["evidence"] == (None, []) and QUOTE in found["text"] and found["head"].startswith("%s の未確定を確かめる" % CODE)
     assert capsys.readouterr().out == "", "受付と Claude Desktop をつなぐ線（標準出力）に、中身を出さない"
-    assert "print" not in vars(term), "終わったら、出力の先を元に戻す"
+    assert "print" not in vars(term), "端末の道具の出力の先を替えない"
     assert rw.load(D(), OTHER, "Record", REC) == {"errors": ["Record %s は、本人 %s の未確定に無い。何も書いていない" % (REC, OTHER)]}
     assert "未確定でない" in rw.load(D(), CODE, "NgAction", NGA)["errors"][0]
 
@@ -879,6 +882,8 @@ def test_an_involvement_is_not_shown_when_the_resource_side_cannot_be_read(monke
 
     class Tx:
         def run(self, query, **kw):
+            if query == ap.INVOLVEMENT_ORGS:
+                return [Row(orgId="ORG-01DDDDDDDDDDDDDDDDDDDDDDDD")]
             return [Row(label="Involvement", node={"involvementId": inv}, codes=[CODE])] if query == "PENDING" else []
 
     class S:
@@ -897,7 +902,7 @@ def test_an_involvement_is_not_shown_when_the_resource_side_cannot_be_read(monke
 
     def closed():
         raise resource_target.Unreachable(resource_target.DOWN % "38687", None)
-    monkeypatch.setattr(term, "_show", lambda *a, **k: pytest.fail("中身を読まない"))
+    monkeypatch.setattr(ap, "evidence_state", lambda tx, label, key, target_id: (None, []))
     out = rw.load(D(), CODE, "Involvement", inv, closed)
     assert list(out) == ["errors"] and "資源の DB が起きていない" in out["errors"][0] and "窓は出していない" in out["errors"][0]
 
@@ -910,9 +915,9 @@ def test_certainty_and_informant_are_shown_side_by_side_in_japanese_for_every_va
     assert len(names["certainty"]) == 5 and len(names["informantKind"]) == 5
     for c, c_name in names["certainty"].items():
         for i, i_name in names["informantKind"].items():
-            assert semantics.marks(c, i) == "%s・%s" % (c_name, i_name)
-    assert semantics.marks("Hearsay", "Family") == "伝聞・家族・親族"
-    assert semantics.marks("Xx", "Yy") == "Xx・Yy", "表示名の無い値は、値のまま出す（黙って落とさない）"
+            assert semantics.marks(c, i) == "%s/%s" % (c_name, i_name)
+    assert semantics.marks("Hearsay", "Family") == "伝聞/家族・親族"
+    assert semantics.marks("Xx", "Yy") == "Xx/Yy", "表示名の無い値は、値のまま出す（黙って落とさない）"
 
 
 @pytest.mark.parametrize("informant, provided, told, kind, shown", [
@@ -963,8 +968,8 @@ def test_the_skill_queries_return_the_informant_and_pass_the_read_tool(skill, co
 def test_the_terminal_list_shows_certainty_and_informant_and_stops_as_before():
     term = rw._terminal()
     row = {"label": "NgAction", "node": {}, "evidenceMarks": [["Hearsay", "Family"]], "relationMarks": []}
-    assert term._marks(row) == "確度・情報源 伝聞・家族・親族"
+    assert term._marks(row) == "確度/情報源 伝聞/家族・親族"
     assert term._marks({"label": "Record", "node": {"certainty": "Confirmed", "informantKind": "DocumentOnly"}}) \
-        == "確度・情報源 確認済み・記録を見ただけ"
-    assert term._marks({"label": "Person", "node": {}}) == "確度・情報源 無い"
+        == "確度/情報源 確認済み/記録を見ただけ"
+    assert term._marks({"label": "Person", "node": {}}) == "確度/情報源 無い"
     assert term.main(["show", "--id", "XYZ-1"]) == 1 and term.main(["list", "--code", "C-1"]) == 1, "止まり方と終わりの番号は前と同じ"
