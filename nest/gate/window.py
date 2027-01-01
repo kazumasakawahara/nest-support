@@ -9,6 +9,8 @@
 - 窓が開いている間は、二つ目の窓を出さない（busy）。受付が終わるとき（shutdown）は、開いている窓を閉じ、その後は出さない
 - 窓を出せないとき（Mac でない・osascript が無い・失敗した）は、理由を返す。理由に、窓に出した文字を入れない
 - 試験の中（pytest）では、本物の窓を出さない。偽の窓（spawn）を渡す
+- 何枚かに分けた窓（pages。L-エ。2027-01-01 河原さん。台帳 G-163）：中身を順に全部見せる。途中の窓は「やめる」「次へ」、既定は「やめる」。
+  題に「2/3 枚目」。承認・差し戻しのボタンは最後の一枚にだけある。途中で時間が足りなくなったら、次を出さずに「続きがある」（more）を返す
 - 文字を打つ窓（ask_text。E-2。2026-12-31 河原さん。台帳 G-154）：職員が一行を打つ。既定のボタンを指定しない
   （日本語の変換を確定した後の Return で、打った文字ごと閉じるのを防ぐ）。「やめる」は cancel button。打たれた文字は、
   呼んだ側に返すだけで、この部品は理由の文に入れない（どこに残すかは、呼んだ側が決める）。同じ鍵（同時に一つ）・同じ締め切り・同じ部品（_real）を通す
@@ -58,6 +60,21 @@ set answer to display dialog (item 2 of argv) with title (item 1 of argv) defaul
 if button returned of answer is (item 4 of argv) then return "TEXT:" & (text returned of answer)
 return "CANCEL"
 end run"""
+
+# 承認・差し戻しの窓（L-エ。2027-01-01 河原さん。台帳 G-163）。最後の一枚。ボタンは「やめる」「差し戻す」「承認する」。既定は「やめる」
+DECIDE_SCRIPT = """on run argv
+try
+activate
+end try
+set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 3 of argv, item 4 of argv, item 5 of argv} default button 1 cancel button 1 with icon caution
+if button returned of answer is (item 5 of argv) then return "APPROVE"
+if button returned of answer is (item 4 of argv) then return "REJECT"
+return "CANCEL"
+end run"""
+REJECT = "差し戻す"
+APPROVE = "承認する"
+PAGE_MARK = "%s　%d/%d 枚目"
+RESERVE_SECONDS = 60  # 「次へ」の時に残りがこれより少なければ、次の一枚を出さずに続きの印を返す（一枚を読むのに 1 分ほど）
 
 CLOSING = threading.Event()   # 受付が終わるとき。立った後は、窓を出さない
 _OPEN = threading.Lock()      # 窓が開いている間
@@ -199,5 +216,48 @@ def ask_text(title, prompt, button, deadline, clock=None, spawn=None):
         if kind == "unavailable":
             return {"kind": "unavailable", "reason": out}
         return {"kind": kind}
+    finally:
+        _OPEN.release()
+
+
+def pages(title, texts, deadline, start=0, can_approve=True, reserve=RESERVE_SECONDS, clock=None, spawn=None):
+    """中身 texts を、一枚ずつ順に見せる。start は、続きから出すときの最初の枚（0 から）。最後の一枚でだけ、承認・差し戻しを選べる。
+    can_approve が偽なら、最後の一枚に承認のボタンを出さない（「やめる」「差し戻す」）。
+    返り値 {"kind": approve｜reject｜declined｜more｜timeout｜busy｜closed｜unavailable, "seen"?, "reason"?}。
+    seen は「次へ」を押し終えた枚数（次に出す枚の番号）。more は、残りの時間が reserve より少なく、次の一枚を出さなかったとき。
+    timeout にも seen を付ける。理由に、窓に出した文字を入れない。"""
+    if not _OPEN.acquire(blocking=False):
+        return {"kind": "busy"}
+    try:
+        spawn, clock = spawn or _real, clock or now
+        total, seen = len(texts), start
+        for i in range(start, total):
+            head = PAGE_MARK % (title, i + 1, total) if total > 1 else title
+            last = i == total - 1
+            if not last:
+                argv = [OSASCRIPT, "-e", CONFIRM_SCRIPT, head, texts[i], CANCEL, NEXT]
+            elif can_approve:
+                argv = [OSASCRIPT, "-e", DECIDE_SCRIPT, head, texts[i], CANCEL, REJECT, APPROVE]
+            else:
+                argv = [OSASCRIPT, "-e", CONFIRM_SCRIPT, head, texts[i], CANCEL, REJECT]
+            kind, out = _show(spawn, argv, deadline, clock)
+            if kind == "cancel":
+                return {"kind": "declined"}
+            if kind == "unavailable":
+                return {"kind": "unavailable", "reason": out}
+            if kind != "done":
+                return {"kind": kind, "seen": seen}
+            if last:
+                if can_approve and out == "APPROVE":
+                    return {"kind": "approve"}
+                if out == ("REJECT" if can_approve else "WRITE"):
+                    return {"kind": "reject"}
+                return {"kind": "declined"}
+            if out != "WRITE":
+                return {"kind": "declined"}
+            seen = i + 1
+            if deadline - clock() < reserve:
+                return {"kind": "more", "seen": seen}
+        return {"kind": "unavailable", "reason": "窓に出す中身が無い"}
     finally:
         _OPEN.release()

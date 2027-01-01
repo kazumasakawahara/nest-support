@@ -29,7 +29,8 @@ description: 親なき後支援の個人の側の DB（nest-support）を読む�
 ## 読み方の決まり
 
 1. **状態**：`Active` はそのまま、`Pending` は「未確定」と添える（禁忌は未確定でも警告として出す）。`Inactive` は出さない
-2. **確度**：事実のノード（禁忌・推奨ケアなど）は確度を持たない。根拠の記録（`EVIDENCED_BY` → `Record`）の `certainty` を並べ、強い順（確認済み＞本人の話＞伝聞＞推測＞確度の記載なし）で一番強いものと、最も新しい `heardOn` を添える。表示名は `docs/SEMANTICS.md` SEM-ENUM-01
+2. **確度と情報源**：事実のノード（禁忌・推奨ケアなど）は確度を持たない。根拠の記録（`EVIDENCED_BY` → `Record`）の `certainty` を並べ、強い順（確認済み＞本人の話＞伝聞＞推測＞確度の記載なし）で一番強いものと、最も新しい `heardOn` を添える。**確度は、その記録の情報源（`informantKind`）と必ず並べて、日本語の表示名で出す**（例：「伝聞・家族・親族」「確認済み・記録を見ただけ」）。確度だけを出さない。表示名は `docs/SEMANTICS.md` SEM-ENUM-01
+   - **出どころ**（SEM-REC-04）：根拠の記録に提供元の線があれば（`provided` が真）「他の機関の書面」。情報源が機関（`Agency`）で提供元の線が無いときは、話した人の線があれば（`told` が真）「他の機関の人から聞いた話」、記録の種類（`kind`）が観察（`Observation`）なら「記録者の観察」、どちらでもなければ「機関の情報（出どころの記録なし）」。情報源が本人・家族などの記録には、出どころを足さない
 3. **食い違い**：解決していない `CONTRADICTS`（`resolvedAt` が無いもの）があれば「食い違いあり」と添える。上書きしない
 4. **0 件を「なし」と言わない**：禁忌・推奨ケア・キーパーソン・後見・手帳・親の担ってきた役割が 0 件のとき、その領域の確認（`Review`）が無ければ「未確認」と出す。確認があれば「確認済み（0 件）」と、確認の日と情報源を添える。「禁忌なし」「特にありません」と書かない
 5. **禁忌を最初に出す**：生命に関わる → パニックを招く → 不快・ストレス の順
@@ -57,8 +58,10 @@ WHERE n.status IN ['Active', 'Pending']
 OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(r:Record)
 OPTIONAL MATCH (x:Record)-[k:CONTRADICTS]->(n) WHERE k.resolvedAt IS NULL
 OPTIONAL MATCH (n)-[:IN_CONTEXT]->(cd:Condition)
+WITH n, r, k, cd, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told
 RETURN n.ngActionId AS id, n.action AS action, n.riskLevel AS riskLevel, n.reason AS reason, n.status AS status,
-       collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, heardOn: r.heardOn}) AS evidence,
+       collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, informantKind: r.informantKind, heardOn: r.heardOn,
+                         kind: r.kind, provided: provided, told: told}) AS evidence,
        count(DISTINCT k) AS openContradictions, collect(DISTINCT cd.name) AS conditions
 ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, n.ngActionId
 ```
@@ -70,8 +73,11 @@ MATCH (c:Client {displayCode: $code})-[:REQUIRES]->(p:CarePreference)
 WHERE p.status IN ['Active', 'Pending']
 OPTIONAL MATCH (p)-[:EVIDENCED_BY]->(r:Record)
 OPTIONAL MATCH (p)-[:RESPONDS_TO]->(cd:Condition)
+WITH p, r, cd, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told
 RETURN p.carePreferenceId AS id, p.category AS category, p.instruction AS instruction, p.priority AS priority,
-       p.status AS status, collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, heardOn: r.heardOn}) AS evidence,
+       p.status AS status,
+       collect(DISTINCT {recordId: r.recordId, certainty: r.certainty, informantKind: r.informantKind, heardOn: r.heardOn,
+                         kind: r.kind, provided: provided, told: told}) AS evidence,
        collect(DISTINCT cd.name) AS conditions
 ORDER BY CASE p.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END, p.carePreferenceId
 ```
@@ -197,7 +203,8 @@ MATCH (n {status: 'Active'})-[:EVIDENCED_BY]->(r:Record)-[:ABOUT]->(c:Client {di
 WHERE n.ngActionId = $id OR n.carePreferenceId = $id
 OPTIONAL MATCH (r)-[:TOLD_BY]->(p:Person)
 RETURN r.recordId AS recordId, r.kind AS kind, r.certainty AS certainty, r.informantKind AS informantKind,
-       r.heardOn AS heardOn, r.aboutDate AS aboutDate, p.personId AS toldBy
+       r.heardOn AS heardOn, r.aboutDate AS aboutDate, p.personId AS toldBy,
+       EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, p IS NOT NULL AS told
 ORDER BY r.heardOn DESC
 ```
 

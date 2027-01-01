@@ -15,6 +15,7 @@ description: 訪問・同行支援の前に、本人（仮名 displayCode、例 
 - 本人は仮名（`displayCode`）で呼ぶ。名前は受け取らない（SEMANTICS SEM-REC-02）
 - 包みは実名・電話・住所・生年月日・記録の原文を返さない。**連絡先の電話番号はブリーフィングに出せない。** 「連絡先は事業所の連絡網・紙の緊急連絡カードで確かめる」と書く
 - 読み方の決まり（未確定の添え方、確度の出し方、0 件を「なし」と言わない）は `neo4j-support-db` の「読み方の決まり」と同じ
+- 禁忌・推奨ケアの根拠（`evidence`）は、確度と情報源を必ず並べて日本語の表示名で出す（例：「伝聞・家族・親族」）。出どころ（他の機関の書面／他の機関の人から聞いた話／記録者の観察／機関の情報（出どころの記録なし））の決め方も `neo4j-support-db` の 2 と同じ（`provided`・`told`・`kind` で決める）
 - 訪問の目的は職員から聞く。推し量って書かない
 
 ## 手順
@@ -36,12 +37,16 @@ MATCH (c:Client {displayCode: $code})
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
 OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(nr:Record)
 OPTIONAL MATCH (n)-[:IN_CONTEXT]->(ncd:Condition)
-WITH c, n, collect(DISTINCT nr.certainty) AS ngEvidence, collect(DISTINCT ncd.name) AS ngContext
+WITH c, n, nr, ncd, EXISTS { (nr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (nr)-[:TOLD_BY]->(:Person) } AS told
+WITH c, n, collect(DISTINCT {certainty: nr.certainty, informantKind: nr.informantKind, kind: nr.kind,
+                             provided: provided, told: told}) AS ngEvidence, collect(DISTINCT ncd.name) AS ngContext
 WITH c, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, reason: n.reason,
        status: n.status, evidence: ngEvidence, context: ngContext} END) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status IN ['Active', 'Pending']
 OPTIONAL MATCH (p)-[:EVIDENCED_BY]->(pr:Record)
-WITH ngActions, p, collect(DISTINCT pr.certainty) AS cpEvidence
+WITH ngActions, p, pr, EXISTS { (pr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (pr)-[:TOLD_BY]->(:Person) } AS told
+WITH ngActions, p, collect(DISTINCT {certainty: pr.certainty, informantKind: pr.informantKind, kind: pr.kind,
+                                     provided: provided, told: told}) AS cpEvidence
 RETURN ngActions, collect(CASE WHEN p IS NULL THEN NULL ELSE {category: p.category, instruction: p.instruction,
        priority: p.priority, status: p.status, evidence: cpEvidence} END) AS carePreferences
 ```
@@ -121,7 +126,7 @@ RETURN v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT
 対象：C-……　訪問日：……　目的：……（職員から聞いた言葉のまま）
 
 ### 絶対に避けること（生命に関わる → パニックを招く → 不快・ストレス）
-- ……（根拠の確度：……、未確定なら「未確定」）
+- ……（根拠の確度・情報源：……（例：伝聞・家族・親族）、未確定なら「未確定」）
 （0 件で確認が無いとき）🚨 禁忌は未確認。避けることが無いとは確かめられていない。今回の訪問で聞き取る
 （0 件で確認があるとき）✅ 確認済み（0 件）— 確認の日・情報源
 

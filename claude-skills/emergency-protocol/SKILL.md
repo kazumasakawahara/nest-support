@@ -27,7 +27,7 @@ description: 緊急時対応プロトコル。本人（仮名 displayCode、例 
 1. **状況で絞らない。禁忌も推奨ケアも必ず全部出す**：職員が状況（パニック・食事・入浴など）を言ったら、照会 1 の `$situation` に入れる。当てはまるもの（`matchesSituation` が true）に「★今の状況」と印を付けるだけで、当てはまらないものも省かない。言葉の一致で見ているだけなので、印が無いものを「今は関係ない」と書かない
 2. **未確定**（`Pending`）の禁忌も出す。「未確定」と添える
 3. **禁忌が 0 件のとき「なし」と言わない**：禁忌の確認（`Review`、領域 `NgAction`）が無ければ「🚨 禁忌は未確認。登録が無いだけで、禁忌が無いとは確かめられていない。慎重に動き、キーパーソンに確かめる」と出す。確認があれば「✅ 確認済み（0 件）— 確認の日・情報源」。「禁忌なし」「登録なし」「特にありません」と書かない
-4. 確度は根拠の記録の確度を添える（表示名は `docs/SEMANTICS.md` SEM-ENUM-01）。食い違い（解決していない `CONTRADICTS`）があれば「食い違いあり」と添える
+4. 確度は根拠の記録の確度を、その記録の情報源と必ず並べて、日本語の表示名で添える（例：「伝聞・家族・親族」。表示名は `docs/SEMANTICS.md` SEM-ENUM-01）。根拠が機関からの情報のときは、出どころ（他の機関の書面／他の機関の人から聞いた話／記録者の観察／機関の情報（出どころの記録なし））も添える（`provided`・`told`・`kind` で決める。決め方は `neo4j-support-db` の「読み方の決まり」2。SEM-REC-04）。食い違い（解決していない `CONTRADICTS`）があれば「食い違いあり」と添える
 5. 「後見の関わりが 0 件」も、確認（領域 `Guardianship`）が無ければ「未確認」と出す
 6. **禁忌は DB の文（`action`）のまま書く。** 見出しが「絶対にしないこと」なので、「〜しない」と言い換えない（否定が二重になり、急いで読むと取り違えるおそれがある）
 
@@ -43,7 +43,9 @@ OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction)
   WHERE n.status IN ['Active', 'Pending']
 OPTIONAL MATCH (n)-[:EVIDENCED_BY]->(nr:Record)
 OPTIONAL MATCH (x:Record)-[k:CONTRADICTS]->(n) WHERE k.resolvedAt IS NULL
-WITH c, n, collect(DISTINCT nr.certainty) AS ngEvidence, count(DISTINCT k) AS ngOpen,
+WITH c, n, nr, k, EXISTS { (nr)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (nr)-[:TOLD_BY]->(:Person) } AS told
+WITH c, n, collect(DISTINCT {certainty: nr.certainty, informantKind: nr.informantKind, kind: nr.kind,
+                             provided: provided, told: told}) AS ngEvidence, count(DISTINCT k) AS ngOpen,
      $situation <> '' AND (coalesce(n.action, '') CONTAINS $situation OR coalesce(n.reason, '') CONTAINS $situation
                           OR ($situation CONTAINS 'パニック' AND n.riskLevel = 'Panic')) AS ngMatch
 ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, ngMatch DESC, n.ngActionId
@@ -125,7 +127,7 @@ RETURN v.domain AS domain, max(v.reviewedAt) AS lastReviewedAt, collect(DISTINCT
 📇 連絡先・氏名・住所・年齢は、手元の緊急連絡カードで確かめる。Claude からは出せない
 
 🚫 1. 禁忌（絶対にしないこと）
-⚠️🔴【生命に関わる】……（確度・未確定・食い違い。状況に当てはまるものは頭に「★今の状況」）
+⚠️🔴【生命に関わる】……（確度・情報源・未確定・食い違い。状況に当てはまるものは頭に「★今の状況」）
 ⚠️🟡【パニックを招く】……
 ⚠️🟢【不快・ストレス】……
 （0 件の扱いは「安全の決まり」3）

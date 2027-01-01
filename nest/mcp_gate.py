@@ -3,7 +3,10 @@
 - 照会口（nest/mcp_personal.py）とは別のプロセス。照会口に書く道具を足さない
 - provider_alias（E-2。2026-12-31 河原さん。台帳 G-154）：書面の提供元の候補が、原文の名前では無い・多すぎるとき、受付が Mac に
   文字を打つ窓を出し、職員がそこに別の呼び名を打つ。道具は呼び名を引数で受けず、返事・理由・注意・次にすることのどこにも呼び名を入れない
-- 道具は submit_proposal・link_organization・organization_candidates・choose_provider・provider_alias（承認・差し戻しは L-2 で足す。それまでは scripts/review_proposals.py）
+- 道具は submit_proposal・link_organization・organization_candidates・choose_provider・provider_alias・review_item・reject_reason
+- review_item・reject_reason（L-エ。2027-01-01 河原さん。台帳 G-161〜G-163。nest/gate/review_window.py）：承認・差し戻しは、受付が Mac に出す窓で
+  職員が行う。窓に出す中身（事実の文・引用・人や機関の名前）と差し戻しの理由は、返事・理由・注意・次にすることのどこにも入れない。
+  長い中身は何枚かの窓に分け、承認・差し戻しのボタンは最後の一枚にだけ出す。読み切れなければ続きの印を返す。端末の道具は、窓を使えないときのために残す
 - choose_provider・link_organization：機関を選ぶのは職員で、受付が Mac の画面に出す窓で行う（案 B。2026-12-31 河原さん。台帳 G-142・G-148。
   nest/gate/window.py）。道具は、選んだ機関を引数で受けない（候補の印だけ）。submit_proposal・organization_candidates は、候補の数と
   候補の印を返し、候補の中身を Claude に返さない。窓は、一覧と確かめを合わせて 110 秒で閉じ、書き込みは 10 秒まで。
@@ -24,13 +27,14 @@ import time
 from pathlib import Path
 
 from nest import ids, mcp_entry, mcp_guard
-from nest.gate import org_link, proposal, provider_choice, window
+from nest.gate import org_link, proposal, provider_choice, review_window, window
 
 CONFIG = Path.home() / ".config" / "nest" / "nest-gate.env"
 KEY = "NEST_GATE_STAFF_ID"
 AGAIN = ("何も書いていない。止めた理由のとおりに案を作り直し、もう一度 submit_proposal で出す"
          "（理由を読み替えて通さない。JSON を人が手で直さない）")
-DONE = "未確定（Pending）で入れた。承認は職員が一件ずつ、引用を見てから行う（今は scripts/review_proposals.py）"
+DONE = ("未確定（Pending）で入れた。承認・差し戻しは職員が一件ずつ、受付が Mac に出す窓で中身を読んでから行う"
+        "（review_item。窓を使えないときは、職員が端末で scripts/review_proposals.py）")
 CUT_OFF = ("道具が時間切れやつながりの切れで終わったら（Request timed out など）、書かれたかどうかは分からない。"
            "出し直す前に、未確定の一覧で確かめる（確かめずに出し直さない）")
 WINDOW = "窓は、一覧と確かめを合わせて %d 秒で閉じ、閉じたら何も書かない" % window.WINDOW_SECONDS
@@ -75,6 +79,59 @@ def _after_window(out, again):
     if out.get("unknown"):
         return UNKNOWN
     return {"busy": BUSY, "unavailable": NO_WINDOW}.get(out.get("window"), again)
+
+
+REVIEW_NEXT = {
+    "approved": "承認した（有効になった）。職員に、承認した ID をそのまま伝える。ほかの未確定は、一件ずつ review_item で確かめる",
+    "reject": ("まだ何も書いていない。職員が窓で「差し戻す」を選んだ。職員に「Mac の画面に、差し戻す理由を打つ窓が出ます」と伝えてから、"
+               "rejectToken で reject_reason を呼ぶ。理由は職員が窓に打つ。会話で理由を尋ねない・受け取らない・自分で考えない"),
+    "more": ("まだ何も書いていない。中身が長く、読み切れていない。職員に「続きの窓が出ます」と伝えてから、同じ code・target_id と "
+             "continueToken で review_item を呼ぶ。印は一度だけ、%d 秒だけ有効。中身を言い当てようとしない" % review_window.choice.VALID_SECONDS),
+    "rejected": ("差し戻した（理由は記録に残した。Claude には返らない）。dependents があれば、その記録を根拠にする未確定の事実が残っている。"
+                 "自動では差し戻していない。件数と ID を職員に伝え、一件ずつ review_item で確かめる"),
+    "first": "何も書いていない。窓は出していない。first の記録（根拠の記録）を、先に一件ずつ review_item で確かめる",
+    "restart": "何も書いていない。印は使い切った。職員に理由（errors）をそのまま伝え、初めから（印なしで）review_item を呼ぶ",
+    "stopped": "何も書いていない。職員に理由（errors）をそのまま伝える。職員がもう一度と言ったら、review_item を呼ぶ（理由を読み替えて通さない）",
+    "reason": ("何も書いていない。打たれた理由は使えなかった（どれで止まったかは reason）。職員に理由（errors）を伝え、"
+               "もう一度 rejectToken で reject_reason を呼ぶ（会話で理由を尋ねない）"),
+    "busy": "何も書いていない。別の窓が開いている。職員にその窓を先に済ませてもらい、閉じてからもう一度呼ぶ",
+    "unavailable": ("何も書いていない。この Mac では窓を出せない。会話で承認・差し戻しを受ける形に戻さない。職員に理由（errors）を伝える。"
+                    "職員が端末で scripts/review_proposals.py を使うか、管理者に確かめてもらう"),
+}
+
+
+def _review_next(out):
+    if out.get("unknown"):
+        return UNKNOWN
+    if out.get("decision") in ("approved", "reject", "more", "rejected"):
+        return REVIEW_NEXT[out["decision"]]
+    if out.get("first"):
+        return REVIEW_NEXT["first"]
+    if out.get("window") in ("busy", "unavailable"):
+        return REVIEW_NEXT[out["window"]]
+    if out.get("reason"):
+        return REVIEW_NEXT["reason"]
+    return REVIEW_NEXT["restart" if out.get("restart") else "stopped"]
+
+
+def _review_summary(out):
+    target = out.get("target")
+    name = "%s %s" % (target["label"], target["id"]) if target else "対象"
+    if out.get("unknown"):
+        return "%s：%s が書かれたかどうかは分からない" % (out["code"], name)
+    return "%s：%s %s" % (out["code"], name, {"approved": "を承認した", "rejected": "を差し戻した"}.get(out.get("decision"), "は何も変えていない"))
+
+
+def _review(driver, code, target_id, token, open_resource=None):
+    mcp_guard.require_personal_allowed(driver)
+    out = review_window.review(driver, staff_id(), code, target_id, token or None, open_resource)
+    return dict(out, summary=_review_summary(out), next=_review_next(out))
+
+
+def _reject_reason(driver, code, token, open_resource=None):
+    mcp_guard.require_personal_allowed(driver)
+    out = review_window.reason(driver, staff_id(), code, token, open_resource)
+    return dict(out, summary=_review_summary(out), next=_review_next(out))
 
 
 server = mcp_entry.Server("nest-gate")
@@ -295,6 +352,45 @@ def provider_alias(code: str, alias_token: str) -> dict:
     connections.probe("personal")
     with connections.driver("personal") as d, resource_target.driver(d) as r:
         return _alias(d, r, code, alias_token)
+
+
+@server.tool()
+def review_item(code: str, target_id: str, continue_token: str = "") -> dict:
+    """未確定の一件について、受付が Mac の画面に確かめの窓を出し、職員がそこで中身を読んで、承認する・差し戻す・やめるを選ぶ。
+
+    決めるのは職員。この道具は、承認か差し戻しかを引数で受けない（引数は、本人の仮名・対象の ID・続きの印だけ）。
+    呼ぶ前に、対象の本人の仮名（C-……）と ID を職員に復唱し、「Mac の画面に、確かめの窓が出ます」と伝える。
+    窓には、その一件の中身（事実の文、根拠の引用、確度と情報源、出どころ、人や機関の名前）が出る。中身は Claude に返らない。
+    尋ねない・言い当てようとしない。長い中身は何枚かの窓に分かれ、承認・差し戻しのボタンは最後の一枚にだけ出る。
+    Return キーだけでは承認にも差し戻しにもならない（既定のボタンは「やめる」）。窓は 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない。
+    decision が approved なら承認した。reject なら、まだ何も書いていない：next のとおりに reject_reason を呼ぶ。
+    more なら、読み切れていない：next のとおりに、continueToken を continue_token に渡してもう一度呼ぶ（印は一度だけ、短い時間だけ有効）。
+    first が返ったら、根拠の記録が未確定で、窓は出していない。first の記録を先に確かめる。
+    ok が偽なら errors をそのまま職員に示し、next のとおりにする。理由を読み替えて通さない。一件ずつ呼ぶ（まとめて承認する道具は無い）。
+    unknown が真なら、書かれたかどうかは分からない。この道具が時間切れやつながりの切れで終わったとき（Request timed out など）も同じ。
+    出し直す前に、未確定の一覧で確かめる。"""
+    from nest import connections, resource_target
+    connections.probe("personal")
+    with connections.driver("personal") as d:
+        return _review(d, code, target_id, continue_token, open_resource=lambda: resource_target.driver(d))
+
+
+@server.tool()
+def reject_reason(code: str, reject_token: str) -> dict:
+    """review_item の窓で職員が「差し戻す」を選んだ後に、受付が Mac の画面に理由を打つ窓を出し、職員が打った理由で差し戻す。
+
+    理由を打つのは職員。この道具は、理由を受け取らない（引数は、本人の仮名と差し戻しの印だけ）。理由は Claude に返らない
+    （記録に残り、承認する人が端末で見る。照会口からは読めない）。会話で理由を尋ねない・受け取らない・自分で考えない。
+    呼ぶ前に、職員に「Mac の画面に、差し戻す理由を打つ窓が出ます」と伝える。窓は 110 秒で閉じる。
+    reject_token は review_item が返した差し戻しの印（rejectToken。一度だけ、短い時間だけ有効）。
+    理由が使えないとき（空・短すぎる・長すぎる・改行）は、書かずに止まり、どれで止まったか（reason）と新しい印が返る。
+    decision が rejected なら差し戻した。dependents（その記録を根拠にする未確定の事実のラベルと ID）があれば、件数と ID を職員に伝える。
+    「やめる」・窓を出せないときは、何も書かない。errors をそのまま職員に伝え、next のとおりにする。
+    unknown が真なら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
+    from nest import connections, resource_target
+    connections.probe("personal")
+    with connections.driver("personal") as d:
+        return _reject_reason(d, code, reject_token, open_resource=lambda: resource_target.driver(d))
 
 
 def _run():

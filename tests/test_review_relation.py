@@ -25,7 +25,9 @@ def test_show_prints_the_relation_and_its_evidence(capsys):
     parent = names["clientRelationKind"]["Parent"]
     assert "続柄：この人は本人 %s の%s（Parent）" % (CODE, parent) in out
     assert "Pending" in out and "Hearsay（%s）" % names["certainty"]["Hearsay"] in out
-    assert "続柄の根拠 %s（確度 Hearsay・話し手 Family・未確定。先に承認する）：母が電話で話した。" % REC in out
+    # 2027-01-01 河原さん（台帳 G-161・G-163）：確度と情報源は、並べて日本語の表示名で出す
+    assert "続柄の根拠 %s（確度・情報源：%s・%s・未確定。先に承認する）：母が電話で話した。" % (
+        REC, names["certainty"]["Hearsay"], names["informantKind"]["Family"]) in out
 
 
 def test_show_without_a_relation_says_so(capsys):
