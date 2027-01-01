@@ -698,7 +698,9 @@ def test_the_two_kinds_of_token_do_not_stand_in_for_each_other(world):
     choice_token, _, _ = document_token(world)
     screen = world["set_screen"](typed(ALIAS), pick(1), WRITE)
     _, text, out = call("provider_alias", {"code": CODE, "alias_token": choice_token})
-    assert not out["ok"] and screen.calls == [] and choice.MISSING in text and choice.TWO_GATES in text
+    # 呼び名を打つ窓の印の呼び名は「引き直しの印」（2027-01-01 河原さん。台帳 G-165・G-167）
+    assert not out["ok"] and screen.calls == [] and choice.TWO_GATES in text
+    assert choice.MISSING.replace("候補の印", "引き直しの印", 1) in text and "候補の印" not in text
     token, _, _ = alias_token(world)
     _, text, out = call("choose_provider", {"code": CODE, "choice_token": token})
     assert not out["ok"] and screen.calls == [] and world["sent"] == [] and choice.MISSING in text

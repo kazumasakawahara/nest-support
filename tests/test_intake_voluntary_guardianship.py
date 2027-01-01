@@ -262,7 +262,9 @@ def test_ng_actions_are_listed_in_a_fixed_order():
     """台帳 G-130：危険度が同じ禁忌の順が毎回同じになるよう、並びの最後に ID を置く。危険度の順は変えない。"""
     for name in ("emergency-protocol", "neo4j-support-db", "ecomap-generator"):
         text = (REPO / "claude-skills" / name / "SKILL.md").read_text(encoding="utf-8")
-        orders = [line for line in text.splitlines() if "ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END" in line]
+        # v0.16（台帳 G-167）：有効なものを先に、失効したものを後に並べる語（expired など）が、危険度の順の前に入る
+        orders = [line for line in text.splitlines()
+                  if "ORDER BY" in line and "CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END" in line]
         assert orders, name
         for line in orders:
             assert line.strip().endswith(", n.ngActionId"), "%s：%s" % (name, line)

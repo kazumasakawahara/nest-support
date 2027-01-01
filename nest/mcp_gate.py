@@ -4,6 +4,8 @@
 - provider_alias（E-2。2026-12-31 河原さん。台帳 G-154）：書面の提供元の候補が、原文の名前では無い・多すぎるとき、受付が Mac に
   文字を打つ窓を出し、職員がそこに別の呼び名を打つ。道具は呼び名を引数で受けず、返事・理由・注意・次にすることのどこにも呼び名を入れない
 - 道具は submit_proposal・link_organization・organization_candidates・choose_provider・provider_alias・review_item・reject_reason
+- 失効の案（changes。正典 v0.16。2027-01-01 河原さん。台帳 G-167）：submit_proposal が変更の案（CHP-…）を未確定で入れ、review_item の窓で
+  職員が承認したときに、対象の禁忌・推奨ケアの終わりの日が書かれる。返事には、対象のラベルと ID だけを入れ、日付と事実の文は入れない
 - review_item・reject_reason（L-エ。2027-01-01 河原さん。台帳 G-161〜G-163。nest/gate/review_window.py）：承認・差し戻しは、受付が Mac に出す窓で
   職員が行う。窓に出す中身（事実の文・引用・人や機関の名前）と差し戻しの理由は、返事・理由・注意・次にすることのどこにも入れない。
   長い中身は何枚かの窓に分け、承認・差し戻しのボタンは最後の一枚にだけ出す。読み切れなければ続きの印を返す。端末の道具は、窓を使えないときのために残す
@@ -122,7 +124,9 @@ def _review_summary(out, no_target="本人の仮名か対象の ID を確かめ�
     name = "%s %s" % (target["label"], target["id"])
     if out.get("unknown"):
         return "%s：%s が書かれたかどうかは分からない" % (out["code"], name)
-    return "%s：%s %s" % (out["code"], name, {"approved": "を承認した", "rejected": "を差し戻した"}.get(out.get("decision"), "は何も変えていない"))
+    applied = "".join("（%s %s の終わりの日を書いた）" % (a["label"], a["id"]) for a in out.get("applied") or [])  # 失効の案。日付は入れない
+    return "%s：%s %s%s" % (out["code"], name, {"approved": "を承認した", "rejected": "を差し戻した"}.get(out.get("decision"), "は何も変えていない"),
+                          applied)
 
 
 def _review(driver, code, target_id, token, open_resource=None):
@@ -267,6 +271,10 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     別の呼び名を打つ窓が出ることを職員に伝えてから provider_alias を呼ぶ。呼び名は職員が窓に打つ。会話で呼び名を尋ねない・受け取らない。
     職員が会話に呼び名を書いても、案の providerName を書き換えて出し直さない（providerName は原文に書かれた名前のまま）。
     関わりの機関（orgChoices）も同じで、候補の数と印だけが返る。link_organization を呼ぶと、窓が出る。
+    失効の案（proposal の changes。今ある禁忌・推奨ケアが、今は当てはまらなくなったとき）も、ここから出す。変更の案（CHP-…）が
+    未確定で入り、禁忌・推奨ケアはまだ変わらない。職員が review_item の窓で承認したときに、終わりの日が書かれる。
+    既にある有効な記録（REC-…）を根拠にする失効の案だけのときは、original は空でよい。終わりの日を自分で決めない
+    （根拠の引用か、記録の日付に無ければ止まる）。同じ対象に未確定の失効の案があると止まり、先にある案の ID（CHP-…）が errors に出る。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")
@@ -367,6 +375,7 @@ def review_item(code: str, target_id: str, continue_token: str = "") -> dict:
     尋ねない・言い当てようとしない。長い中身は何枚かの窓に分かれ、承認・差し戻しのボタンは最後の一枚にだけ出る。
     Return キーだけでは承認にも差し戻しにもならない（既定のボタンは「やめる」）。窓は 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない。
     decision が approved なら承認した。reject なら、まだ何も書いていない：next のとおりに reject_reason を呼ぶ。
+    失効の案（CHP-…）を承認すると、対象の禁忌・推奨ケアに終わりの日が書かれ、applied に対象のラベルと ID が返る（日付と事実の文は返らない）。
     more なら、読み切れていない：next のとおりに、continueToken を continue_token に渡してもう一度呼ぶ（印は一度だけ、短い時間だけ有効）。
     first が返ったら、根拠の記録が未確定で、窓は出していない。first の記録を先に確かめる。
     ok が偽なら errors をそのまま職員に示し、next のとおりにする。理由を読み替えて通さない。一件ずつ呼ぶ（まとめて承認する道具は無い）。

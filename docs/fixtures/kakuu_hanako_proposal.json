@@ -1,0 +1,14 @@
+{
+  "_fictional": "架空の案。名前「架空 花子（かくう はなこ）」は架空で、実在の人とは関係がない。承認の窓に人の名前が出ることを、練習用の DB で確かめるためのもの。端末で入れる前に、この行（_fictional）を外す（手順は docs/proposals/2027-01-01-expire-mac-steps.md）。Claude には渡さない",
+  "documentKind": "OwnCaseRecord",
+  "newPeople": [
+    {"ref": "mother", "familyName": "架空", "givenName": "花子", "familyNameKana": "かくう", "givenNameKana": "はなこ",
+     "relation": {"kind": "Parent", "quote": "母は本人と同居しており、毎朝の服薬を見守っていると話した。"}}
+  ],
+  "facts": [
+    {"quote": "母は本人と同居しており、毎朝の服薬を見守っていると話した。", "recordKind": "Interview", "certainty": "SelfReport",
+     "informantKind": "Family", "heardOn": "2027-01-05", "toldBy": "mother"},
+    {"quote": "母によると、本人は雨の日は外出をいやがる。", "recordKind": "Interview", "certainty": "Hearsay",
+     "informantKind": "Family", "heardOn": "2027-01-05", "toldBy": "mother"}
+  ]
+}

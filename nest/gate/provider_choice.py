@@ -41,7 +41,7 @@ from nest.gate.proposal import CLIENT_OF, held_quotes
 
 CHOICE_ERROR = "提供元の機関が未確定"  # 入口の点検が、選ぶ前に必ず出す理由の頭
 STORE = Store()
-ALIAS_STORE = Store()  # 引き直しの印 → 控え。候補の印（STORE）とは別に置く（互いの代わりに使えない）
+ALIAS_STORE = Store("引き直しの印")  # 引き直しの印 → 控え。候補の印（STORE）とは別に置く（互いの代わりに使えない）
 
 
 def _stop(stage, errors, warnings=()):

@@ -12,12 +12,16 @@
 - 人（Person）の承認・却下では、その人から張った未確定の続柄（RELATED_TO）も一緒に Active・Inactive にし、関係ごとに AuditLog
   （targetLabel RELATED_TO、targetId は人の ID）を残す。人の承認は、続柄の根拠の記録が未確定なら止まる（正典 v0.14 §7。台帳 G-102）
 - 承認は Staff -[:APPROVED {at, selfApproval}]-> 対象 で残す。承認・却下とも AuditLog（Approve／Reject）を残す
+- 変更の案（ChangeProposal。正典 v0.16 §7。台帳 G-167）の承認は、同じトランザクションで対象に当てる：Expire なら、対象の validTo を書く。
+  対象の status は変えない。AuditLog は変更の案の Approve 一件だけ。書く直前に、対象が今も有効で、その本人のもので、終わりの日が
+  窓を出した時（expect）と同じであることを確かめ、違えば何も変えない。却下では対象は変わらない
 - 却下には理由を一行（200 字まで）添えられる（任意）。AuditLog の reason に残す。名前を書かない（正典 v0.12。台帳 G-91）
 手本：tsunagu-net の tsunagu/gate/approve.py（読むだけ）。
 """
 from datetime import datetime, timezone
 
-from nest import ids
+from nest import ids, semantics
+from nest.gate import intake
 from nest.gate import validate as gv
 from nest.gate import write as gw
 
@@ -66,6 +70,103 @@ CALL (c) {
   MATCH (c)<-[:ABOUT]-(:Record)<-[:EVIDENCED_BY]-(n:Involvement) WHERE n.status = 'Pending' RETURN n
 }
 RETURN DISTINCT labels(n)[0] AS label, n AS node"""
+
+
+# 変更の案と、その対象の今の様子（正典 v0.16）。承認の直前の点検、承認の窓、端末の表示が同じこれを読む
+CHANGE_TARGET = """MATCH (p:ChangeProposal {changeProposalId: $id})
+OPTIONAL MATCH (p)-[:TARGETS]->(t)
+OPTIONAL MATCH (p)-[:ABOUT]->(c:Client)
+RETURN p.kind AS kind, p.targetLabel AS targetLabel, p.targetId AS targetId, p.payload AS payload,
+       labels(t)[0] AS label, coalesce(t.ngActionId, t.carePreferenceId) AS id, t.status AS status,
+       toString(t.validTo) AS validTo, toString(t.validFrom) AS validFrom,
+       EXISTS { (c)-[:MUST_AVOID|REQUIRES]->(t) } AS mine, t AS node,
+       COUNT { (t)-[:EVIDENCED_BY]->(:Record) } AS registered"""
+SET_VALID_TO = "MATCH (t:%s {%s: $id}) WHERE t.status = 'Active' SET t.validTo = date($day) RETURN count(t) AS n"
+
+
+def change_target(tx, change_id):
+    """変更の案の項目と、対象の今の様子（一行）。無ければ None。読むだけ。"""
+    rows = [r.data() if hasattr(r, "data") else dict(r) for r in tx.run(CHANGE_TARGET, id=change_id)]
+    return rows[0] if rows else None
+
+
+CHANGE_SHAPES = {"NgAction": ("riskLevel", "action"), "CarePreference": ("category", "instruction")}  # (括弧に出す項目, 事実の文)
+
+
+def change_subject(label, node):
+    """失効の案の対象を、人が読む言葉にする。返り値 (種類の名前, 括弧に出す言葉 | None, 事実の文 | None)。英語の値を出さない。"""
+    head, main = CHANGE_SHAPES.get(label, (None, None))
+    node = node or {}
+    value = node.get(head) if head else None
+    enum = gv.canon.load(gv.SCHEMA)["enumBindings"].get("%s.%s" % (label, head))
+    shown = semantics.enum_names().get(enum, {}).get(value, value) if enum else value
+    return gv.CHANGE_TARGETS.get(label, "対象"), shown if shown not in (None, "") else None, node.get(main) if main else None
+
+
+def change_lines(change, payload, evidence, today):
+    """失効の案の、終わりの日の行（承認の窓と端末の表示が同じこれを出す）：今の終わりの日 → 新しい終わりの日 → 出どころ → 承認するとどう出るか。
+    change は対象の今の様子（status・validTo）、evidence は根拠の記録（quote・heardOn・aboutDate）、today は日本の日付。"""
+    before, found = semantics.iso_day(change.get("validTo")), gv.payload_of(payload)
+    out = ["  今の終わりの日：%s" % ("無い（有効）" if before is None else "%s（今は%s）" % (
+        before, "失効" if semantics.expired(before, today) else "有効"))]
+    if found is None:
+        return out + ["  新しい終わりの日：読めない。差し戻す"]
+    day = found["validTo"]
+    out.append("  新しい終わりの日：%s（この日までは有効。翌日から失効）" % day)
+    source = next((s for s in (intake.date_source(day, e.get("quote"), e.get("heardOn"), e.get("aboutDate")) for e in evidence) if s), None)
+    if source is None:
+        out.append("  終わりの日の出どころ：確かめられない（根拠の記録の引用・聞いた日・出来事の日のどれにも合わない）。差し戻す")
+    else:
+        out.append("  終わりの日の出どころ：%s%s" % (intake.SOURCE_WORDS[source[0]], "（%s）" % source[1] if source[1] else ""))
+    if change.get("status") != "Active":
+        out.append("  承認すると：承認できない（対象が有効でない）。差し戻す")
+    elif before == day:
+        out.append("  承認すると：承認できない（今の終わりの日と同じ日）。差し戻す")
+    elif semantics.expired(day, today):
+        out.append("  承認すると：今日（%s）から、失効として出る" % semantics.iso_day(today))
+    else:
+        out.append("  承認すると：%s までは有効として出る。翌日から、失効として出る" % day)
+    return out
+
+
+def _change_errors(tx, target_id, expect):
+    """変更の案を当てる直前の点検。返り値 (止める理由, 当てる内容 {label, id, validTo, before})。"""
+    row = change_target(tx, target_id)
+    where = "ChangeProposal %s" % target_id
+    if not row or not row.get("label") or row["label"] != row.get("targetLabel") or row.get("id") != row.get("targetId"):
+        return ["%s の対象が無いか、案の項目と違う。何も変えていない。管理者が確かめる" % where], None
+    errors = []
+    label, tid = row["label"], row["id"]
+    found = gv.payload_of(row.get("payload"))
+    if row.get("kind") != "Expire":
+        errors.append("%s の種類（%s）は、当て方が決まっていない。当てられるのは Expire（失効）だけ" % (where, row.get("kind")))
+    if found is None:
+        errors.append("%s の payload を読めない（{\"validTo\": 実在する日} だけ）。差し戻して出し直す" % where)
+    if label not in gv.CHANGE_TARGETS:
+        errors.append("%s の対象 %s %s は、禁忌でも推奨ケアでもない" % (where, label, tid))
+    if errors:
+        return errors, None
+    day, before = found["validTo"], semantics.iso_day(row.get("validTo"))
+    if not row.get("mine"):
+        errors.append("%s の対象 %s は、この本人の%sでない" % (where, tid, gv.CHANGE_TARGETS[label]))
+    if row.get("status") != "Active":
+        errors.append("%s の対象 %s は有効でない（%s）。失効にできるのは、有効な%sだけ。差し戻す"
+                      % (where, tid, row.get("status"), gv.CHANGE_TARGETS[label]))
+    if before == day:
+        errors.append("%s の対象 %s の今の終わりの日と同じ日（%s）。変わらないので当てない。差し戻す" % (where, tid, day))
+    start = semantics.iso_day(row.get("validFrom"))
+    if start and day < start:
+        errors.append("%s の終わりの日 %s が、対象 %s の有効の始まり（%s）より前。差し戻す" % (where, day, tid, start))
+    if expect is not None and semantics.iso_day(expect.get("validTo")) != before:
+        errors.append("%s の対象 %s の終わりの日が、窓を出した後に変わった。何も変えていない。もう一度、窓で確かめる" % (where, tid))
+    return errors, {"label": label, "id": tid, "validTo": day, "before": before}
+
+
+def _apply_change(tx, change):
+    """対象の終わりの日を書く（失効）。状態は変えない。"""
+    done = list(tx.run(SET_VALID_TO % (change["label"], gw.key_of(change["label"])), id=change["id"], day=change["validTo"]))
+    if not done or done[0]["n"] != 1:
+        raise gw.Rejected(["%s %s の終わりの日を書けなかった（同時に他の操作があった可能性）。何も変えていない" % (change["label"], change["id"])])
 
 
 def _quotes(tx, label, key, target_id):
@@ -150,30 +251,35 @@ def pending_dependents(tx, label, target_id):
     return [{"label": r["label"], "id": r["id"]} for r in tx.run(DEPENDENTS % keys, id=target_id)]
 
 
-def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None):
+def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None, expect=None):
     """全件を先に確かめ、一件でもだめなら何も変えない。"""
     errors = []
     gw.actor_role(tx, actor, errors)
-    origins = []
+    origins, planned = [], {}
     if not errors:
         for label, key, target_id in targets:
             errs, origin = _check(tx, action, actor, label, key, target_id)
             if not errs and action == "Approve":
                 errs = _evidence_errors(tx, label, key, target_id)
+            if not errs and action == "Approve" and label == "ChangeProposal":
+                errs, planned[target_id] = _change_errors(tx, target_id, expect)
             errors.extend(errs)
             origins.append(origin)
     if not errors and len(targets) > 1 and "AiExtracted" in origins:
         errors.append("AI 由来のものはまとめて承認・却下しない。一件ずつ、原文の引用と照らして決める（D9）")
     if errors:
         raise gw.Rejected(errors)
-    shown, selfs, related = [], [], []
+    shown, selfs, related, changes = [], [], [], []
     for label, key, target_id in targets:
         shown.extend(_quotes(tx, label, key, target_id))
         self_approval, changed = _change(tx, action, actor, label, key, target_id, request_id, now, new_id, reason)
         selfs.append(self_approval)
         related.extend(changed)
+        if planned.get(target_id):  # 変更の案を、同じトランザクションで対象に当てる（正典 v0.16 §7）
+            _apply_change(tx, planned[target_id])
+            changes.append(planned[target_id])
     dependents = [d for label, _, target_id in targets for d in pending_dependents(tx, label, target_id)] if action == "Reject" else []
-    return shown, selfs, related, dependents
+    return shown, selfs, related, dependents, changes
 
 
 def _targets(raw, out):
@@ -195,7 +301,7 @@ def _targets(raw, out):
     return targets
 
 
-def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, out, reason=None):
+def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, out, reason=None, expect=None):
     if not ids.is_valid_id(actor, "STF"):
         out["errors"].append("actorStaffId %r は職員の ID（STF-…）でなければならない" % (actor,))
     if not request_id:
@@ -207,8 +313,8 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
         return out
     try:
         with driver.session(database=database) as s:
-            shown, selfs, related, dependents = s.execute_write(_decide_all, action, actor, targets, request_id,
-                                                    now or datetime.now(timezone.utc), new_id, reason)
+            shown, selfs, related, dependents, changes = s.execute_write(
+                _decide_all, action, actor, targets, request_id, now or datetime.now(timezone.utc), new_id, reason, expect)
     except gw.Rejected as e:
         out["errors"] = e.errors
         return out
@@ -217,16 +323,20 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
         out["dependents"] = dependents
     if action == "Approve":
         out["selfApproval"] = selfs[0] if len(selfs) == 1 else selfs
+    if changes:  # 変更の案を当てた対象（ラベル・ID・新しい終わりの日・前の終わりの日）
+        out["changes"] = changes
     return out
 
 
-def approve(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j"):
-    """一件を承認する。出力の shown に、その事実の原文の引用を並べる。"""
+def approve(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", expect=None):
+    """一件を承認する。出力の shown に、その事実の原文の引用を並べる。
+    expect は、変更の案（ChangeProposal）を承認するときに、承認の画面が見た対象の今の終わりの日（{"validTo": 日付 | None}）。
+    渡すと、書く直前に同じかを確かめ、違えば何も変えない。"""
     out = {"ok": False, "errors": [], "requestId": request_id, "action": "Approve", "target": target}
     if not isinstance(target, dict):
         out["errors"].append("承認は一件ずつ（{label, id}）。一覧は渡せない")
         return out
-    return _run("Approve", driver, actor_staff_id, [target], request_id, now, new_id, database, out)
+    return _run("Approve", driver, actor_staff_id, [target], request_id, now, new_id, database, out, expect=expect)
 
 
 def reject(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", reason=None):

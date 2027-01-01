@@ -11,6 +11,7 @@
 | `kakuu_mio.md` | A　架空 みお | 交代と失効 |
 | `kakuu_kenta.md` | B　架空 けんた | 食い違い、根拠を足す、他の機関の書面 |
 | `kakuu_sakura.md` | C　架空 さくら | 差し戻し、実名の扱い、写真からの文字起こし、任意後見（効力前） |
+| `kakuu_hanako_original.txt`・`kakuu_hanako_proposal.json` | 名前のある架空の人（架空 花子） | 承認の窓に、人の名前とかなが出ること（本物の窓で見る。手順は `docs/proposals/2027-01-01-expire-mac-steps.md` の 3）。名前は案の JSON にだけあり、原文には無い。管理者が端末で入れ、Claude には渡さない |
 
 ## 書き方の決まり
 

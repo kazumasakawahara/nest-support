@@ -204,6 +204,20 @@ tsunagu-net の SEMANTICS v0.32 の BRS-49 と ENU-05・10・20 に合わせた�
 - 情報源の値で、事実の強さの順を付けない。書面の事実の確かさは、二段の確度（受けた側の `certainty` と、提供元の `providerCertainty`）で読む
 - 他の機関から口頭で聞いた記録（電話など）は、この決まりの外（自分の記録で `Agency`。`PROVIDED_BY` は無い。SEM-REC-04）
 
+### SEM-EXP-01 失効の読み方と、失効の案（2027-01-01 河原さん。台帳 G-167。正典 v0.16）
+
+- 失効は「前は事実だったが、今は当てはまらない」こと。禁忌・推奨ケアの終わりの日（`validTo`）で表す。そもそも事実でなかったもの（取り違え・読み違い）は失効にせず、取り消し（正典 v0.17 で作る）で扱う
+- **読み方：`validTo` が空なら有効。`validTo` の日は当日まで有効（その日を含む）。翌日から失効。** 「今日」は日本の日付（照会では `date({timezone: 'Asia/Tokyo'})`。DB の時計は日本時間とは限らない）。照会の書き方は「`validTo` が空でなく、`validTo < today`」の一つにそろえる
+- 失効しても、状態（`status`）は有効（`Active`）のまま。無効（`Inactive`）は、差し戻し・取り消しのためのもので、失効と取り違えない
+- 失効したものを、黙って落とさない。緊急時は、有効な禁忌の後に、失効したものを短く（事実の文と終わりの日だけ）出す。有効なものが 0 件で失効だけがあるとき、確認の記録があっても「確認済み（0 件）」とだけ言わず、「有効 0 件・失効 n 件」と言う
+- 終わりの日を書く道は、失効の案（`ChangeProposal`。種類 `Expire`）だけ。Claude が案を出し、未確定で入り、職員が承認したときに、対象の `validTo` が同じトランザクション（ひとまとまりの書き込み。途中で止まれば全部が無かったことになる）で書かれる。承認の記録（`AuditLog`）は、失効の案の `Approve` 一件
+- 根拠は、同じ案の新しい自分の記録か、既にある有効な記録。既にある記録を根拠にするとき、案の引用は、その記録に残っている引用（`Record.quote`）の中にある文字と一字も違わないこと（全文の一致ではない）
+- 終わりの日の出どころ：根拠の引用に「日」まで書かれた日付（和暦と月末の換算は受付の決まりと同じ）か、根拠の記録の聞いた日（`heardOn`）・出来事の日（`aboutDate`）と一致するときだけ受ける。どれにも合わなければ止め、職員の補足メモを原文にした新しい記録を根拠に出し直す。Claude は終わりの日を自分で決めない
+- 根拠の記録が見立て（`Inference`）だけの失効の案は、禁忌では止め、推奨ケアでは注意を出して通す（禁忌・推奨ケアを作るときと同じ。SEM-REC-04）
+- 同じ対象に未確定の失効の案があるときは、二つ目を止め、先にある案の ID（CHP-…）を返す。今の終わりの日と同じ日の案、有効の始まり（`validFrom`）より前の日の案も止める
+- 一度書いた終わりの日を別の日に変えるのも、新しい失効の案で行う。終わりの日を外す（空に戻す）道は、今は無い。誤って承認した失効を戻すのは、取り消し（v0.17）で扱う
+- **数え方の違い（今回はどちらも変えない）：** 続柄の `until`・関わりの `endDate` は「今日以前なら終了」（その日は、もう終了）。禁忌・推奨ケアの `validTo` は「当日まで有効」（その日は、まだ有効）。一日ずれる。そろえるかどうかは、交代の計画（正典 v0.18）で決める
+
 ## 項目の表示名（2026-11-11 河原さん。段階 L の確かめ）
 
 承認の前に職員が見る画面（`scripts/review_proposals.py show`）に出す項目の日本語の表示名。コード（`nest/semantics.py` の `field_names`）はこの表から読む。
@@ -276,6 +290,10 @@ tsunagu-net の SEMANTICS v0.32 の BRS-49 と ENU-05・10・20 に合わせた�
 | `RetentionDecision` | `decision` | 判断 |
 | `RetentionDecision` | `reason` | 理由 |
 | `RetentionDecision` | `nextReviewOn` | 次の見直しの日 |
+| `ChangeProposal` | `kind` | 変更の種類 |
+| `ChangeProposal` | `targetLabel` | 対象の種類 |
+| `ChangeProposal` | `targetId` | 対象の ID |
+| `ChangeProposal` | `payload` | 変える項目と値 |
 | `Client` | `displayCode` | 仮名 |
 | `Client` | `birthDatePrecision` | 生年月日の精度 |
 | `Client` | `bloodType` | 血液型 |
@@ -381,6 +399,7 @@ tsunagu-net と同じ列挙（`status`・`origin`・`certainty`・`informantKind
 | `contactKind` | `Accompaniment` | 同行 |
 | `contactKind` | `Meeting` | 会議 |
 | `contactKind` | `Correspondence` | 文書・メール・FAX 等のやり取り |
+| `changeKind` | `Expire` | 失効 |
 | `effectiveness` | `Effective` | 効果があった |
 | `effectiveness` | `Ineffective` | 効果がなかった |
 | `effectiveness` | `Neutral` | どちらとも言えない |

@@ -2,8 +2,10 @@
 
 コードに日本語名の対応表を直に書かず、ここから読む。
 """
+import datetime as dt
 import functools
 import re
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 SEMANTICS = Path(__file__).resolve().parents[1] / "docs" / "SEMANTICS.md"
@@ -111,3 +113,27 @@ def source_of(informant_kind, provided, told, kind):
     if kind == "Observation":
         return SOURCE_OBSERVED
     return SOURCE_UNKNOWN
+
+
+# ---- 失効の読み方（SEM-EXP-01。2027-01-01 河原さん。台帳 G-167） ----
+JAPAN = ZoneInfo("Asia/Tokyo")
+
+
+def today(now=None):
+    """日本の日付の「今日」。now は時差つきの日時（渡さなければ今）。"""
+    return (now or dt.datetime.now(dt.timezone.utc)).astimezone(JAPAN).date()
+
+
+def iso_day(value):
+    """日付（文字列・Python の日付・neo4j の日付）を YYYY-MM-DD の文字列にする。空は None。"""
+    if value is None or value == "":
+        return None
+    if hasattr(value, "iso_format"):
+        return value.iso_format()[:10]
+    return value.isoformat()[:10] if hasattr(value, "isoformat") else str(value)[:10]
+
+
+def expired(valid_to, day):
+    """終わりの日（validTo）の日までは有効（当日を含む）。翌日から失効。終わりの日が空なら有効。"""
+    end, now = iso_day(valid_to), iso_day(day)
+    return end is not None and now > end

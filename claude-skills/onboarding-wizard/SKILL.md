@@ -56,11 +56,17 @@ WITH c, today, history, sum(CASE WHEN w.status = 'Active' THEN 1 ELSE 0 END) AS 
 WITH c, today, history, {active: wA, pending: wP} AS wishes
 UNWIND ['LifeThreatening', 'Panic', 'Discomfort'] AS level
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction {riskLevel: level}) WHERE n.status IN ['Active', 'Pending']
-WITH c, today, history, wishes, level, sum(CASE WHEN n.status = 'Active' THEN 1 ELSE 0 END) AS nA, sum(CASE WHEN n.status = 'Pending' THEN 1 ELSE 0 END) AS nP
-WITH c, today, history, wishes, collect({riskLevel: level, active: nA, pending: nP}) AS ngActions
+WITH c, today, history, wishes, level,
+     sum(CASE WHEN n.status = 'Active' AND NOT (n.validTo IS NOT NULL AND n.validTo < today) THEN 1 ELSE 0 END) AS nA,
+     sum(CASE WHEN n.status = 'Pending' THEN 1 ELSE 0 END) AS nP,
+     sum(CASE WHEN n.status = 'Active' AND n.validTo IS NOT NULL AND n.validTo < today THEN 1 ELSE 0 END) AS nE
+WITH c, today, history, wishes, collect({riskLevel: level, active: nA, pending: nP, expired: nE}) AS ngActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status IN ['Active', 'Pending']
-WITH c, today, history, wishes, ngActions, sum(CASE WHEN p.status = 'Active' THEN 1 ELSE 0 END) AS pA, sum(CASE WHEN p.status = 'Pending' THEN 1 ELSE 0 END) AS pP
-WITH c, today, history, wishes, ngActions, {active: pA, pending: pP} AS carePreferences
+WITH c, today, history, wishes, ngActions,
+     sum(CASE WHEN p.status = 'Active' AND NOT (p.validTo IS NOT NULL AND p.validTo < today) THEN 1 ELSE 0 END) AS pA,
+     sum(CASE WHEN p.status = 'Pending' THEN 1 ELSE 0 END) AS pP,
+     sum(CASE WHEN p.status = 'Active' AND p.validTo IS NOT NULL AND p.validTo < today THEN 1 ELSE 0 END) AS pE
+WITH c, today, history, wishes, ngActions, {active: pA, pending: pP, expired: pE} AS carePreferences
 OPTIONAL MATCH (c)-[:HAS_CONDITION]->(cd:Condition) WHERE cd.status IN ['Active', 'Pending']
 WITH c, today, history, wishes, ngActions, carePreferences, sum(CASE WHEN cd.status = 'Active' THEN 1 ELSE 0 END) AS cdA, sum(CASE WHEN cd.status = 'Pending' THEN 1 ELSE 0 END) AS cdP
 WITH c, today, history, wishes, ngActions, carePreferences, {active: cdA, pending: cdP} AS conditions
@@ -118,6 +124,7 @@ RETURN c.displayCode AS code, history, wishes, ngActions, carePreferences, condi
 
 - どの項目も、確定（`active`）と未確定（`pending`。職員の承認を待っている）を分けて返す。**未確定だけの項目は「聞いた（未確定 … 件。承認がまだ）」と書き、確定と同じに扱わない**
 - `ngActions` は危険度ごと（生命に関わる・パニックを招く・不快・ストレス）に、0 件の危険度も返す。**危険度ごとに聞いたかどうかを書く。**「不快・ストレス」が 1 件あっても、「生命に関わる」が 0 件なら、そこは聞けていないかもしれない
+- **失効**：`ngActions`・`carePreferences` の `expired` は、失効した禁忌・推奨ケアの数（終わりの日 `validTo` の翌日から失効。当日までは有効。SEMANTICS SEM-EXP-01）。`active` には入らない。**失効したものは「登録済み」「聞いた」に数えない。** 前は事実だったが今は当てはまらないものなので、その危険度・その項目は**今の様子を聞く**（「前は …… を避けていたが、今はどうか」）。有効 0 件で失効だけのときは、確認があっても「確認済み（0 件）」とだけ書かず、「有効 0 件・失効 … 件。今の様子を聞く」と書く
 - `certificates` は種類ごと（療育手帳・身体障害者手帳・精神障害者保健福祉手帳・受給者証など）。返らなかった種類は登録が無い
 - `involvements` は種類（`kind`）ごと。後見は類型（`guardianshipType`）ごとに分かれる。医療の関わり（`Medical`）と主治医（`primaryDoctors`）は柱 3 に書く。`ended` は終わった関わり（終わり方が終了、または終了日が今日以前）で、「聞いた」に数えない。`unknownEnd` は終わったかどうか未確認の数（`active`・`pending` に含まれる）
 - `assistance` は種類ごと（年金・手当・生活保護など）。`ended` は終了日が今日以前のもの
@@ -160,6 +167,7 @@ RETURN labels(n)[0] AS label, count(*) AS pending
 ### 確認済み（0 件）— 確認の日・誰に聞いたか
 ### 未確認（この項目は確認の記録を残せない）
 ### 終わったもの（終わった関わり・終了した公的扶助・終わった続柄の件数。「聞いた」に数えない）
+### 失効したもの（失効した禁忌・推奨ケアの件数。「聞いた」に数えない。今の様子を聞く）
 ### 次の面接で聞くこと（柱 4〜7）
 ### 確認の記録を職員が作るもの（「無い」と聞いたもの。誰に聞いたか）
 ```

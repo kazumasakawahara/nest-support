@@ -28,15 +28,19 @@ MATCH (c:Client {displayCode: $code})
 WITH c, date({timezone: 'Asia/Tokyo'}) AS today
 OPTIONAL MATCH (c)-[:MUST_AVOID]->(n:NgAction) WHERE n.status IN ['Active', 'Pending']
 WITH c, today, n ORDER BY CASE n.riskLevel WHEN 'LifeThreatening' THEN 0 WHEN 'Panic' THEN 1 ELSE 2 END, n.action, n.ngActionId
-WITH c, today, collect(CASE WHEN n IS NULL THEN NULL ELSE {action: n.action, riskLevel: n.riskLevel, status: n.status} END) AS ngActions
+WITH c, today, collect(CASE WHEN n IS NULL OR (n.validTo IS NOT NULL AND n.validTo < today) THEN NULL
+                            ELSE {action: n.action, riskLevel: n.riskLevel, status: n.status, validTo: n.validTo} END) AS ngActions,
+     sum(CASE WHEN n.validTo IS NOT NULL AND n.validTo < today THEN 1 ELSE 0 END) AS expiredNgActions
 OPTIONAL MATCH (c)-[:REQUIRES]->(p:CarePreference) WHERE p.status IN ['Active', 'Pending']
-WITH c, today, ngActions, collect(CASE WHEN p IS NULL THEN NULL ELSE {category: p.category, instruction: p.instruction,
-       status: p.status} END) AS carePreferences
+WITH c, today, ngActions, expiredNgActions,
+     collect(CASE WHEN p IS NULL OR (p.validTo IS NOT NULL AND p.validTo < today) THEN NULL
+                  ELSE {category: p.category, instruction: p.instruction, status: p.status, validTo: p.validTo} END) AS carePreferences,
+     sum(CASE WHEN p.validTo IS NOT NULL AND p.validTo < today THEN 1 ELSE 0 END) AS expiredCarePreferences
 OPTIONAL MATCH (c)-[:HAS_CONDITION]->(cd:Condition) WHERE cd.status IN ['Active', 'Pending']
-WITH c, today, ngActions, carePreferences,
+WITH c, today, ngActions, expiredNgActions, carePreferences, expiredCarePreferences,
      collect(CASE WHEN cd IS NULL THEN NULL ELSE {name: cd.name, status: cd.status} END) AS conditions
 OPTIONAL MATCH (pp:Person)-[rt:RELATED_TO]->(c)
-WITH c, today, ngActions, carePreferences, conditions, pp, rt,
+WITH c, today, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, pp, rt,
      CASE WHEN rt IS NULL THEN NULL
           WHEN rt.until IS NOT NULL AND rt.until <= today THEN 'Ended'
           WHEN rt.status = 'Inactive' AND pp.status = 'Inactive' AND rt.until IS NULL THEN 'Rejected'
@@ -44,7 +48,7 @@ WITH c, today, ngActions, carePreferences, conditions, pp, rt,
           WHEN rt.since IS NOT NULL AND rt.since > today THEN 'NotStarted'
           WHEN rt.until IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS rstate
 ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 ELSE 1 END, rt.rank
-WITH c, today, ngActions, carePreferences, conditions,
+WITH c, today, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions,
      collect(CASE WHEN rstate IN ['Continuing', 'ContinuingUntil', 'NotStarted']
                   THEN {personId: pp.personId, kind: rt.kind, rank: rt.rank, status: rt.status, state: rstate,
                         since: rt.since, until: rt.until} END) AS people,
@@ -52,16 +56,16 @@ WITH c, today, ngActions, carePreferences, conditions,
 OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c) WHERE i.status IN ['Active', 'Pending']
 OPTIONAL MATCH (o:Organization)-[:HAS_INVOLVEMENT]->(i)
 OPTIONAL MATCH (q:Person)-[:HAS_INVOLVEMENT]->(i)
-WITH c, today, ngActions, carePreferences, conditions, people, endedRelations, i,
+WITH c, today, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations, i,
      collect(DISTINCT o.orgId) AS orgIds, collect(DISTINCT q.personId) AS personIds
-WITH c, today, ngActions, carePreferences, conditions, people, endedRelations, i, orgIds, personIds,
+WITH c, today, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations, i, orgIds, personIds,
      CASE WHEN i IS NULL THEN NULL
           WHEN i.howEnded IN ['Lapsed', 'DeclinedByPerson', 'EndedByAgency', 'Transitioned']
                OR (i.endDate IS NOT NULL AND i.endDate <= today) THEN 'Ended'
           WHEN i.startDate IS NOT NULL AND i.startDate > today THEN 'NotStarted'
           WHEN i.howEnded = 'Unknown' THEN 'UnknownEnd'
           WHEN i.endDate IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS istate
-WITH c, today, ngActions, carePreferences, conditions, people, endedRelations,
+WITH c, today, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations,
      collect(CASE WHEN istate IN ['Continuing', 'ContinuingUntil', 'NotStarted', 'UnknownEnd']
                   THEN {kind: i.kind, guardianshipType: i.guardianshipType, service: i.serviceTypeName, orgIds: orgIds,
                         personIds: personIds, status: i.status, state: istate, startDate: i.startDate,
@@ -70,11 +74,11 @@ WITH c, today, ngActions, carePreferences, conditions, people, endedRelations,
 OPTIONAL MATCH (r:CareRole)-[:ROLE_FOR]->(c) WHERE r.status IN ['Active', 'Pending']
 OPTIONAL MATCH (doer:Person)-[pf:PERFORMS]->(r)
 OPTIONAL MATCH (doer)-[dr:RELATED_TO]->(c)
-WITH c, today, ngActions, carePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r, doer, pf,
+WITH c, today, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r, doer, pf,
      count(dr) AS drels,
      sum(CASE WHEN dr.status IN ['Active', 'Pending'] AND (dr.until IS NULL OR dr.until > today) THEN 1 ELSE 0 END) AS dlive,
      sum(CASE WHEN dr.kind = 'Parent' AND (dr.status = 'Inactive' OR dr.until <= today) THEN 1 ELSE 0 END) AS dgoneParents
-WITH c, ngActions, carePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r, doer, pf,
+WITH c, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r, doer, pf,
      CASE WHEN doer IS NULL THEN NULL
           WHEN pf.until IS NOT NULL AND pf.until <= today THEN 'Ended'
           WHEN doer.status = 'Inactive' THEN 'Invalid'
@@ -86,18 +90,18 @@ WITH c, ngActions, carePreferences, conditions, people, endedRelations, involvem
           WHEN drels = 0 THEN 'NoRelation'
           WHEN dlive > 0 AND dgoneParents > 0 THEN 'ParentRelationEnded'
           ELSE NULL END AS dnote
-WITH c, ngActions, carePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r,
+WITH c, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r,
      collect(CASE WHEN doer IS NULL THEN NULL
                   ELSE {personId: doer.personId, state: dstate, note: dnote, since: pf.since, until: pf.until} END) AS performers,
      sum(CASE WHEN dstate IN ['Continuing', 'ContinuingUntil'] THEN 1 ELSE 0 END) AS currentPerformers,
      count(pf) AS performerLinks,
      sum(CASE WHEN dstate = 'RelationEnded' THEN 1 ELSE 0 END) AS relationEndedPerformers
-WITH c, ngActions, carePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r, performers,
+WITH c, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations, involvements, endedInvolvements, r, performers,
      CASE WHEN currentPerformers > 0 THEN 'Performed'
           WHEN performerLinks = 0 THEN 'NotRecorded'
           WHEN relationEndedPerformers > 0 THEN 'PerformerRelationEnded'
           ELSE 'NoCurrentPerformer' END AS performerState
-RETURN c.displayCode AS code, ngActions, carePreferences, conditions, people, endedRelations, involvements,
+RETURN c.displayCode AS code, ngActions, expiredNgActions, carePreferences, expiredCarePreferences, conditions, people, endedRelations, involvements,
        endedInvolvements,
        collect(CASE WHEN r IS NULL THEN NULL ELSE {name: r.name, status: r.status, performerState: performerState,
                performers: performers} END) AS careRoles
@@ -105,6 +109,7 @@ RETURN c.displayCode AS code, ngActions, carePreferences, conditions, people, en
 
 **0 行は「仮名が見つからない」。** 図を描かず、そう伝える。「今日」は日本の日付（`Asia/Tokyo`）。0 件の枝は空のリストで返る。
 
+- **失効したものは図に出さない。** 終わりの日（`validTo`）を過ぎた禁忌・推奨ケア（翌日から失効。当日までは有効。SEMANTICS SEM-EXP-01）は `ngActions`・`carePreferences` に入らず、**件数だけ**が `expiredNgActions`・`expiredCarePreferences` で返る。図の下に「失効した禁忌 … 件、失効した推奨ケア … 件。図には描いていない」と書く（0 件なら書かなくてよい）。中身は `neo4j-support-db` の照会 2・3 で見る。有効で終わりの日があるものは、ラベルに「（…… まで有効）」と添える
 - `ngActions` は危険度の順（生命に関わる → パニックを招く → 不快・ストレス）で返る。**返った禁忌は必ず全部描く**
 - `people`・`involvements` には今のものだけが入る。`state` が `ContinuingUntil` は「終了予定あり（`until`・`endDate` の日付）」、`NotStarted` は「開始前（`since`・`startDate` の日付）」とラベルに添える。`UnknownEnd`（終わったかどうか未確認）の関わりは点線でつなぎ、「終了未確認」と添える
 - 終わった続柄・関わりは図に描かず、**件数（`endedRelations`・`endedInvolvements`）を図の下に書く**（「終わった続柄 … 件、終わった関わり … 件。図には描いていない」）。0 件なら書かなくてよい
@@ -169,6 +174,7 @@ flowchart LR
 
 ```text
 - 禁忌 … 件（照会が返した件数。全部を図に描いた）
+- 失効した禁忌 … 件、失効した推奨ケア … 件（図には描いていない）
 - 終わった続柄 … 件、終わった関わり … 件（図には描いていない）
 - 親の役割ごとに、今の担い手として描かなかった人（担い手の続柄が終了（要確認）／開始前（日付）／終了／無効）
 - 0 件の枝：未確認／確認済み（0 件）の書き分け

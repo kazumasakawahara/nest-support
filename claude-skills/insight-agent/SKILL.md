@@ -50,15 +50,17 @@ ORDER BY times DESC
 ```cypher
 MATCH (s:SupportLog)-[:ABOUT]->(c:Client {displayCode: $code})
 WHERE s.status = 'Active' AND s.effectiveness = 'Effective'
-WITH s.situation AS situation, s.action AS action, count(*) AS times, max(s.date) AS lastDate
+WITH s.situation AS situation, s.action AS action, count(*) AS times, max(s.date) AS lastDate,
+     date({timezone: 'Asia/Tokyo'}) AS today
 WHERE times >= $minTimes
 OPTIONAL MATCH (c2:Client {displayCode: $code})-[:REQUIRES]->(p:CarePreference)
-  WHERE p.status IN ['Active', 'Pending'] AND p.instruction CONTAINS action
+  WHERE (p.status = 'Pending' OR (p.status = 'Active' AND NOT (p.validTo IS NOT NULL AND p.validTo < today)))
+    AND p.instruction CONTAINS action
 RETURN situation, action, times, lastDate, count(p) > 0 AS alreadyCarePreference
 ORDER BY times DESC
 ```
 
-`alreadyCarePreference` が偽で回数が多いものは、推奨ケアの候補として職員に知らせる（登録はしない）。
+`alreadyCarePreference` が偽で回数が多いものは、推奨ケアの候補として職員に知らせる（登録はしない）。`alreadyCarePreference` は、有効な推奨ケアと未確定の推奨ケアだけを見る。**失効した推奨ケア**（終わりの日 `validTo` の翌日から失効。当日までは有効。「今日」は日本の日付。SEMANTICS SEM-EXP-01）は**登録済みと数えない**。前に登録され、失効した関わり方がまた効いているなら、候補として職員に知らせる。
 
 ### 4. 職員ごとの記録の数（負担の偏り）
 

@@ -159,6 +159,7 @@ def test_repository_canon_labels():
         "Certificate", "PublicAssistance", "SupportLog",
         "Record", "Review", "AuditLog", "Organization", "Residence",
         "RetentionDecision",  # v0.11（2026-11-06 河原さん。止まる点 F-1。台帳 G-74）
+        "ChangeProposal",  # v0.16（2027-01-01 河原さん。失効の案。台帳 G-167）
     }
 
 
