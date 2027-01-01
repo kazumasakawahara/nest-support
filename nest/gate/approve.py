@@ -36,21 +36,26 @@ UNWIND recs AS r
 WITH DISTINCT r
 RETURN r.recordId AS recordId, r.quote AS quote, r.certainty AS certainty, r.informantKind AS informantKind, r.status AS status,
        r.kind AS kind, EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->() } AS told,
-       toString(r.heardOn) AS heardOn, toString(r.aboutDate) AS aboutDate, toString(r.receivedOn) AS receivedOn
+       toString(r.heardOn) AS heardOn, toString(r.aboutDate) AS aboutDate, toString(r.receivedOn) AS receivedOn,
+       [(ea:AuditLog)-[:AUDIT_FOR]->(r) WHERE ea.action IN ['Inactivate', 'Reject'] | ea.action] AS ended
 ORDER BY recordId"""
-EVIDENCE = "MATCH (t:%s {%s: $id})-[:EVIDENCED_BY]->(e:Record) RETURN e.recordId AS id, e.status AS status ORDER BY id"
+# ended は、その記録がどう終わったか（取り消し Inactivate・差し戻し Reject の記録の種類だけ。理由は読まない。台帳 G-174）
+EVIDENCE = ("MATCH (t:%s {%s: $id})-[:EVIDENCED_BY]->(e:Record) RETURN e.recordId AS id, e.status AS status, "
+            "[(ea:AuditLog)-[:AUDIT_FOR]->(e) WHERE ea.action IN ['Inactivate', 'Reject'] | ea.action] AS ended ORDER BY id")
 # 人の続柄（正典 v0.14 §7。台帳 G-102）。未確定の続柄は、その人の承認・却下で一緒に変わる
 RELATIONS = """MATCH (p:Person {personId: $id})-[r:RELATED_TO]->(c:Client)
 OPTIONAL MATCH (e:Record) WHERE e.recordId IN r.evidenceRecordIds
-WITH r, c, e, EXISTS { (e)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (e)-[:TOLD_BY]->() } AS told
-WITH r, c, collect(e {.recordId, .quote, .certainty, .informantKind, .status, .kind, provided: provided, told: told,
+WITH r, c, e, EXISTS { (e)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (e)-[:TOLD_BY]->() } AS told,
+     [(ea:AuditLog)-[:AUDIT_FOR]->(e) WHERE ea.action IN ['Inactivate', 'Reject'] | ea.action] AS ended
+WITH r, c, collect(e {.recordId, .quote, .certainty, .informantKind, .status, .kind, provided: provided, told: told, ended: ended,
                        heardOn: toString(e.heardOn), aboutDate: toString(e.aboutDate), receivedOn: toString(e.receivedOn)}) AS evidence
 RETURN r.kind AS kind, r.status AS status, r.certainty AS certainty, c.displayCode AS code, evidence
 ORDER BY kind, code"""
 RELATION_EVIDENCE = """MATCH (:Person {personId: $id})-[r:RELATED_TO {status: 'Pending'}]->(:Client)
 UNWIND r.evidenceRecordIds AS rid
 MATCH (e:Record {recordId: rid})
-RETURN DISTINCT e.recordId AS id, e.status AS status ORDER BY id"""
+RETURN DISTINCT e.recordId AS id, e.status AS status,
+       [(ea:AuditLog)-[:AUDIT_FOR]->(e) WHERE ea.action IN ['Inactivate', 'Reject'] | ea.action] AS ended ORDER BY id"""
 CHANGE_RELATIONS = """MATCH (p:Person {personId: $id})-[r:RELATED_TO {status: 'Pending'}]->(c:Client)
 SET r.status = $status
 RETURN r.kind AS kind, r.status AS status, r.certainty AS certainty, c.displayCode AS code ORDER BY kind, code"""
@@ -524,7 +529,8 @@ def _check(tx, action, actor, label, key, target_id):
 
 
 def evidence_state(tx, label, key, target_id):
-    """根拠の記録の状態。返り値 (種類, 記録の ID の並び)。種類は pending（未確定がある）・rejected（すべて差し戻し済み）・None（承認を止めない）。
+    """根拠の記録の状態。返り値 (種類, 記録の ID の並び)。種類は pending（未確定がある）・rejected（有効なものが無く、すべて差し戻し済みか取り消し済み）・None（承認を止めない）。
+    三つ目は、rejected のときの呼び名（取り消し済み・差し戻し済み・どちらか分からない）。
     承認の窓（L-エ。2027-01-01 河原さん。台帳 G-163）が、窓を出す前に同じ点検をするのに使う。読むだけ。"""
     rows = list(tx.run(EVIDENCE % (label, key), id=target_id))
     if label == "Person":  # 人は、未確定の続柄の根拠の記録を見る（人が話した記録は見ない。2026-11-12 河原さん）
@@ -533,19 +539,39 @@ def evidence_state(tx, label, key, target_id):
     if pending:
         return "pending", pending
     if rows and not any(r["status"] == "Active" for r in rows):
-        return "rejected", [r["id"] for r in rows]
-    return None, []
+        words = {gone_word(_ended(r)) for r in rows}
+        return "rejected", [r["id"] for r in rows], (words.pop() if len(words) == 1 else GONE_EITHER)
+    return None, [], None
+
+
+GONE_EITHER = "差し戻し済みか、取り消し済み"
+
+
+def _ended(row):
+    try:
+        return row["ended"]
+    except (KeyError, IndexError):
+        return None
+
+
+def gone_word(ended):
+    """有効でなくなった記録の呼び名（2027-01-01 河原さん。台帳 G-174）。取り消したものは「取り消し済み」、差し戻したものは
+    「差し戻し済み」。どちらか見分けられないときは、両方を並べる。"""
+    ended = list(ended or [])
+    return "取り消し済み" if "Inactivate" in ended else "差し戻し済み" if "Reject" in ended else GONE_EITHER
 
 
 def _evidence_errors(tx, label, key, target_id):
     """承認の前に、根拠の記録の状態を確かめる。根拠の無い対象（記録・人など）は確かめることが無い。"""
-    kind, found = evidence_state(tx, label, key, target_id)
+    state = evidence_state(tx, label, key, target_id)
+    kind, found = state[:2]
+    word = (state[2] if len(state) > 2 else None) or GONE_EITHER
     if kind == "pending":
         return ["%s %s の根拠の記録が未確定（%s）。先に根拠の記録を一件ずつ承認してから、この対象を承認する"
                 "（根拠が未確定のまま有効にしない。正典 §7）" % (label, target_id, "・".join(found))]
     if kind == "rejected":
-        return ["%s %s の根拠の記録がすべて差し戻し済み（%s）。この対象は承認できない。差し戻すか、新しい根拠で出し直す"
-                % (label, target_id, "・".join(found))]
+        return ["%s %s の根拠の記録がすべて%s（%s）。この対象は承認できない。差し戻すか、新しい根拠で出し直す"
+                % (label, target_id, word, "・".join(found))]
     return []
 
 

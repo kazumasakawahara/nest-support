@@ -398,7 +398,7 @@ def _check_held_facts(tx, plan, errors, warnings):
     - 別の記録を根拠に、同じ内容の事実が未確定・有効であるときは、注意で通す
     人の指定（origin が Human）の依頼と、新しい記録だけを根拠にする事実は、今までどおり（ここでは見ない）。"""
     made = {n["props"][n["key"]]: n for n in plan["nodes"] if n["label"] == "Record"}
-    today = plan.get("today") or semantics.today()
+    today, seen = plan.get("today") or semantics.today(), {}
     for node in plan["nodes"]:
         label, props = node["label"], node["props"]
         if label not in HELD_FACTS or props.get("origin") != "AiExtracted":
@@ -432,6 +432,23 @@ def _check_held_facts(tx, plan, errors, warnings):
                               "確かめた話を新しい記録にして、それを根拠に出す" % where)
                 continue
             warnings.append("%s: 根拠が見立て（確度 推測）の記録だけの%s。承認の前に、記録の引用と見比べて確かめる" % (where, what))
+        for rid in held:  # 一つの案の中の二重（2027-01-01 河原さん。台帳 G-174）
+            for other in seen.get((label, client, rid), []):
+                if not _same(props, other, main):
+                    continue
+                if label == "NgAction" and not _same(props, other, ("riskLevel",)):
+                    errors.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、危険度だけが違う同じ禁忌が二つある。入れない。"
+                                  "どちらが正しいかを決めてから出す" % (where, rid))
+                elif _same(props, other, rest):
+                    errors.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、同じ内容の%sが二つある。入れない。一つにして出す"
+                                  % (where, rid, what))
+                elif _plain(props.get("type")) == "Other":
+                    warnings.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、種類が「その他」の%sが二つある。別の%sのことが"
+                                    "あるので、未確定で入れた。同じものでないかを、職員が承認の前に確かめる" % (where, rid, what, what))
+                else:
+                    errors.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、種類が同じで、ほかの項目だけが違う%sが二つある。"
+                                  "入れない。一つにまとめて出す" % (where, rid, what))
+            seen.setdefault((label, client, rid), []).append(props)
         for rid in held:
             for row in tx.run(SAME_FACTS % (tie, key_of(label)), client=client, record=rid):
                 old = row["props"] or {}
@@ -455,9 +472,15 @@ def _check_held_facts(tx, plan, errors, warnings):
                                   "失効の案を取り消す（終わりの日が外れ、有効に戻る）。また当てはまるようになったのなら、今回の話を"
                                   "新しい記録にして、それを根拠に出す" % (where, rid, what, row["id"]))
                 elif label == "NgAction" and not _same(props, old, ("riskLevel",)):
-                    warnings.append("%s: 同じ記録 %s を根拠に、危険度の違う同じ禁忌 %s が既に%s。未確定で入れた。職員が承認の窓で"
-                                    "今の危険度と見比べる。承認の後に、古いほうを取り消す（取り消しの案を出す。先に取り消すと、"
-                                    "その間、緊急時に出ない）" % (where, rid, row["id"], state))
+                    if lower_risk(props.get("riskLevel"), old.get("riskLevel")):
+                        warnings.append("%s: 同じ記録 %s を根拠に、同じ禁忌 %s が既に%s。この案は、それより危険度が下がる。未確定で入れた。"
+                                        "今の危険度が正しければ、この案を差し戻す。重いほうを残すかどうかは、職員が承認の窓で"
+                                        "見比べて、職員が決める" % (where, rid, row["id"], state))
+                    else:
+                        after = ("承認の後に、古いほうを差し戻す（未確定のものは、差し戻しで扱う）" if state == "未確定" else
+                                 "承認の後に、古いほうを取り消す（取り消しの案を出す。先に取り消すと、その間、緊急時に出ない）")
+                        warnings.append("%s: 同じ記録 %s を根拠に、危険度の違う同じ禁忌 %s が既に%s。未確定で入れた。職員が承認の窓で"
+                                        "今の危険度と見比べる。%s" % (where, rid, row["id"], state, after))
                 elif _plain(props.get("type")) == "Other" and not _same(props, old, rest):
                     warnings.append("%s: 同じ記録 %s を根拠に、種類が「その他」の%s %s が既に%s。別の%sのことがあるので、未確定で入れた。"
                                     "同じものでないかを、職員が承認の前に確かめる" % (where, rid, what, row["id"], state, what))
@@ -475,6 +498,14 @@ OPTIONAL MATCH (w:AuditLog {action: 'Approve', targetLabel: 'ChangeProposal', re
 RETURN DISTINCT f.%s AS id, f.status AS status, toString(f.validTo) AS validTo, properties(f) AS props, properties(n) AS mine,
        rej.at AS rejectedAt, rej.reason AS rejectReason, gone.at AS withdrawnAt, w.reason AS withdrawReason
 ORDER BY id, withdrawnAt, rejectedAt"""
+
+
+RISK_ORDER = {"Discomfort": 1, "Panic": 2, "LifeThreatening": 3}
+
+
+def lower_risk(new, old):
+    """新しいほうの危険度が、古いほうより軽いか。"""
+    return RISK_ORDER.get(new, 0) < RISK_ORDER.get(old, 0)
 
 
 def fact_twins(tx, label, fact_id, today=None):
@@ -495,7 +526,8 @@ def fact_twins(tx, label, fact_id, today=None):
             out.append({"kind": "rejected", "id": r["id"], "day": japan_day(r["rejectedAt"]), "reason": r["rejectReason"]})
         elif (label == "NgAction" and r["status"] in ("Active", "Pending") and not semantics.expired(r["validTo"], today)
               and not _same(mine, old, ("riskLevel",))):
-            out.append({"kind": "risk", "id": r["id"], "status": r["status"], "riskLevel": old.get("riskLevel")})
+            out.append({"kind": "risk", "id": r["id"], "status": r["status"], "riskLevel": old.get("riskLevel"),
+                        "newRiskLevel": mine.get("riskLevel"), "lower": lower_risk(mine.get("riskLevel"), old.get("riskLevel"))})
     return out
 
 

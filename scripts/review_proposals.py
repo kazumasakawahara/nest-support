@@ -133,7 +133,7 @@ def _print_quotes(quotes, target_id=None, providers=None):
         print("  根拠の引用：無い")
     for q in quotes:
         state = "" if q["recordId"] == target_id else (
-            "・未確定。先に承認する" if q.get("status") == "Pending" else "・差し戻し済み" if q.get("status") == "Inactive" else "")
+            "・未確定。先に承認する" if q.get("status") == "Pending" else "・" + ap.gone_word(q.get("ended")) if q.get("status") == "Inactive" else "")
         print("  根拠 %s（確度／情報源：%s%s）：%s" % (q["recordId"], semantics.marks(q["certainty"], q["informantKind"]), state, q["quote"]))
         lines = (providers or {}).get(q["recordId"], [])
         for line in lines:
@@ -383,7 +383,7 @@ def _relation_lines(relations):
         out.append("  続柄：この人は本人 %s の%s。状態 %s・確度 %s（%s）" % (
             r["code"], _relation_name(r["kind"]), status, r["certainty"], names["certainty"].get(r["certainty"], r["certainty"])))
         for e in r["evidence"]:
-            state = "・未確定。先に承認する" if e.get("status") == "Pending" else "・差し戻し済み" if e.get("status") == "Inactive" else ""
+            state = "・未確定。先に承認する" if e.get("status") == "Pending" else "・" + ap.gone_word(e.get("ended")) if e.get("status") == "Inactive" else ""
             out.append("  続柄の根拠 %s（確度／情報源：%s%s）：%s" % (e["recordId"], semantics.marks(e["certainty"], e["informantKind"]), state, e["quote"]))
             source = semantics.source_of(e["informantKind"], e.get("provided"), e.get("told"), e.get("kind"))
             if source:

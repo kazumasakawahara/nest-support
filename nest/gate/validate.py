@@ -230,12 +230,26 @@ def validate(req):
     _check_person_tied(ck, nodes_out, rels_out)
     _check_ngaction_evidence(ck, nodes_out, rels_out)
     _check_provided(ck, nodes_out, rels_out)
+    _check_record_about(ck, nodes_out, rels_out)
     _check_review(ck, nodes_out, rels_out, req.get("actorStaffId"))
     _check_change(ck, nodes_out, rels_out)
     _check_no_last_day(ck, nodes_out)
     _check_retention(ck, nodes_out, rels_out)
     return {"ok": not ck.errors, "errors": ck.errors, "corrections": ck.corrections,
             "nodes": nodes_out, "relationships": rels_out, "requestId": req.get("requestId")}
+
+
+def _check_record_about(ck, nodes, rels):
+    """新しい記録は、本人（Client）に ABOUT で結ぶ（2027-01-01 河原さん。台帳 G-174）。結ばれていない記録には、取り消しも廃棄も届かない。
+    本人は、既にいる本人（ID）か、同じ依頼で作る本人（名札）。"""
+    made = {n.get("ref") for n in nodes if n.get("label") == "Client"}
+
+    def is_client(end):
+        return end in made if isinstance(end, str) else isinstance(end, dict) and end.get("label") == "Client"
+    tied = {r.get("from") for r in rels if r.get("type") == "ABOUT" and isinstance(r.get("from"), str) and is_client(r.get("to"))}
+    for n in nodes:
+        if n.get("label") == "Record" and n.get("ref") not in tied:
+            ck.errors.append("ノード %s: 記録（Record）は、本人（Client）に ABOUT で結ぶ（結ばれていない記録は、取り消しも廃棄も届かない）" % n["ref"])
 
 
 def _check_review(ck, nodes, rels, actor):

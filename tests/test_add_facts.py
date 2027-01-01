@@ -416,14 +416,14 @@ def test_the_day_of_a_withdrawal_is_the_japanese_day():
     assert "2027-01-01" in note, note
 
 
-@pytest.mark.parametrize("status", ["Pending", "Active"])
-def test_the_same_ng_action_with_another_risk_level_passes_with_a_warning(status):
+@pytest.mark.parametrize("status, after", [("Pending", "差し戻す"), ("Active", "取り消す")])
+def test_the_same_ng_action_with_another_risk_level_passes_with_a_warning(status, after):
     """止めると、正しい危険度のものを入れる前に古いほうを取り消すことになり、その間、緊急時に出ない（2027-01-01 河原さん）"""
     world = _World(facts=[_old(status=status, riskLevel="Discomfort")])
     out = _gate(world)
     assert out["ok"], out["errors"]
     (note,) = out["warnings"]
-    assert NGA_OLD in note and "危険度の違う" in note and "承認の後に" in note and "取り消" in note, note
+    assert NGA_OLD in note and "危険度の違う" in note and "承認の後に、古いほうを%s" % after in note, note  # 未確定は差し戻す（台帳 G-174）
     assert "Discomfort" not in note and "そば" not in note
     assert len(_created(world, "NgAction")) == 1
 
@@ -586,7 +586,8 @@ def test_the_twins_of_a_fact_are_read_with_the_day_and_the_reason():
                   _twin(status="Active", riskLevel="Panic", action="卵を食べさせる")])  # 別の禁忌
     got = gw.fact_twins(tx, "NgAction", "NGA-01EEEEEEEEEEEEEEEEEEEEEEEE", dt.date(2027, 1, 1))
     assert got == [{"kind": "withdrawn", "id": NGA_OLD, "day": "2027-01-01", "reason": WHY},
-                   {"kind": "risk", "id": NGA_OLD, "status": "Active", "riskLevel": "Panic"},
+                   {"kind": "risk", "id": NGA_OLD, "status": "Active", "riskLevel": "Panic", "newRiskLevel": "LifeThreatening",
+                    "lower": False},
                    {"kind": "rejected", "id": NGA_OLD, "day": "2027-01-01", "reason": None}]
     (query, params), = tx.queries
     assert "SET" not in query and "CREATE" not in query and params["id"] == "NGA-01EEEEEEEEEEEEEEEEEEEEEEEE"
@@ -610,11 +611,11 @@ def test_the_window_shows_what_was_withdrawn_or_rejected_before_with_the_reason(
     assert text.index("前に取り消された") < text.index("同じ記録を根拠にする、ほかの未確定")
 
 
-@pytest.mark.parametrize("status, word", [("Active", "有効"), ("Pending", "未確定")])
-def test_the_window_shows_the_same_ng_action_with_another_risk_level(status, word):
+@pytest.mark.parametrize("status, word, after", [("Active", "有効", "取り消す"), ("Pending", "未確定", "差し戻す")])
+def test_the_window_shows_the_same_ng_action_with_another_risk_level(status, word, after):
     text = _window([{"kind": "risk", "id": NGA_OLD, "status": status, "riskLevel": "Panic"}])
     assert "  同じ記録を根拠に、危険度の違う同じ禁忌が%s：%s（今の危険度：パニックを招く）" % (word, NGA_OLD) in text
-    assert "  承認した後に、古いほうを取り消す" in text
+    assert "  承認した後に、古いほうを%s" % after in text  # 未確定は差し戻す（台帳 G-174）
     assert "Panic" not in text, "英語の値を出さない"
 
 
@@ -627,7 +628,7 @@ def test_the_reply_after_approval_names_the_older_ng_action_and_holds_no_reason(
     assert "older" in mcp_gate.REVIEW_NEXT["approved"] and "取り消" in mcp_gate.REVIEW_NEXT["approved"]
     out = rw.older_of([{"kind": "risk", "id": NGA_OLD, "status": "Active", "riskLevel": "Panic"},
                        {"kind": "withdrawn", "id": "NGA-01FFFFFFFFFFFFFFFFFFFFFFFF", "day": "2027-01-01", "reason": WHY}])
-    assert out == [{"label": "NgAction", "id": NGA_OLD}]
+    assert out == [{"label": "NgAction", "id": NGA_OLD, "status": "Active", "riskChange": "Higher"}]  # 状態と向きも返す（台帳 G-174）
 
 
 # ---- 端末の日時（日本時間） ----

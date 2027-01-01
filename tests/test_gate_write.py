@@ -54,7 +54,7 @@ def test_gate_sets_ids_and_common_properties():
     plan = _plan(_req([
         {"ref": "r1", "label": "Record", "origin": "AiExtracted", "properties": _record_props()},
         {"ref": "p1", "label": "Person", "origin": "Human", "properties": {"familyName": "架空"}},
-    ]))
+    ], [{"type": "ABOUT", "from": "r1", "to": {"label": "Client", "id": CLIENT}, "properties": {}}]))  # 2027-01-01（台帳 G-174）：新しい記録は本人に結ぶ（準備だけ）
     assert plan["errors"] == []
     by_ref = {n["ref"]: n for n in plan["nodes"]}
     assert ids.is_valid_id(by_ref["r1"]["props"]["recordId"], "REC") or by_ref["r1"]["props"]["recordId"].startswith("REC-")
@@ -106,7 +106,9 @@ def test_evidence_and_contradiction_stamps_are_set_by_the_gate():
         {"ref": "r1", "label": "Record", "origin": "AiExtracted", "properties": _record_props("大きな音が苦手")},
         {"ref": "r2", "label": "Record", "origin": "AiExtracted", "properties": _record_props("大きな音は平気になった")},
     ], [{"type": "EVIDENCED_BY", "from": "ng", "to": "r1", "properties": {}},
-        {"type": "CONTRADICTS", "from": "r2", "to": {"label": "NgAction", "id": NGA}, "properties": {"claim": "平気になったと聞いた"}}]))
+        {"type": "CONTRADICTS", "from": "r2", "to": {"label": "NgAction", "id": NGA}, "properties": {"claim": "平気になったと聞いた"}},
+        {"type": "ABOUT", "from": "r1", "to": {"label": "Client", "id": CLIENT}, "properties": {}},  # 2027-01-01（台帳 G-174）：新しい記録は本人に結ぶ（準備だけ）
+        {"type": "ABOUT", "from": "r2", "to": {"label": "Client", "id": CLIENT}, "properties": {}}]))
     assert plan["errors"] == []
     ev = next(r for r in plan["relationships"] if r["type"] == "EVIDENCED_BY")
     assert ev["props"] == {"linkedBy": STAFF, "at": NOW}
@@ -117,7 +119,8 @@ def test_evidence_and_contradiction_stamps_are_set_by_the_gate():
 def test_linking_to_an_existing_fact_is_not_done_inside_a_request():
     """既にある禁忌に結ぶのは人の指定だけ。依頼の中では結ばない（D5）。結ぶのは link_evidence。"""
     plan = _plan(_req([{"ref": "r1", "label": "Record", "origin": "AiExtracted", "properties": _record_props()}],
-                      [{"type": "EVIDENCED_BY", "from": {"label": "NgAction", "id": NGA}, "to": "r1", "properties": {}}]))
+                      [{"type": "EVIDENCED_BY", "from": {"label": "NgAction", "id": NGA}, "to": "r1", "properties": {}},
+                       {"type": "ABOUT", "from": "r1", "to": {"label": "Client", "id": CLIENT}, "properties": {}}]))  # 台帳 G-174（準備だけ）
     assert any("link_evidence" in e for e in plan["errors"])
 
 

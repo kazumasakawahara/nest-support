@@ -24,7 +24,7 @@ import pytest
 from tests.test_expire_live import TODAY, _approve, _expire, _ja
 from tests.test_gate_write_live import _count
 from tests.test_mcp_gate_live import _pending, _q, driver, setup  # noqa: F401
-from tests.test_review_window_live import APPROVE, ORG, _put, _rec, _status, call, typed, windows
+from tests.test_review_window_live import APPROVE, CANCEL, ORG, _put, _rec, _status, call, typed, windows
 from tests.test_withdraw_live import SEEN, WHY, _emergency, _withdraw
 
 pytestmark = pytest.mark.skipif(os.environ.get("NEST_LIVE_DB") != "1", reason="NEST_LIVE_DB=1 のときだけ")
@@ -108,7 +108,10 @@ def test_a_missed_ng_action_is_added_to_an_approved_document_record(driver, setu
     assert _pending(driver) == before + 1
     assert _shown_in_emergency(driver, setup, word) == ["LifeThreatening/Pending"], "承認の前は、未確定として出る"
     done, shown, text2 = _window_approve(setup, ng)
-    assert shown.count(part) >= 1 and shown.count("出どころ：他の機関の書面") == 1 and shown.count(PROVIDER) == 1
+    assert shown.count(part) >= 1 and shown.count("出どころ：他の機関の書面") == 1
+    # 提供元の名前は、選んだ機関の行と、書面に書かれた名前の行に、一度ずつ出る（2027-01-01 河原さん。Mac で落ちた所。台帳 G-174）
+    assert shown.count("  提供元（職員が選んだ機関）：%s・" % PROVIDER) == 1 and shown.count("  書面に書かれた名前：%s" % PROVIDER) == 1
+    assert shown.count(PROVIDER) == 2
     assert shown.count(ORG) == 0 and text2.count(word) == 0 and text2.count(PROVIDER) == 0
     assert "older" not in done
     assert _status(driver, "NgAction", "ngActionId", ng) == "Active" and _pending(driver) == before
@@ -186,7 +189,7 @@ def test_the_ng_action_never_leaves_the_emergency_list_while_its_risk_level_is_c
     done, shown, _ = _window_approve(setup, new)
     assert shown.count("同じ記録を根拠に、危険度の違う同じ禁忌が有効：%s（今の危険度：不快・ストレス）" % old) == 1
     assert shown.count("承認した後に、古いほうを取り消す") == 1
-    assert done["older"] == [{"label": "NgAction", "id": old}], done
+    assert done["older"] == [{"label": "NgAction", "id": old, "status": "Active", "riskChange": "Higher"}], done
     seen.append(_shown_in_emergency(driver, setup, word))
     _, gone, _ = _withdraw(setup, old)
     assert gone["ok"] and gone["withdrawn"] == [{"label": "NgAction", "id": old}], gone
@@ -307,10 +310,14 @@ def test_the_data_quality_skill_counts_a_record_without_a_person_and_the_fact_on
         return rec.get("Pending", 0), ng.get("Pending", 0)
     before = seen()
     word = "架空の目印" + uuid.uuid4().hex[:8]
-    _put(driver, setup, [("r", "Record", _rec(word + "は苦手と聞いた")),
-                         ("ng", "NgAction", {"action": word, "riskLevel": "Discomfort"})],
-         [{"type": "AUTHORED_BY", "from": "r", "to": "staff"}, {"type": "EVIDENCED_BY", "from": "ng", "to": "r"},
-          {"type": "MUST_AVOID", "from": "client", "to": "ng"}])
+    # 本人に結ばれていない記録は、ゲートが止める（台帳 G-174）。試験用の DB に直接書いて準備する
+    rid, nid = "REC-TEST" + uuid.uuid4().hex[:22].upper(), "NGA-TEST" + uuid.uuid4().hex[:22].upper()
+    driver.execute_query(
+        "CREATE (r:Record {recordId: $r, status: 'Pending', origin: 'AiExtracted', kind: 'Interview', text: $t, quote: $t, "
+        "certainty: 'Hearsay', informantKind: 'Family'}) "
+        "CREATE (n:NgAction {ngActionId: $n, status: 'Pending', origin: 'AiExtracted', action: $w, riskLevel: 'Discomfort'}) "
+        "CREATE (n)-[:EVIDENCED_BY]->(r) WITH n MATCH (c:Client {clientId: $c}) CREATE (c)-[:MUST_AVOID]->(n)",
+        {"r": rid, "n": nid, "t": word + "は苦手と聞いた", "w": word, "c": setup["client"]}, database_="neo4j")
     assert seen() == (before[0] + 1, before[1] + 1)
     # 本人に結ばれた記録を根拠にする事実は、数えない
     rec, part, mark = _held(driver, setup)
@@ -340,3 +347,92 @@ def test_link_evidence_does_not_take_what_was_rejected(driver, setup):  # noqa: 
     gone = link(ng, later)
     assert gone["ok"] is False and "有効でも未確定でもない" in "".join(gone["errors"]) and lines(ng) == 1
     assert "架空の理由" not in json.dumps([stopped, gone], ensure_ascii=False)
+
+
+# ---- a552407 への直し（2027-01-01 河原さん。台帳 G-174） ----
+
+def test_a_lighter_ng_action_is_shown_as_going_down_and_nobody_is_told_to_withdraw_the_heavier_one(driver, setup):  # noqa: F811
+    """有効な「生命に関わる」がある所へ、同じ禁忌を「不快・ストレス」で出す。窓も返事も、重いほうを取り消すと勧めない"""
+    rec, part, word = _held(driver, setup)
+    heavy, _, _ = _added(setup, rec, part, word, risk="LifeThreatening")
+    _window_approve(setup, heavy)
+    light, out, text = _added(setup, rec, part, word, risk="Discomfort")
+    (note,) = [w for w in out["warnings"] if heavy in w]
+    assert "危険度が下がる" in note and "この案を差し戻す" in note and "取り消す" not in note and text.count(word) == 0
+    assert _shown_in_emergency(driver, setup, word) == ["Discomfort/Pending", "LifeThreatening/Active"]
+    done, shown, text2 = _window_approve(setup, light)
+    assert shown.count("  危険度が下がる：生命に関わる → 不快・ストレス（同じ記録を根拠に、同じ禁忌が有効：%s）" % heavy) == 1
+    assert shown.count("  今の危険度が正しければ、この案を差し戻す") == 1
+    assert "古いほうを取り消す" not in shown and "古いほうを差し戻す" not in shown
+    assert done["older"] == [{"label": "NgAction", "id": heavy, "status": "Active", "riskChange": "Lower"}], done
+    assert "Claude から取り消しを勧めない" in done["next"] and text2.count(word) == 0
+    assert _shown_in_emergency(driver, setup, word) == ["Discomfort/Active", "LifeThreatening/Active"], "重いほうは残っている"
+
+
+def test_a_pending_older_ng_action_is_rejected_and_not_withdrawn(driver, setup):  # noqa: F811
+    """古いほうが未確定のとき：取り消しの案は止まる。窓と返事は「差し戻す」と案内する"""
+    from nest.gate import approve as ap
+    rec, part, word = _held(driver, setup)
+    old, _, _ = _added(setup, rec, part, word, risk="Discomfort")  # 承認しない（未確定のまま）
+    new, out, _ = _added(setup, rec, part, word, risk="LifeThreatening")
+    (note,) = [w for w in out["warnings"] if old in w]
+    assert "古いほうを差し戻す" in note and "取り消" not in note
+    done, shown, _ = _window_approve(setup, new)
+    assert shown.count("同じ記録を根拠に、危険度の違う同じ禁忌が未確定：%s（今の危険度：不快・ストレス）" % old) == 1
+    assert shown.count("承認した後に、古いほうを差し戻す") == 1 and "古いほうを取り消す" not in shown
+    assert done["older"] == [{"label": "NgAction", "id": old, "status": "Pending", "riskChange": "Higher"}], done
+    text, stopped = call("submit_proposal", {"code": setup["code"], "original": "",
+                                             "proposal": {"documentKind": "OwnCaseRecord", "changes": [{"kind": "Withdraw", "targetId": old}]}})
+    assert stopped["ok"] is False, "未確定のものは、取り消しの案が止まる"
+    assert ap.reject(driver, setup["admin"], {"label": "NgAction", "id": old}, "req-" + uuid.uuid4().hex, reason="架空の理由で差し戻す")["ok"]
+    assert _shown_in_emergency(driver, setup, word) == ["LifeThreatening/Active"]
+
+
+def test_a_double_inside_one_proposal_is_stopped_and_nothing_goes_in(driver, setup):  # noqa: F811
+    rec, part, word = _held(driver, setup)
+    before, facts = _pending(driver), _facts(driver, setup)
+    for pair, why in (([_ng(rec, part, word), _ng(rec, part, word)], "同じ内容の禁忌が二つ"),
+                      ([_ng(rec, part, word), _ng(rec, part, word, risk="Discomfort")], "危険度だけが違う")):
+        text, out = _add(setup, ngActions=pair)
+        assert out["ok"] is False and "一つの案の中" in text and why in text, out
+        assert text.count(word) == 0 and (_pending(driver), _facts(driver, setup)) == (before, facts)
+
+
+def test_a_new_record_without_a_person_is_stopped_and_nothing_goes_in(driver, setup):  # noqa: F811
+    from nest.gate import write as gw
+    before = _count(driver, "MATCH (r:Record) RETURN count(r) AS n")
+    out = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": setup["admin"],
+                     "nodes": [{"ref": "r", "label": "Record", "origin": "AiExtracted", "properties": _rec("架空：本人に結ばない記録")}],
+                     "relationships": [{"type": "AUTHORED_BY", "from": "r", "to": {"label": "Staff", "id": setup["admin"]}}]}, driver)
+    assert out["ok"] is False and any("ABOUT で結ぶ" in e for e in out["errors"]), out
+    assert _count(driver, "MATCH (r:Record) RETURN count(r) AS n") == before
+
+
+def test_the_window_calls_a_withdrawn_record_withdrawn_and_a_rejected_one_rejected(driver, setup):  # noqa: F811
+    """取り消した記録を根拠にする未確定の禁忌：承認できない（前のまま）。窓は「取り消し済み」と出す"""
+    from nest.gate import approve as ap
+    rec, part, word = _held(driver, setup)
+    ng, _, _ = _added(setup, rec, part, word)
+    _, gone, _ = _withdraw(setup, rec)
+    assert gone["ok"], gone
+    with windows(CANCEL) as screen:
+        text, out = call("review_item", {"code": setup["code"], "target_id": ng})
+    shown = "\n".join(c[4] for c in screen.calls)
+    assert "根拠の記録 %s（取り消し済み）" % rec in shown and "根拠の記録がすべて取り消し済み（%s）" % rec in shown
+    assert "差し戻し済み" not in shown and out["ok"] is False
+    stopped = ap.approve(driver, setup["admin"], {"label": "NgAction", "id": ng}, "req-" + uuid.uuid4().hex)
+    assert stopped["ok"] is False and "すべて取り消し済み" in "".join(stopped["errors"])
+    assert _status(driver, "NgAction", "ngActionId", ng) == "Pending"
+    # 差し戻した記録は「差し戻し済み」
+    word2 = uuid.uuid4().hex[:8]
+    ids = _put(driver, setup, [("r", "Record", _rec("架空 %s：母によると、大きな音が苦手" % word2)),
+                               ("ng", "NgAction", {"action": "架空の禁忌 %s" % word2, "riskLevel": "Panic"})],
+               [{"type": "ABOUT", "from": "r", "to": "client"}, {"type": "AUTHORED_BY", "from": "r", "to": "staff"},
+                {"type": "MUST_AVOID", "from": "client", "to": "ng"}, {"type": "EVIDENCED_BY", "from": "ng", "to": "r"}])
+    back = ids["r"]
+    assert ap.reject(driver, setup["admin"], {"label": "Record", "id": back}, "req-" + uuid.uuid4().hex, reason="架空の理由で差し戻す")["ok"]
+    with windows(CANCEL) as screen:
+        call("review_item", {"code": setup["code"], "target_id": ids["ng"]})
+    shown = "\n".join(c[4] for c in screen.calls)
+    assert "根拠の記録 %s（差し戻し済み）" % back in shown and "根拠の記録がすべて差し戻し済み（%s）" % back in shown
+    assert "取り消し済み" not in shown

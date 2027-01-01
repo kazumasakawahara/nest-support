@@ -171,7 +171,8 @@ def test_linking_an_existing_ng_action_is_a_separate_human_step(driver, admin, c
                        "nodes": [{"ref": "ng", "label": "NgAction", "origin": "AiExtracted",
                                   "properties": {"action": "本人の無い禁忌 %s" % mark, "riskLevel": "Panic"}},
                                  {"ref": "r0", "label": "Record", "origin": "AiExtracted", "properties": _record("本人の無い話 %s" % mark)}],
-                       "relationships": [{"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}}]}, driver)
+                       "relationships": [{"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}},
+                                         {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}}]}, driver)  # 記録は本人に結ぶ。禁忌は、どの本人にも結ばない（台帳 G-174）
     assert alone["ok"], alone["errors"]
     nobody = gw.link_evidence(driver, admin, {"label": "NgAction", "id": alone["ids"]["ng"]}, rec, "req-" + uuid.uuid4().hex)
     assert nobody["ok"] is False and any("どの本人にも結ばれていない" in e for e in nobody["errors"]), "本人の無い事実には結べない"
@@ -201,7 +202,8 @@ def test_contradiction_is_held_without_changing_the_ng_action(driver, admin, cli
     out = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
                      "nodes": [{"ref": "r0", "label": "Record", "origin": "AiExtracted", "properties": _record("平気になった %s" % mark)}],
                      "relationships": [{"type": "CONTRADICTS", "from": "r0", "to": {"label": "NgAction", "id": ng},
-                                        "properties": {"claim": "平気になったと聞いた"}}]}, driver)
+                                        "properties": {"claim": "平気になったと聞いた"}},
+                                       {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}}]}, driver)  # 台帳 G-174：新しい記録は本人に結ぶ（準備だけ）
     assert out["ok"], out["errors"]
     after = _one(driver, "MATCH (n:NgAction {ngActionId: $id}) RETURN properties(n) AS p", id=ng)[0]["p"]
     assert after == before

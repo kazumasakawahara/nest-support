@@ -231,7 +231,10 @@ def _record_lines(e, places, extra=()):
 
 
 def _state(e):
-    return {"Inactive": "（差し戻し済み）", "Pending": "（未確定）"}.get(e.get("status"), "")
+    from nest.gate import approve as ap
+    if e.get("status") == "Inactive":  # 取り消したものは「取り消し済み」（2027-01-01 河原さん。台帳 G-174）
+        return "（%s）" % ap.gone_word(e.get("ended"))
+    return {"Pending": "（未確定）"}.get(e.get("status"), "")
 
 
 def _name(node):
@@ -482,25 +485,36 @@ def twin_lines(label, twins):
     """同じ記録を根拠にする、同じ内容の事実の行（台帳 G-173）：前に取り消した・差し戻したもの（日付と理由）と、危険度の違う同じ禁忌。
     理由は、窓と端末にだけ出す。受付の返事には入れない。"""
     from nest import semantics
-    what, out, risk = LABELS.get(label, label), [], False
+    what, out, risk, lower = LABELS.get(label, label), [], set(), False
     for t in twins or []:
         if t["kind"] == "risk":
-            risk = True
+            names, state = semantics.enum_names()["riskLevel"], "未確定" if t.get("status") == "Pending" else "有効"
+            if t.get("lower"):  # 軽くなる案：重いほうを消す向きの案内をしない（2027-01-01 河原さん。台帳 G-174）
+                lower = True
+                out.append("  危険度が下がる：%s → %s（同じ記録を根拠に、同じ禁忌が%s：%s）" % (
+                    names.get(t.get("riskLevel"), "記載なし"), names.get(t.get("newRiskLevel"), "記載なし"), state, t["id"]))
+                continue
+            risk.add(t.get("status"))
             out.append("  同じ記録を根拠に、危険度の違う同じ禁忌が%s：%s（今の危険度：%s）" % (
-                "未確定" if t.get("status") == "Pending" else "有効", t["id"],
-                semantics.enum_names()["riskLevel"].get(t.get("riskLevel"), "記載なし")))
+                state, t["id"], names.get(t.get("riskLevel"), "記載なし")))
         else:
             word = "取り消" if t["kind"] == "withdrawn" else "差し戻"
             out.append("  同じ記録を根拠に、同じ内容の%sが前に%sされた：%s（%sした日 %s）理由：%s" % (
                 what, word, t["id"], word, t["day"], t.get("reason") or "―（書いていない）"))
-    if risk:
+    if lower:
+        out.append("  今の危険度が正しければ、この案を差し戻す")
+    if risk - {"Pending"}:
         out.append("  承認した後に、古いほうを取り消す（先に取り消すと、その間、緊急時に出ない）")
+    if "Pending" in risk:  # 未確定のものは、取り消しの案が止まる
+        out.append("  承認した後に、古いほうを差し戻す（未確定のものは、取り消しでなく差し戻しで扱う）")
     return out
 
 
 def older_of(twins):
-    """承認の後に取り消す、危険度の違う古い禁忌（ラベルと ID だけ）。"""
-    return [{"label": "NgAction", "id": t["id"]} for t in twins or [] if t["kind"] == "risk"]
+    """同じ記録を根拠にする、危険度の違う古い禁忌（ラベル・ID・状態・危険度の向き。事実の文も理由も入れない）。
+    riskChange は、新しいほうが軽ければ Lower、重ければ Higher。古いほうをどうするかは、状態と向きで案内を分ける（台帳 G-174）。"""
+    return [{"label": "NgAction", "id": t["id"], "status": t.get("status"), "riskChange": "Lower" if t.get("lower") else "Higher"}
+            for t in twins or [] if t["kind"] == "risk"]
 
 
 def compose(raw, places):
@@ -752,7 +766,7 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
     found = load(driver, code, label, target_id, open_resource)
     if found.get("errors"):
         return dict(base, errors=found["errors"])
-    kind, records = found["evidence"]
+    kind, records = found["evidence"][:2]
     if kind == "pending":  # 職員が全部読んだ後に、承認のゲートで止まらないように（2027-01-01 河原さん）
         return dict(base, first=records, errors=["%s %s の根拠の記録が未確定（%s）。窓は出していない。先に根拠の記録を一件ずつ確かめる"
                                                  % (label, target_id, "・".join(records))])
@@ -795,15 +809,17 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
                relations=len(done.get("relations") or []))
     if done.get("changes"):  # 失効の案を当てた対象（ラベルと ID だけ。日付・事実の文は返さない）
         out["applied"] = [{"label": c["label"], "id": c["id"]} for c in done["changes"]]
-    if found.get("older"):  # 危険度の違う古い禁忌（ラベルと ID だけ）。承認の後に、古いほうを取り消す
+    if found.get("older"):  # 危険度の違う古い禁忌（ラベル・ID・状態・危険度の向き）
         out["older"] = found["older"]
     return out
 
 
 def _with_note(text, evidence):
-    kind, records = evidence
+    from nest.gate import approve as ap
+    kind, records = evidence[:2]
     if kind == "rejected":
-        return text + "\n\n根拠の記録がすべて差し戻し済み（%s）。この対象は承認できない。差し戻すか、やめる" % "・".join(records)
+        word = (evidence[2] if len(evidence) > 2 else None) or ap.GONE_EITHER
+        return text + "\n\n根拠の記録がすべて%s（%s）。この対象は承認できない。差し戻すか、やめる" % (word, "・".join(records))
     return text
 
 
