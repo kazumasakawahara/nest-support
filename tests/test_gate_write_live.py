@@ -135,18 +135,47 @@ def test_unknown_or_inactive_staff_cannot_write(driver, client):
 
 
 def test_linking_an_existing_ng_action_is_a_separate_human_step(driver, admin, client):
+    """2027-01-01（台帳 G-173）：結べるのは、有効な記録を、同じ本人の、有効か未確定の事実に。準備を、その形に合わせた
+    （禁忌を本人に結んで作り、後の記録を承認してから結ぶ）。確かめは前のまま。止まる確かめを足した。"""
+    from nest.gate import approve as ap
     from nest.gate import write as gw
     mark = uuid.uuid4().hex
     out = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
                      "nodes": [{"ref": "ng", "label": "NgAction", "origin": "AiExtracted",
                                 "properties": {"action": "架空の禁忌 %s" % mark, "riskLevel": "Panic"}},
                                {"ref": "r0", "label": "Record", "origin": "AiExtracted", "properties": _record("最初の話 %s" % mark)}],
-                     "relationships": [{"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}}]}, driver)
+                     "relationships": [{"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}},
+                                       {"type": "MUST_AVOID", "from": {"label": "Client", "id": client}, "to": "ng", "properties": {}},
+                                       {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}},
+                                       {"type": "AUTHORED_BY", "from": "r0", "to": {"label": "Staff", "id": admin}, "properties": {}}]},
+                    driver)
     assert out["ok"], out["errors"]
     ng = out["ids"]["ng"]
     later = gw.submit(_records_req(admin, client, ["後で聞いた話 %s" % mark]), driver)
     assert later["ok"], later["errors"]
     rec = later["ids"]["r0"]
+    early = gw.link_evidence(driver, admin, {"label": "NgAction", "id": ng}, rec, "req-" + uuid.uuid4().hex)
+    assert early["ok"] is False and any("有効でない" in e for e in early["errors"]), "未確定の記録は結べない"
+    approved = ap.approve(driver, admin, {"label": "Record", "id": rec}, "req-" + uuid.uuid4().hex)
+    assert approved["ok"], approved["errors"]
+    elsewhere = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
+                           "nodes": [{"ref": "c", "label": "Client", "origin": "Human", "properties": {"familyName": "架空"}},
+                                     {"ref": "r", "label": "Record", "origin": "Human", "properties": _record("ほかの本人の話 %s" % mark)}],
+                           "relationships": [{"type": "ABOUT", "from": "r", "to": "c", "properties": {}},
+                                             {"type": "AUTHORED_BY", "from": "r", "to": {"label": "Staff", "id": admin}, "properties": {}}]},
+                          driver)
+    assert elsewhere["ok"], elsewhere["errors"]
+    other = gw.link_evidence(driver, admin, {"label": "NgAction", "id": ng}, elsewhere["ids"]["r"], "req-" + uuid.uuid4().hex)
+    assert other["ok"] is False and any("同じ本人の記録でない" in e for e in other["errors"]), "ほかの本人の記録は結べない"
+    alone = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
+                       "nodes": [{"ref": "ng", "label": "NgAction", "origin": "AiExtracted",
+                                  "properties": {"action": "本人の無い禁忌 %s" % mark, "riskLevel": "Panic"}},
+                                 {"ref": "r0", "label": "Record", "origin": "AiExtracted", "properties": _record("本人の無い話 %s" % mark)}],
+                       "relationships": [{"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}},
+                                         {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}}]}, driver)  # 記録は本人に結ぶ。禁忌は、どの本人にも結ばない（台帳 G-174）
+    assert alone["ok"], alone["errors"]
+    nobody = gw.link_evidence(driver, admin, {"label": "NgAction", "id": alone["ids"]["ng"]}, rec, "req-" + uuid.uuid4().hex)
+    assert nobody["ok"] is False and any("どの本人にも結ばれていない" in e for e in nobody["errors"]), "本人の無い事実には結べない"
     linked = gw.link_evidence(driver, admin, {"label": "NgAction", "id": ng}, rec, "req-" + uuid.uuid4().hex)
     assert linked["ok"], linked["errors"]
     rows = _one(driver, "MATCH (:NgAction {ngActionId: $ng})-[e:EVIDENCED_BY]->(r:Record) RETURN r.recordId AS r, e.linkedBy AS by",
@@ -173,7 +202,8 @@ def test_contradiction_is_held_without_changing_the_ng_action(driver, admin, cli
     out = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
                      "nodes": [{"ref": "r0", "label": "Record", "origin": "AiExtracted", "properties": _record("平気になった %s" % mark)}],
                      "relationships": [{"type": "CONTRADICTS", "from": "r0", "to": {"label": "NgAction", "id": ng},
-                                        "properties": {"claim": "平気になったと聞いた"}}]}, driver)
+                                        "properties": {"claim": "平気になったと聞いた"}},
+                                       {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}}]}, driver)  # 台帳 G-174：新しい記録は本人に結ぶ（準備だけ）
     assert out["ok"], out["errors"]
     after = _one(driver, "MATCH (n:NgAction {ngActionId: $id}) RETURN properties(n) AS p", id=ng)[0]["p"]
     assert after == before

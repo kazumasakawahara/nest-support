@@ -14,6 +14,8 @@
 禁忌などの事実と聞いた記録：
   - 依頼の中で作った事実と記録は、依頼の中で EVIDENCED_BY で結べる（linkedBy・at はゲートが付ける）
   - 既にある事実に根拠を結ぶのは人の指定だけ。依頼の中では結ばず、link_evidence で結ぶ（D5）
+  - 新しい事実は、既にある有効な記録を根拠にできる（承認済みの記録に、書き漏らした事実を後から足す。台帳 G-173。
+    AI 由来のときは、記録がその本人の有効な記録か・推測だけの禁忌でないか・二重の登録でないかを、書く前に確かめる）
   - 既にある事実と食い違う話は、新しい記録から CONTRADICTS を足して保留する。事実のほうは変えない（raisedAt はゲートが付ける）
 手本：tsunagu-net の tsunagu/gate/write.py（読むだけ）。
 """
@@ -184,7 +186,7 @@ def build_plan(rep, req, now, new_id, new_code):
                "props": audit_props(new_id, now, ACTION.get(tlabel, "Create"), tlabel, tid, req.get("requestId"), origin)}
               for ref, label, key, tid, tlabel, origin in targets]
     return {"errors": errors, "actor": actor, "nodes": nodes, "relationships": rels, "existing": sorted(existing),
-            "hashes": hashes, "audits": audits, "ids": ref_ids}
+            "hashes": hashes, "audits": audits, "ids": ref_ids, "today": semantics.today(now)}
 
 
 def actor_role(tx, staff_id, errors):
@@ -222,6 +224,7 @@ def _apply(tx, plan):
                 seen.add(row["id"])
                 warnings.append(_inactive_twin(row))
     _check_changes(tx, plan, errors, warnings)
+    _check_held_facts(tx, plan, errors, warnings)
     if errors:
         raise Rejected(errors)
     for node in plan["nodes"]:
@@ -342,6 +345,192 @@ def _check_changes(tx, plan, errors, warnings):
             errors.append("%s: %s" % (where, intake.DATE_GUIDE % day))
 
 
+# ---- 既にある記録を根拠に、事実だけを足す（2027-01-01 河原さん。台帳 G-144・G-145・G-173。SEM-ADD-01） ----
+# 事実の種類 → (本人との線, 「同じ内容」を決める項目, ほかの項目, 呼び名)
+HELD_FACTS = {
+    "NgAction": ("(c)-[:MUST_AVOID]->(f:NgAction)", ("action",), ("riskLevel", "reason"), "禁忌"),
+    "CarePreference": ("(c)-[:REQUIRES]->(f:CarePreference)", ("category", "instruction"), (), "推奨ケア"),
+    "Certificate": ("(c)-[:HAS_CERTIFICATE]->(f:Certificate)", ("type",), ("grade", "issuedDate", "nextRenewalDate"), "手帳・受給者証"),
+    "Condition": ("(c)-[:HAS_CONDITION]->(f:Condition)", ("name",), ("diagnosisDate",), "特性・診断"),
+    "Wish": ("(c)-[:HAS_WISH]->(f:Wish)", ("content",), (), "本人の希望"),
+    "CareRole": ("(f:CareRole)-[:ROLE_FOR]->(c)", ("name",), ("frequency", "note"), "親の役割"),
+    "PublicAssistance": ("(c)-[:RECEIVES]->(f:PublicAssistance)", ("type",), ("startDate", "endDate"), "年金・手当"),
+    "LifeHistory": ("(c)-[:HAS_HISTORY]->(f:LifeHistory)", ("episode",), ("era",), "生活歴"),
+}
+# 本人に既にある、同じ種類の事実。同じ記録を根拠にしているか、差し戻し・取り消しの記録があるかも読む。読むだけ
+SAME_FACTS = """MATCH (c:Client {clientId: $client}) MATCH %s
+OPTIONAL MATCH (f)-[e:EVIDENCED_BY]->(:Record {recordId: $record})
+OPTIONAL MATCH (a:AuditLog)-[:AUDIT_FOR]->(f) WHERE a.action IN ['Reject', 'Inactivate']
+WITH f, count(DISTINCT e) > 0 AS sameRecord, collect(DISTINCT a.action) AS ended, max(a.at) AS endedAt
+RETURN f.%s AS id, f.status AS status, toString(f.validTo) AS validTo, properties(f) AS props, sameRecord, ended, endedAt
+ORDER BY id"""
+FIX_ITEMS = ("項目の書き漏らし・誤りを直す道は、今は「根拠の記録を取り消し、原文から出し直す」"
+             "（根拠の記録を取り消すと、その記録だけを根拠にする事実も一緒に外れる）")
+
+
+def _plain(value):
+    """比べる形：空白と改行を除いた文字。日付は YYYY-MM-DD。空は空の文字。"""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = semantics.iso_day(value) if hasattr(value, "isoformat") or hasattr(value, "iso_format") else str(value)
+    return "".join(value.split())
+
+
+def _same(props, other, keys):
+    return all(_plain(props.get(k)) == _plain(other.get(k)) for k in keys)
+
+
+def japan_day(at):
+    """日時を、日本の日付（YYYY-MM-DD）にする。"""
+    native = at.to_native() if hasattr(at, "to_native") else at
+    if getattr(native, "tzinfo", None) is not None:
+        native = native.astimezone(semantics.JAPAN)
+    return native.date().isoformat() if hasattr(native, "date") else str(native)[:10]
+
+
+def _check_held_facts(tx, plan, errors, warnings):
+    """AI 由来の新しい事実が、既にある記録を根拠にするときの前提。理由・注意の文に、事実の文・引用・理由を入れない（ID と日付だけ）。
+    - 記録は、この本人の有効な記録であること
+    - 根拠が見立て（確度 推測）の記録だけなら、禁忌は止め、ほかは注意で通す
+    - 同じ記録を根拠に、同じ内容の事実が未確定・有効（失効を含む）であるときは止める。取り消した・差し戻したものは注意で通す。
+      禁忌の文が同じで危険度だけ違うとき、種類が Other の手帳・手当で項目が違うときは、注意で通す
+    - 別の記録を根拠に、同じ内容の事実が未確定・有効であるときは、注意で通す
+    人の指定（origin が Human）の依頼と、新しい記録だけを根拠にする事実は、今までどおり（ここでは見ない）。"""
+    made = {n["props"][n["key"]]: n for n in plan["nodes"] if n["label"] == "Record"}
+    today, seen = plan.get("today") or semantics.today(), {}
+    for node in plan["nodes"]:
+        label, props = node["label"], node["props"]
+        if label not in HELD_FACTS or props.get("origin") != "AiExtracted":
+            continue
+        fid = props[node["key"]]
+        ends = [r["to"][2] for r in plan["relationships"] if r["type"] == "EVIDENCED_BY" and r["from"][2] == fid]
+        held = [rid for rid in ends if rid not in made]
+        if not held:
+            continue
+        tie, main, rest, what = HELD_FACTS[label]
+        where = "事実 %s" % node["ref"]
+        clients = [side[2] for r in plan["relationships"] for side, other in ((r["from"], r["to"]), (r["to"], r["from"]))
+                   if side[0] == "Client" and other[2] == fid and r["type"] != "EVIDENCED_BY"]
+        if not clients:
+            errors.append("%s: 本人との線が無い。どの本人の記録かを照らせないので入れない" % where)
+            continue
+        client, certainties, bad = clients[0], [made[rid]["props"].get("certainty") for rid in ends if rid in made], False
+        for rid in held:
+            got = list(tx.run(EVIDENCE_NOW, id=rid, client=client))
+            if not got or got[0]["status"] != "Active" or not got[0]["mine"]:
+                bad = True
+                errors.append("%s: 根拠の記録 %s は、この本人の有効な記録でない（無い・未確定・差し戻し済み・取り消し済み・ほかの本人の記録）。"
+                              "有効な記録を根拠にするか、原文を添えて新しい記録として出す" % (where, rid))
+            else:
+                certainties.append(got[0]["certainty"])
+        if bad:
+            continue
+        if certainties and all(c == "Inference" for c in certainties):
+            if label == "NgAction":
+                errors.append("%s: 根拠が見立て（確度 推測）の記録だけの禁忌は作らない（推測だけで禁忌にしない）。"
+                              "確かめた話を新しい記録にして、それを根拠に出す" % where)
+                continue
+            warnings.append("%s: 根拠が見立て（確度 推測）の記録だけの%s。承認の前に、記録の引用と見比べて確かめる" % (where, what))
+        for rid in held:  # 一つの案の中の二重（2027-01-01 河原さん。台帳 G-174）
+            for other in seen.get((label, client, rid), []):
+                if not _same(props, other, main):
+                    continue
+                if label == "NgAction" and not _same(props, other, ("riskLevel",)):
+                    errors.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、危険度だけが違う同じ禁忌が二つある。入れない。"
+                                  "どちらが正しいかを決めてから出す" % (where, rid))
+                elif _same(props, other, rest):
+                    errors.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、同じ内容の%sが二つある。入れない。一つにして出す"
+                                  % (where, rid, what))
+                elif _plain(props.get("type")) == "Other":
+                    warnings.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、種類が「その他」の%sが二つある。別の%sのことが"
+                                    "あるので、未確定で入れた。同じものでないかを、職員が承認の前に確かめる" % (where, rid, what, what))
+                else:
+                    errors.append("%s: 一つの案の中に、同じ記録 %s を根拠にする、種類が同じで、ほかの項目だけが違う%sが二つある。"
+                                  "入れない。一つにまとめて出す" % (where, rid, what))
+            seen.setdefault((label, client, rid), []).append(props)
+        for rid in held:
+            for row in tx.run(SAME_FACTS % (tie, key_of(label)), client=client, record=rid):
+                old = row["props"] or {}
+                if not _same(props, old, main):
+                    continue
+                state = ("未確定" if row["status"] == "Pending" else "無効" if row["status"] != "Active"
+                         else "失効" if semantics.expired(row["validTo"], today) else "有効")
+                if not row["sameRecord"]:
+                    if state in ("未確定", "有効"):
+                        warnings.append("%s: 別の記録を根拠に、同じ内容の%s %s が既に%s。未確定で入れた。二重でないかを、職員が承認の前に確かめる"
+                                        "（同じものなら、新しいほうを差し戻す）" % (where, what, row["id"], state))
+                    continue
+                if state == "無効":
+                    ended = row["ended"] or []
+                    day = "（%s）" % japan_day(row["endedAt"]) if row["endedAt"] is not None else ""
+                    how = ("前に取り消した" if "Inactivate" in ended else "前に差し戻した" if "Reject" in ended else "無効の")
+                    warnings.append("%s: 同じ記録 %s を根拠に、%s同じ内容の%s %s がある%s。未確定で入れた。入れ直してよいかは、"
+                                    "職員が承認の窓で、前の日付と理由を見て決める" % (where, rid, how, what, row["id"], day))
+                elif state == "失効":
+                    errors.append("%s: 同じ記録 %s を根拠に、同じ内容の%s %s が既にあり、失効している。入れない。失効が誤りなら、"
+                                  "失効の案を取り消す（終わりの日が外れ、有効に戻る）。また当てはまるようになったのなら、今回の話を"
+                                  "新しい記録にして、それを根拠に出す" % (where, rid, what, row["id"]))
+                elif label == "NgAction" and not _same(props, old, ("riskLevel",)):
+                    if lower_risk(props.get("riskLevel"), old.get("riskLevel")):
+                        warnings.append("%s: 同じ記録 %s を根拠に、同じ禁忌 %s が既に%s。この案は、それより危険度が下がる。未確定で入れた。"
+                                        "今の危険度が正しければ、この案を差し戻す。重いほうを残すかどうかは、職員が承認の窓で"
+                                        "見比べて、職員が決める" % (where, rid, row["id"], state))
+                    else:
+                        after = ("承認の後に、古いほうを差し戻す（未確定のものは、差し戻しで扱う）" if state == "未確定" else
+                                 "承認の後に、古いほうを取り消す（取り消しの案を出す。先に取り消すと、その間、緊急時に出ない）")
+                        warnings.append("%s: 同じ記録 %s を根拠に、危険度の違う同じ禁忌 %s が既に%s。未確定で入れた。職員が承認の窓で"
+                                        "今の危険度と見比べる。%s" % (where, rid, row["id"], state, after))
+                elif _plain(props.get("type")) == "Other" and not _same(props, old, rest):
+                    warnings.append("%s: 同じ記録 %s を根拠に、種類が「その他」の%s %s が既に%s。別の%sのことがあるので、未確定で入れた。"
+                                    "同じものでないかを、職員が承認の前に確かめる" % (where, rid, what, row["id"], state, what))
+                else:
+                    errors.append("%s: 同じ記録 %s を根拠に、同じ内容の%s %s が既に%s。入れない%s"
+                                  % (where, rid, what, row["id"], state,
+                                     "" if _same(props, old, rest) else "。" + FIX_ITEMS))
+
+
+# 未確定の事実と、同じ記録を根拠にする同じ種類の事実（承認の窓と端末に出す行のもと）。理由は、窓と端末にだけ出す。読むだけ
+FACT_TWINS = """MATCH (n:%s {%s: $id})-[:EVIDENCED_BY]->(:Record)<-[:EVIDENCED_BY]-(f:%s) WHERE f <> n
+OPTIONAL MATCH (rej:AuditLog {action: 'Reject'})-[:AUDIT_FOR]->(f)
+OPTIONAL MATCH (gone:AuditLog {action: 'Inactivate'})-[:AUDIT_FOR]->(f)
+OPTIONAL MATCH (w:AuditLog {action: 'Approve', targetLabel: 'ChangeProposal', requestId: gone.requestId})
+RETURN DISTINCT f.%s AS id, f.status AS status, toString(f.validTo) AS validTo, properties(f) AS props, properties(n) AS mine,
+       rej.at AS rejectedAt, rej.reason AS rejectReason, gone.at AS withdrawnAt, w.reason AS withdrawReason
+ORDER BY id, withdrawnAt, rejectedAt"""
+
+
+RISK_ORDER = {"Discomfort": 1, "Panic": 2, "LifeThreatening": 3}
+
+
+def lower_risk(new, old):
+    """新しいほうの危険度が、古いほうより軽いか。"""
+    return RISK_ORDER.get(new, 0) < RISK_ORDER.get(old, 0)
+
+
+def fact_twins(tx, label, fact_id, today=None):
+    """同じ記録を根拠にする、同じ内容の事実のうち、承認する人に見せるもの：前に取り消した・差し戻したもの（日付と理由）と、
+    危険度の違う同じ禁忌で有効・未確定のもの。返り値の reason は、窓と端末にだけ出す（受付の返事にも、ゲートの注意にも入れない。
+    台帳 G-146）。"""
+    if label not in HELD_FACTS:
+        return []
+    _, main, _, _ = HELD_FACTS[label]
+    key, today, out = key_of(label), today or semantics.today(), []
+    for r in tx.run(FACT_TWINS % (label, key, label, key), id=fact_id):
+        old, mine = r["props"] or {}, r["mine"] or {}
+        if not _same(mine, old, main):
+            continue
+        if r["status"] == "Inactive" and r["withdrawnAt"] is not None:
+            out.append({"kind": "withdrawn", "id": r["id"], "day": japan_day(r["withdrawnAt"]), "reason": r["withdrawReason"]})
+        elif r["status"] == "Inactive" and r["rejectedAt"] is not None:
+            out.append({"kind": "rejected", "id": r["id"], "day": japan_day(r["rejectedAt"]), "reason": r["rejectReason"]})
+        elif (label == "NgAction" and r["status"] in ("Active", "Pending") and not semantics.expired(r["validTo"], today)
+              and not _same(mine, old, ("riskLevel",))):
+            out.append({"kind": "risk", "id": r["id"], "status": r["status"], "riskLevel": old.get("riskLevel"),
+                        "newRiskLevel": mine.get("riskLevel"), "lower": lower_risk(mine.get("riskLevel"), old.get("riskLevel"))})
+    return out
+
+
 def _create_rel(tx, rtype, frm, to, props):
     (la, ka, ia), (lb, kb, ib) = frm, to
     q = ("MATCH (a:%s {%s: $a}) MATCH (b:%s {%s: $b}) CREATE (a)-[r:%s]->(b) SET r = $props RETURN count(r) AS n"
@@ -427,6 +616,24 @@ def submit(req, driver, now=None, new_id=ids.new_id, new_code=new_display_code, 
     return out
 
 
+# 根拠を結ぶ事実の本人（2027-01-01 河原さん。台帳 G-173）。関わりが本人以外（親など）に向いているときは、その人が続柄で
+# 結ばれている本人で照らす（取り消した・差し戻した続柄は数えない）
+LINK_PERSON = {
+    "NgAction": "(c:Client)-[:MUST_AVOID]->(f)", "CarePreference": "(c:Client)-[:REQUIRES]->(f)",
+    "Condition": "(c:Client)-[:HAS_CONDITION]->(f)", "Wish": "(c:Client)-[:HAS_WISH]->(f)",
+    "LifeHistory": "(c:Client)-[:HAS_HISTORY]->(f)", "Certificate": "(c:Client)-[:HAS_CERTIFICATE]->(f)",
+    "PublicAssistance": "(c:Client)-[:RECEIVES]->(f)", "Residence": "(c:Client)-[:RESIDES_AT]->(f)",
+    "CareRole": "(f)-[:ROLE_FOR]->(c:Client)", "SupportLog": "(f)-[:ABOUT]->(c:Client)", "ChangeProposal": "(f)-[:ABOUT]->(c:Client)",
+    "Involvement": "(f)-[:CONCERNS]->(x) OPTIONAL MATCH (x)-[rel:RELATED_TO]->(pc:Client) WHERE rel.status <> 'Inactive' "
+                   "WITH f, r, about, CASE WHEN x:Client THEN x ELSE pc END AS c",
+}
+LINK_NOW = """MATCH (f:%s {%s: $f}) MATCH (r:Record {recordId: $r})
+OPTIONAL MATCH (r)-[:ABOUT]->(rc:Client)
+WITH f, r, collect(DISTINCT rc.clientId) AS about
+OPTIONAL MATCH %s
+RETURN f.status AS factStatus, r.status AS recordStatus, about, collect(DISTINCT c.clientId) AS clients"""
+
+
 def _link(tx, actor, fact, record_id, request_id, now, new_id):
     errors = []
     actor_role(tx, actor, errors)
@@ -434,6 +641,21 @@ def _link(tx, actor, fact, record_id, request_id, now, new_id):
         errors.append("%s %s が無い" % (fact["label"], fact["id"]))
     if not exists(tx, "Record", record_id):
         errors.append("記録 %s が無い" % record_id)
+    if not errors:  # 記録は有効で、事実と同じ本人のもの。事実は有効か未確定（2027-01-01 河原さん。台帳 G-173）
+        name = "%s %s" % (fact["label"], fact["id"])
+        rows = list(tx.run(LINK_NOW % (fact["label"], key_of(fact["label"]), LINK_PERSON[fact["label"]]), f=fact["id"], r=record_id))
+        state = rows[0] if rows else {"factStatus": None, "recordStatus": None, "about": [], "clients": []}
+        if state["factStatus"] not in ("Active", "Pending"):
+            errors.append("%s は有効でも未確定でもない（取り消し済み・差し戻し済み）。根拠を結べるのは、有効か未確定の事実だけ。"
+                          "何も書いていない" % name)
+        if state["recordStatus"] != "Active":
+            errors.append("記録 %s は有効でない（未確定・取り消し済み・差し戻し済み）。根拠に結べるのは、有効な記録だけ。"
+                          "未確定なら、先に記録を承認する。何も書いていない" % record_id)
+        if not state["clients"]:
+            errors.append("%s は、どの本人にも結ばれていない。同じ本人の記録かを照らせないので、結ばない。何も書いていない" % name)
+        elif not set(state["clients"]) & set(state["about"] or []):
+            errors.append("記録 %s は、%s と同じ本人の記録でない（ほかの本人の記録か、どの本人にも結ばれていない記録）。"
+                          "何も書いていない" % (record_id, name))
     if fact["label"] == "ChangeProposal":  # 取り消しの案には、根拠の線を結ばない（正典 §4.3。2027-01-01 河原さん。台帳 G-171）
         kinds = list(tx.run("MATCH (p:ChangeProposal {changeProposalId: $id}) RETURN p.kind AS kind", id=fact["id"]))
         if kinds and kinds[0]["kind"] == "Withdraw":
@@ -493,7 +715,8 @@ def record_retention(driver, actor, client_id, decided_on, decision, reason, req
 
 
 def link_evidence(driver, actor, fact, record_id, request_id, now=None, new_id=ids.new_id, database="neo4j"):
-    """人の指定で、既にある事実（禁忌など）に聞いた記録を根拠として結ぶ（D5）。自動では呼ばない。"""
+    """人の指定で、既にある事実（禁忌など）に聞いた記録を根拠として結ぶ（D5）。自動では呼ばない。
+    結べるのは、有効な記録を、同じ本人の、有効か未確定の事実に（2027-01-01 河原さん。台帳 G-173）。"""
     allowed = gv.canon.load(gv.SCHEMA)["personal"]["relationships"]["EVIDENCED_BY"]["from"]
     out = {"ok": False, "errors": [], "requestId": request_id}
     if not isinstance(fact, dict) or set(fact) != {"label", "id"} or fact.get("label") not in allowed \

@@ -76,7 +76,8 @@ def test_review_lists_each_pending_fact_with_its_quotes(driver, admin, client):
                                 "properties": {"kind": "Interview", "text": "根拠 %s" % mark, "quote": "根拠 %s" % mark,
                                                "certainty": "Hearsay", "informantKind": "Family"}}],
                      "relationships": [{"type": "MUST_AVOID", "from": {"label": "Client", "id": client}, "to": "ng", "properties": {}},
-                                       {"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}}]}, driver)
+                                       {"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}},
+                                       {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}}]}, driver)  # 台帳 G-174：新しい記録は本人に結ぶ（準備だけ）
     assert out["ok"], out["errors"]
     items = {i["id"]: i for i in ga.review_items(driver, client)}
     ng = items[out["ids"]["ng"]]
@@ -108,7 +109,8 @@ def test_estimated_org_reference_is_active_and_review_shows_the_involvement(driv
                                                    "certainty": "Hearsay", "informantKind": "Family"}}],
                          "relationships": [{"type": "HAS_INVOLVEMENT", "from": "o", "to": "i", "properties": {}},
                                            {"type": "CONCERNS", "from": "i", "to": {"label": "Client", "id": client}, "properties": {}},
-                                           {"type": "EVIDENCED_BY", "from": "i", "to": "r0", "properties": {}}]}, driver)
+                                           {"type": "EVIDENCED_BY", "from": "i", "to": "r0", "properties": {}},
+                                           {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}}]}, driver)  # 台帳 G-174（準備だけ）
         assert out["ok"], out["errors"]
         if fresh:
             st = _one(driver, "MATCH (o:Organization {orgId: $id}) RETURN o.status AS s, o.origin AS o", id=org["orgId"])
@@ -172,7 +174,8 @@ def test_a_fact_waits_until_its_evidence_is_approved(driver, admin, client):
                                 "properties": {"kind": "Interview", "text": "根拠 %s" % mark, "quote": "根拠 %s" % mark,
                                                "certainty": "Hearsay", "informantKind": "Family"}}],
                      "relationships": [{"type": "MUST_AVOID", "from": {"label": "Client", "id": client}, "to": "ng", "properties": {}},
-                                       {"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}}]}, driver)
+                                       {"type": "EVIDENCED_BY", "from": "ng", "to": "r0", "properties": {}},
+                                       {"type": "ABOUT", "from": "r0", "to": {"label": "Client", "id": client}, "properties": {}}]}, driver)  # 台帳 G-174：新しい記録は本人に結ぶ（準備だけ）
     assert out["ok"], out["errors"]
     ng, rec = {"label": "NgAction", "id": out["ids"]["ng"]}, {"label": "Record", "id": out["ids"]["r0"]}
     early = ga.approve(driver, admin, ng, _rid())

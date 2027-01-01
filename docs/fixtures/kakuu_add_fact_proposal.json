@@ -1,0 +1,8 @@
+{
+  "_fictional": "架空の案。承認済みの記録を根拠に、書き漏らした禁忌を後から足す形（原文は空で出す。facts は書かない）。先に kakuu_withdraw_first_proposal.json を入れて、二件目の記録（大きな音）を承認しておく。evidenceRecordId を、その記録の ID（REC-…）に書き換え、この行（_fictional）を外してから出す（手順は docs/proposals/2027-01-01-add-facts-mac-steps.md）。人物・出来事はすべて架空",
+  "documentKind": "OwnCaseRecord",
+  "ngActions": [
+    {"evidenceRecordId": "REC-（入れた後に分かる ID）", "quote": "大きな音がすると耳をふさいで動けなくなる",
+     "action": "大きな音を立てる", "riskLevel": "Panic", "reason": "耳をふさいで動けなくなる"}
+  ]
+}

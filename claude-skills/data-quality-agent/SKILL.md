@@ -29,6 +29,7 @@ description: 個人の側の DB（nest-support）の品質を点検し、更新�
 | 8 | 列挙値の外れ（ゲートを通らずに入ったもの） | 参考 |
 | 9 | 失効：未確定の失効の案（承認がまだ）、終わりの日が近い禁忌・推奨ケア、失効したもの | 注意 |
 | 10 | 取り消しの後：同じ書面から入った記録が残っている本人、最近取り消した禁忌（危険度ごとの件数。中身は出さない）、終わりの日があるのに有効な失効の案が無い禁忌・推奨ケア | 注意 |
+| 11 | 本人に結ばれていない記録（`ABOUT` の無い記録）と、それだけを根拠にする事実の件数 | 注意 |
 
 意味の近い禁忌どうしで危険の度合いがばらついていないかの点検（前の版の「重みの横断の一貫性」）は、埋め込みをやめたので行わない（ADR-001 D10）。
 
@@ -235,7 +236,7 @@ RETURN c.displayCode AS code, n.riskLevel AS riskLevel, count(DISTINCT n) AS wit
 ORDER BY code, riskLevel
 ```
 
-「生命に関わる」の取り消しがあれば、報告の初めに書く。**取り消しを間違えたとき**：戻す道具は無い。取り消したものの中身は、管理者が端末で読める（`uv run python scripts/review_proposals.py show --id NGA-…`。理由は `list --withdrawn`）。中身を読んで、案を出し直し、承認する。出し直すまで、緊急時にも出ない。
+「生命に関わる」の取り消しがあれば、報告の初めに書く。**取り消しを間違えたとき**：戻す道具は無い。取り消したものの中身は、管理者が端末で読める（`uv run python scripts/review_proposals.py show --id NGA-…`。理由は `list --withdrawn`）。中身を読んで、案を出し直し、承認する。禁忌・推奨ケアだけを取り消したときは、根拠の記録が有効なので、その記録の ID を根拠に事実だけを足す（narrative-extractor の「既にある記録を根拠に、事実だけを足す」）。記録ごと取り消したときは、原文から出し直す。出し直すまで、緊急時にも出ない。
 
 **(c) 終わりの日があるのに、有効な失効の案が無い禁忌・推奨ケア。** 終わりの日（`validTo`）は、承認済みの失効の案からだけ決まる。合わないものは、管理者が確かめる。
 
@@ -246,6 +247,31 @@ WHERE n.status = 'Active' AND n.validTo IS NOT NULL
 RETURN c.displayCode AS code, labels(n)[0] AS label, count(n) AS validToWithoutProposal
 ORDER BY code
 ```
+
+### 11. 本人に結ばれていない記録
+
+```cypher
+MATCH (r:Record)
+WHERE r.status IN ['Active', 'Pending'] AND NOT EXISTS { (r)-[:ABOUT]->(:Client) }
+RETURN r.status AS status, count(r) AS recordsWithoutPerson
+ORDER BY status
+```
+
+どの本人にも結ばれていない（`ABOUT` の無い）、有効か未確定の記録の数。今の受付からは入らないが、前の試験などで入ったものが残っていることがある。取り消しも廃棄も、本人を手がかりにするので、こうした記録には届かない。
+
+```cypher
+MATCH (n)-[:EVIDENCED_BY]->(er:Record)
+WHERE (n:NgAction OR n:CarePreference OR n:Condition OR n:Wish OR n:LifeHistory OR n:CareRole OR n:Certificate
+       OR n:PublicAssistance OR n:SupportLog OR n:Involvement OR n:Residence)
+  AND n.status IN ['Active', 'Pending'] AND er.status IN ['Active', 'Pending']
+OPTIONAL MATCH (er)-[:ABOUT]->(c:Client)
+WITH n, count(c) AS tied
+WHERE tied = 0
+RETURN labels(n)[0] AS label, n.status AS status, count(n) AS factsOnRecordsWithoutPerson
+ORDER BY label, status
+```
+
+本人に結ばれていない記録**だけ**を根拠にする事実の数（種類と状態ごと）。中身は出さない。1 件でもあれば「本人に結ばれていない記録が n 件、それだけを根拠にする事実が m 件（うち禁忌 k 件）。管理者が確かめる」と書く。直す道具は、まだ無い（管理者に知らせる）。
 
 ### 全体の数
 

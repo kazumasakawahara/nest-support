@@ -149,7 +149,7 @@ def test_the_list_of_withdrawn_things_comes_with_the_reason(capsys):
     assert _script().main(["list", "--withdrawn"], driver=d) == 0
     out = capsys.readouterr().out
     for line in ("取り消したもの 1 件（取り消した順）", "%s  本人 %s  対象 Record %s" % (CHP, CODE, REC),
-                 "  取り消し 2027-01-01T12:00:00+09:00（%s）理由：%s" % (STAFF, WHY),
+                 "  取り消し 2027-01-01 12:00（日本時間）（%s）理由：%s" % (STAFF, WHY),  # 2027-01-01（台帳 G-173）：端末の日時は日本時間で出す
                  "  一緒に取り消したもの 3 件：NgAction %s・Review %s・続柄 %s" % (NGA, REV, PER),
                  "  中身は、show --id で読める（取り消した後も出る）"):
         assert line in out, (line, out)
@@ -168,7 +168,7 @@ def test_show_still_prints_what_was_withdrawn_with_the_day_and_the_reason(capsys
     assert _script().main(["show", "--id", NGA], driver=d) == 0
     out = capsys.readouterr().out
     assert "%s  NgAction  状態 Inactive" % NGA in out and "卵を食べさせる（架空）" in out and "根拠 " in out
-    assert "  取り消し 2027-01-01T12:00:00+09:00（%s）取り消しの案 %s　理由：%s" % (STAFF, CHP, WHY) in out
+    assert "  取り消し 2027-01-01 12:00（日本時間）（%s）取り消しの案 %s　理由：%s" % (STAFF, CHP, WHY) in out  # 台帳 G-173
 
 
 def test_show_of_a_pending_withdraw_lists_what_goes_with_it_by_id(capsys, monkeypatch):

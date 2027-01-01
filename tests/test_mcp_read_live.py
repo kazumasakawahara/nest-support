@@ -133,7 +133,8 @@ def rejected(driver, admin):
          "properties": {"action": "差し戻す禁忌 %s" % mark, "riskLevel": "Discomfort", "reason": "架空の別の理由 %s" % mark}},
         {"ref": "rb", "label": "Record", "origin": "AiExtracted", "properties": rec("架空の話 %s：禁忌の根拠" % mark)}],
         "relationships": [{"type": "MUST_AVOID", "from": client, "to": "gone", "properties": {}},
-                          {"type": "EVIDENCED_BY", "from": "gone", "to": "rb", "properties": {}}]}, driver)
+                          {"type": "EVIDENCED_BY", "from": "gone", "to": "rb", "properties": {}},
+                          {"type": "ABOUT", "from": "rb", "to": client, "properties": {}}]}, driver)  # 台帳 G-174（準備だけ）
     assert ai["ok"], ai["errors"]
     alone = gw.submit({"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin, "nodes": [
         {"ref": "r1", "label": "Record", "origin": "AiExtracted", "properties": rec("架空の話 %s：差し戻す記録" % mark)}],

@@ -297,6 +297,8 @@ class _Tx:
             return [{"status": "Active", "role": "Administrator"}]
         if "p.kind AS kind" in query:
             return [{"kind": self.kind}] if self.kind else []
+        if "AS factStatus" in query:  # 2027-01-01（台帳 G-173）：結ぶ前の前提（有効な記録を、同じ本人の、有効か未確定の事実に）
+            return [{"factStatus": "Pending" if self.kind else "Active", "recordStatus": "Active", "about": ["CLI-X"], "clients": ["CLI-X"]}]
         if "count(e) AS n" in query:
             return [{"n": 0}]
         if "CREATE (a)-[r:" in query:

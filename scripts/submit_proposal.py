@@ -10,6 +10,8 @@
 - 通った案は AI 由来なので、未確定（Pending）で入る。承認は review_proposals.py で一つずつ
 - 原文（--original）は、引用（quote）の照合と原本の指紋（documentHash）にだけ使う。原文そのものは DB に入れない
   （入るのは、事実ごとの要約 text と引用 quote）
+- 既にある有効な記録を根拠に、事実だけを足す案（事実の一件ずつに evidenceRecordId）も受ける。そのときは --original に空のファイルを渡す
+  （SEMANTICS SEM-ADD-01。台帳 G-173）
 - 今は自分の記録（OwnCaseRecord）だけを受ける。情報提供の書面（ProvisionDocument）と、担当機関の推定は止める
 
 使い方:

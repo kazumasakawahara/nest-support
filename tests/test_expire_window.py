@@ -142,7 +142,7 @@ def test_the_whole_quote_of_the_record_is_shown_even_when_it_is_long():
 
 def test_evidence_that_was_all_rejected_is_told_and_no_evidence_says_so():
     found = rw._found(dict(PAST, state=("rejected", [REC])), rw.compose(PAST, PLACES))
-    assert found["text"].endswith("根拠の記録がすべて差し戻し済み（%s）。この対象は承認できない。差し戻すか、やめる" % REC)
+    assert found["text"].endswith("根拠の記録がすべて差し戻し済みか、取り消し済み（%s）。この対象は承認できない。差し戻すか、やめる" % REC)  # 2027-01-01（台帳 G-174）：どう終わったか分からない記録の呼び名
     assert "根拠の記録：無い" in rw.compose(change(evidence=[]), PLACES)
 
 

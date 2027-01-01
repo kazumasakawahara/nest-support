@@ -9,6 +9,8 @@
   （nest/gate/provider_choice.py。書き込み受付の submit_proposal → choose_provider）で受ける。ここでは止める
 - 失効の案（changes。正典 v0.16。台帳 G-167）が既にある記録を根拠にするときは、その記録の引用・日付と照らす（held_evidence_errors）。
   原文の無い案（既にある記録を根拠にする失効の案だけ）も受ける
+- 事実を書く八つの欄（禁忌・推奨ケアなど）が既にある記録を根拠にするとき（evidenceRecordId。台帳 G-173）も、その記録の引用と照らす
+  （held_fact_errors）。足すのは事実と根拠の線だけで、新しい記録は作らない。提供元の線には触れない
 - 通ったら、orgName のある関わりごとに機関の候補（nest.org_candidates.for_involvement。資源の側を読むだけ）を orgChoices で返す。
   候補が 0 件でも、候補を引けなくても、書いたことは変わらない（関わりは機関未確定のまま入っている。2026-11-11 河原さん）
 """
@@ -105,6 +107,32 @@ def held_evidence_errors(driver, client_id, changes, warnings=None):
     return errors
 
 
+def held_fact_errors(driver, client_id, items):
+    """既にある記録を根拠にする事実（台帳 G-173）を、その記録と照らす。理由の文に、引用・記録の文を入れない（ID と欄の名前だけ）。
+    - 記録は、この本人の有効な記録であること
+    - 案の引用は、記録に残っている引用（Record.quote）の中にある文字と一字も違わないこと（全文の一致ではない。空白も変えない）
+    - 日付は、記録の引用でも一行の中に書かれていること（行をまたぐ年月日は、別の事柄のことがあるので読まない）
+    推測だけの禁忌と二重の登録は、ゲートが同じトランザクションの中で見る（write._check_held_facts）。"""
+    errors = []
+    for h in items or []:
+        where, rid = h["where"], h["evidenceRecordId"]
+        records, _, _ = driver.execute_query(HELD_EVIDENCE, {"id": rid, "clientId": client_id}, database_="neo4j")
+        row = records[0] if records else None
+        if not row or row["status"] != "Active" or not row["mine"]:
+            errors.append("%s: 根拠の記録 %s は、この本人の有効な記録でない（無い・未確定・差し戻し済み・取り消し済み・ほかの本人の記録）。"
+                          "有効な記録を根拠にするか、原文を添えて新しい記録として出す" % (where, rid))
+        elif not isinstance(row["quote"], str) or h["quote"] not in row["quote"]:
+            errors.append("%s: 引用が、記録 %s に残っている引用の中に無い（一字も違わないこと。空白や句読点も変えない）。"
+                          "記録の引用が長くて後ろを読めないときは、職員にその所の文字を原文から貼ってもらう。"
+                          "記録に残っていない所を根拠にするときは、原文を添えて新しい記録として出す" % (where, rid))
+        else:
+            for name, value in h["dates"].items():
+                _, why, _ = intake.date_from_quote(value, h["quote"], row["quote"])
+                if why:
+                    errors.append("%s: %s %s" % (where, name, why.replace("原文では", "記録 %s の引用では" % rid)))
+    return errors
+
+
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
     """orgName のある関わりごとに、候補の数と候補の印を返す。候補の中身は返さない（職員が、受付の出す窓で見て選ぶ）。"""
     out = []
@@ -146,6 +174,7 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
     stopped = held_evidence_errors(driver, client_id, checked.get("changes"), warnings)
+    stopped += held_fact_errors(driver, client_id, checked.get("heldFacts"))
     if stopped:
         return _stop("intake", stopped, warnings)
     held = same_document_count(driver, client_id, original) if original.strip() else 0
