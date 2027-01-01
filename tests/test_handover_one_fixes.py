@@ -22,6 +22,8 @@ from tests.test_withdraw_window import data
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STATUS = ("emergency-protocol", "neo4j-support-db", "visit-prep", "ecomap-generator", "onboarding-wizard")
+# 「確認の状況」の領域に後見（Guardianship）を持つスキル。visit-prep の領域は禁忌・推奨ケア・キーパーソンの三つだけ（2027-01-02 河原さん。台帳 G-178）
+GUARDED = ("emergency-protocol", "neo4j-support-db", "ecomap-generator", "onboarding-wizard")
 YESTERDAY, TOMORROW, LATER = "2026-12-31", "2027-01-02", "2027-02-01"
 PER2 = "PER-" + "7" * 26
 INV = "INV-" + "3" * 26
@@ -233,7 +235,7 @@ ENDED_GD = ("WHERE domain = 'Guardianship' AND eg.status = 'Active' "
             "AND (NOT eg.howEnded IN ['Ongoing', 'Unknown'] OR eg.endDate < date({timezone: 'Asia/Tokyo'}))")
 
 
-@pytest.mark.parametrize("skill", STATUS)
+@pytest.mark.parametrize("skill", GUARDED)
 def test_an_ended_guardianship_is_read_like_an_ended_key_person(skill):
     (q,) = [q for q in _personal(skill) if "AS confirmed" in q]
     flat = _flat(q)
@@ -247,7 +249,33 @@ def test_an_ended_guardianship_is_read_like_an_ended_key_person(skill):
     assert "> lastEndedOn END AS confirmed" in flat, "終わりの日より後の日の確認だけを数える（キーパーソンと同じ）"
 
 
-@pytest.mark.parametrize("skill", STATUS)
+def _domains(skill):
+    (q,) = [q for q in _personal(skill) if "AS confirmed" in q]
+    return re.search(r"UNWIND \[(.*?)\] AS domain", q).group(1)
+
+
+def test_guardianship_is_read_only_where_it_is_a_domain():
+    """後見の一段は、領域に後見を持つスキルにだけ置く。領域に無いスキルに置いても働かない（行が返らない）"""
+    for skill in STATUS:
+        (q,) = [q for q in _personal(skill) if "AS confirmed" in q]
+        assert ("'Guardianship'" in _domains(skill)) == (skill in GUARDED), skill
+        assert ("eg:Involvement" in q) == (skill in GUARDED), skill
+    assert _domains("visit-prep") == "'NgAction', 'CarePreference', 'KeyPerson'", "領域は足さない"
+
+
+def test_visit_prep_is_as_it_was_before_the_guardianship_step():
+    (q,) = [q for q in _personal("visit-prep") if "AS confirmed" in q]
+    assert ("WITH domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, count(et) AS ended, max(et.until) AS lastEndedOn "
+            "RETURN domain, lastReviewedAt, informantKinds, withdrawn, lastWithdrawnAt, ended, lastEndedOn, "
+            "lastReviewedAt IS NOT NULL AND (lastWithdrawnAt IS NULL OR lastReviewedAt > lastWithdrawnAt) "
+            "AND CASE WHEN lastReviewedAt IS NULL OR lastEndedOn IS NULL THEN true") in q
+    text = _skill("visit-prep")
+    for word in ("endedUndated", "終わった後見", "gdEnded", "kpEnded"):
+        assert word not in text, word
+    assert "未確認（終わった人が n 人）" in text, "キーパーソンの言い方は残す"
+
+
+@pytest.mark.parametrize("skill", GUARDED)
 def test_the_skill_tells_how_to_say_it(skill):
     text = _skill(skill)
     assert "未確認（終わった後見が n 件）" in text and "未確認（終わった後見が n 件。終わりの日の記入なし）" in text
@@ -307,8 +335,11 @@ def test_what_the_live_tests_put_in_passes_the_gate_check():
 def test_the_columns_the_live_tests_read_are_returned():
     for skill in STATUS:
         (q,) = [q for q in _personal(skill) if "AS confirmed" in q]
-        for col in ("ended", "endedUndated", "withdrawn", "lastReviewedAt"):
+        for col in ("ended", "withdrawn", "lastReviewedAt") + (("endedUndated",) if skill in GUARDED else ()):
             assert re.search(r"RETURN .*\b%s\b" % col, q), (skill, col)
+    src = (ROOT / "tests" / "test_handover_one_fixes_live.py").read_text(encoding="utf-8")
+    assert 'GUARDED = ("emergency-protocol", "neo4j-support-db", "ecomap-generator", "onboarding-wizard")' in src
+    assert 'for skill in (GUARDED if domain == "Guardianship" else STATUS)}' in src, "後見の行は、領域に後見を持つ 4 本だけで読む"
     (q,) = [q for q in _personal("data-quality-agent") if "gdConfirmed" in q]
     for col in ("guardianship", "gdEnded", "gdUndated", "gdConfirmed", "keyPersons", "kpEnded", "kpConfirmed"):
         assert re.search(r"RETURN .*\b%s\b" % col, q), col

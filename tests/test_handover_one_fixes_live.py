@@ -25,6 +25,8 @@ pytestmark = pytest.mark.skipif(os.environ.get("NEST_LIVE_DB") != "1", reason="N
 TODAY = dt.datetime.now(ZoneInfo("Asia/Tokyo")).date()  # 照会の「今日」と同じ、日本の日付
 DAY = lambda n: str(TODAY + dt.timedelta(days=n))  # noqa: E731
 STATUS = ("emergency-protocol", "neo4j-support-db", "visit-prep", "ecomap-generator", "onboarding-wizard")
+# 「確認の状況」の領域に後見を持つスキル。visit-prep の領域は禁忌・推奨ケア・キーパーソンの三つで、後見の行を返さない（台帳 G-178）
+GUARDED = ("emergency-protocol", "neo4j-support-db", "ecomap-generator", "onboarding-wizard")
 H = lambda ref, label, props: {"ref": ref, "label": label, "origin": "Human", "properties": props}  # noqa: E731
 
 
@@ -89,7 +91,7 @@ def _plan(driver, change):  # noqa: F811
 
 
 def _status_rows(driver, setup, domain):  # noqa: F811
-    return {skill: _confirm_row(driver, setup, skill, domain) for skill in STATUS}
+    return {skill: _confirm_row(driver, setup, skill, domain) for skill in (GUARDED if domain == "Guardianship" else STATUS)}
 
 
 def _data_quality(driver, setup):  # noqa: F811
@@ -190,7 +192,7 @@ def test_a_review_before_the_end_does_not_confirm_zero_guardianship(driver, setu
     _review(driver, setup, "Guardianship", gone["rec"], DAY(0) + "T00:00:01+09:00")  # 終わった後の日
     assert seen() == ((True, 1, 0), [(0, 1, 0, True)]), "終わった後に確かめていれば、確認済み（0 件）と言える。禁忌の確認が無いので、一行は返る"
     for skill, row in _status_rows(driver, setup, "KeyPerson").items():
-        assert (row["ended"], row["endedUndated"]) == (0, 0), "後見の数は、キーパーソンの行に混ざらない（%s）" % skill
+        assert (row["ended"], row.get("endedUndated", 0)) == (0, 0), "後見の数は、キーパーソンの行に混ざらない（%s）" % skill
     # 終わり方が終了で、終わりの日の記入が無い後見：いつ終わったか比べられないので、確認があっても確認済みと言わない
     _put(driver, guardianship_request(setup["admin"], setup["client"], ("Lapsed", {})))
     assert seen() == ((False, 2, 1), [(0, 2, 1, False)])
