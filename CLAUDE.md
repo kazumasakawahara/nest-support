@@ -70,6 +70,7 @@ This file provides guidance to Claude Code / Claude Desktop when working with th
 | `insight-agent` | 支援記録の推移・予兆（数字を出し、判断は職員） | 個人 |
 | `ecomap-generator` | 支援のネットワークの図（Mermaid） | 個人（機関の名前は資源） |
 | `provider-search` | 事業所の公開情報を探す | 資源（本人の関わりは個人） |
+| `support-circle-check` | 「支援の輪の確認事項」（27 項目）を本人ごとに PDF で出す（答えは空ける。読むだけ） | 個人 |
 | `inheritance-calculator` | 法定相続の計算 | DB に触れない |
 | `html-to-pdf` | HTML を PDF にする | DB に触れない |
 
