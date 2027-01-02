@@ -310,6 +310,19 @@ WITH collect(r) AS found
 WHERE size(found) = $n
 UNWIND found AS r
 SET r.status = 'Inactive' RETURN count(r) AS n"""
+# 交代の取り消し（決定 7。2027-01-02 河原さん。台帳 G-184）：その本人の、承認済みの交代・終わりの案（後の案があるかを見る）
+W_HANDOVERS = """MATCH (p:ChangeProposal {kind: 'Handover', status: 'Active'})-[:ABOUT]->(:Client {clientId: $client})
+RETURN p.changeProposalId AS id, p.payload AS payload ORDER BY id"""
+# 前の人の続柄の終わりの日を空に戻す（状態は変えない）。交代で書いた終わりの日のままの、有効な一本だけ
+SET_HANDOVER_PREV_BACK = """MATCH (:Person {personId: $person})-[r:RELATED_TO {kind: $kind, status: 'Active'}]->(:Client {clientId: $client})
+WHERE r.rank = $rank AND toString(r.until) = $until
+SET r.until = null
+RETURN count(r) AS n"""
+# 次の人の、交代で有効になったキーパーソンの線を外す（人と、ほかの続柄は残す）
+SET_HANDOVER_NEXT_OFF = """MATCH (:Person {personId: $person})-[r:RELATED_TO {kind: $kind, status: 'Active'}]->(:Client {clientId: $client})
+WHERE r.rank = $rank AND toString(r.since) = $since
+SET r.status = 'Inactive'
+RETURN count(r) AS n"""
 SET_VALID_TO_AGAIN = "MATCH (t:%s {%s: $id}) WHERE t.status = 'Active' SET t.validTo = date($day) RETURN count(t) AS n"
 
 
@@ -344,7 +357,8 @@ def withdraw_world(tx, change_id, row=None):
     world = {"change": {"id": change_id, "kind": c["kind"], "status": c["status"], "targetLabel": label, "targetId": target_id,
                         "payload": c["payload"], "client": client, "code": c["code"]},
              "target": None, "dependents": [], "relations": [], "reviews": [], "siblings": [], "expires": {}, "pendingChanges": [],
-             "counts": {}, "reviewCounts": {}, "later": {}, "today": semantics.today().isoformat()}
+             "counts": {}, "reviewCounts": {}, "later": {}, "today": semantics.today().isoformat(),
+             "handovers": {}, "handoverOthers": []}
     if label not in gv.WITHDRAW_TARGETS:
         return world
     got = _rows(tx.run(W_TARGET % (label, gw.key_of(label), gw.WITHDRAW_MINE[label]), id=target_id, client=client))
@@ -353,7 +367,8 @@ def withdraw_world(tx, change_id, row=None):
         t = got[0]
         world["target"] = {"label": label, "id": target_id, "status": t["status"], "mine": bool(t["mine"]), "node": _plain(t["node"])}
         if label == "ChangeProposal":
-            world["target"].update(kind=t.get("kind"), day=_day_of(t.get("payload")), subject=_subject(t))
+            world["target"].update(kind=t.get("kind"), day=_day_of(t.get("payload")),
+                                   subject=None if t.get("kind") == "Handover" else _subject(t))   # 交代の案の対象は人。失効の対象ではない
             if world["target"]["subject"]:
                 subjects.add(world["target"]["subject"]["id"])
     if label == "Record":
@@ -361,7 +376,7 @@ def withdraw_world(tx, change_id, row=None):
             item = {"label": d["label"], "id": dict(d["node"]).get(gw.key_of(d["label"])), "status": d["status"],
                     "node": _plain(d["node"]), "evidence": sorted(d["evidence"], key=lambda e: e["id"])}
             if d["label"] == "ChangeProposal":
-                item.update(kind=d.get("kind"), day=_day_of(d.get("payload")), subject=_subject(d))
+                item.update(kind=d.get("kind"), day=_day_of(d.get("payload")), subject=None if d.get("kind") == "Handover" else _subject(d))
                 if item["subject"]:
                     subjects.add(item["subject"]["id"])
             world["dependents"].append(item)
@@ -372,6 +387,14 @@ def withdraw_world(tx, change_id, row=None):
         world["siblings"] = _rows(tx.run(W_SIBLINGS, id=target_id, client=client))
     else:
         world["pendingChanges"] = _rows(tx.run(W_PENDING % (label, gw.key_of(label)), id=target_id, change=change_id))
+    handed = [target_id] if label == "ChangeProposal" and (world["target"] or {}).get("kind") == "Handover" else \
+        [d["id"] for d in world["dependents"] if d["label"] == "ChangeProposal" and d.get("kind") == "Handover" and d["status"] == "Active"]
+    for hid in handed:   # 承認済みの交代の案：前の人・次の人の今の続柄（名前は、窓の行にだけ使う）
+        h = handover_world(tx, hid)
+        if h:
+            world["handovers"][hid] = {k: h.get(k) for k in ("id", "payload", "prev", "next", "prevNode", "nextNode", "prevLines", "nextLines")}
+    if handed:
+        world["handoverOthers"] = _rows(tx.run(W_HANDOVERS, client=client))
     for e in _rows(tx.run(W_EXPIRES, ids=sorted(subjects))) if subjects else []:
         world["expires"].setdefault(e["subject"], []).append({"id": e["id"], "day": _day_of(e["payload"]), "at": e["at"] or ""})
     counts = _rows(tx.run(W_COUNTS, client=client))
@@ -426,7 +449,7 @@ def withdraw_plan(world):
     止める理由に、事実の文・引用を入れない（ID だけ）。stops は、止める理由の種類（errors と同じ順。窓が日本語の文にするのに使う）。"""
     plan = {"errors": [], "stops": [], "items": [], "relations": [], "validTo": [], "unchanged": [], "restored": [], "expired": [],
             "kept": {"facts": 0, "pending": [], "pendingChanges": [], "siblings": {"active": [], "pending": []}},
-            "emptied": [], "unconfirmed": [], "later": {}, "lines": []}
+            "emptied": [], "unconfirmed": [], "later": {}, "lines": [], "handovers": []}
     change = (world or {}).get("change") or {}
     where = "ChangeProposal %s" % change.get("id")
     label, target_id = change.get("targetLabel"), change.get("targetId")
@@ -448,9 +471,10 @@ def withdraw_plan(world):
     elif target.get("status") != "Active":
         stop("notActive", "%s の対象 %s は有効でない（%s）。取り消せるのは、有効なものだけ。差し戻す" % (where, target_id, target.get("status")),
              status=target.get("status"))
-    elif label == "ChangeProposal" and target.get("kind") != "Expire":
-        stop("notExpire", "%s の対象 %s は失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ。差し戻す" % (where, target_id))
-    elif label == "ChangeProposal" and (target.get("subject") or {}).get("status") != "Active":
+    elif label == "ChangeProposal" and target.get("kind") not in ("Expire", "Handover"):
+        stop("notExpire", "%s の対象 %s は失効の案でも交代の案でもない。取り消せる変更の案は、承認済みの失効の案と交代の案だけ。差し戻す"
+             % (where, target_id))
+    elif label == "ChangeProposal" and target.get("kind") == "Expire" and (target.get("subject") or {}).get("status") != "Active":
         stop("subjectNotActive", "%s の対象 %s は、失効の案の対象（禁忌・推奨ケア）が有効でない。取り消せない。差し戻す" % (where, target_id))
     if errors:
         return plan
@@ -460,6 +484,40 @@ def withdraw_plan(world):
     today = world.get("today")
     gone = {}        # 失効の案が外れる対象 {対象の ID: (対象, {外れる失効の案の ID})}
     facts_out = set()
+    back = {}        # 領域ごとの、今日のものに戻る数（失効から戻る禁忌・推奨ケア、交代の取り消しで戻る前の人）
+
+    def handover_back(hid, by_record):
+        """承認済みの交代の案を外す：前の人の終わりの日を空に戻し、次の人のキーパーソンの線を外す（決定 7。台帳 G-184）。
+        同じ順位で、後に別の交代・終わりが承認されていれば止める。前の人の線が既に外れていれば、戻さない。"""
+        h = (world.get("handovers") or {}).get(hid) or {}
+        found = gv.handover_payload_of(h.get("payload"))
+        if not found:
+            stop("shape", "%s：交代の案 %s の中身を読めない。何も変えていない。管理者が確かめる" % (where, hid))
+            return
+        kind, rank, until, nxt = found["kind"], found["rank"], found["until"], found.get("successorPersonId")
+        later = []
+        for o in world.get("handoverOthers") or []:
+            other = gv.handover_payload_of(o.get("payload"))
+            if o.get("id") != hid and other and (other["kind"], other["rank"]) == (kind, rank) and other["until"] > until:
+                later.append((other["until"], o["id"]))
+        if later:
+            newest = [i for _, i in sorted(later, reverse=True)]
+            stop("laterHandover", "%s：交代の案 %s の後に、同じ順位（%d）の交代・終わりの案が承認されている（%s）。新しいものから順に取り消す。"
+                 "何も変えていない" % (where, hid, rank, "・".join(newest)), ids=newest)
+            return
+        since = _next_day(until) if nxt else None
+        open_again = [l for l in h.get("prevLines") or [] if l["kind"] == kind and l.get("rank") == rank and l["status"] == "Active"
+                      and l.get("until") == until]
+        going = [l for l in h.get("nextLines") or [] if l["kind"] == kind and l.get("rank") == rank and l["status"] == "Active"
+                 and l.get("since") == since] if nxt else []
+        restore = len(open_again) == 1
+        remove = bool(nxt) and not by_record and len(going) == 1   # 記録の取り消しでは、次の人の線は記録と一緒に外れる
+        plan["handovers"].append({"id": hid, "prev": h.get("prev"), "next": nxt, "kind": kind, "rank": rank, "until": until, "since": since,
+                                  "restore": restore, "removeNext": remove})
+        if remove:
+            count(_domain("RELATED_TO", kind=kind), _when(today, since, going[0].get("until")), since)
+        if restore and _when(today, open_again[0].get("since"), until) == "ended" and _when(today, open_again[0].get("since")) == "now":
+            back[kind] = back.get(kind, 0) + 1
 
     def count(domain, when="now", start=None):
         if domain and when == "now":
@@ -469,6 +527,8 @@ def withdraw_plan(world):
     if label in ("NgAction", "CarePreference"):
         count(label, _when(today, end=(target.get("node") or {}).get("validTo")))
         plan["kept"]["pendingChanges"] = [p["id"] for p in world.get("pendingChanges") or []]
+    elif label == "ChangeProposal" and target.get("kind") == "Handover":
+        handover_back(target_id, False)
     elif label == "ChangeProposal":
         gone[target["subject"]["id"]] = (target["subject"], {target_id})
     else:
@@ -478,10 +538,9 @@ def withdraw_plan(world):
                 plan["kept"]["pending"].append({"label": d["label"], "id": d["id"]})
             elif d.get("status") != "Active":
                 continue
-            elif d["label"] == "ChangeProposal" and d.get("kind") == "Handover":
-                # 承認済みの交代の案の根拠の記録。前の人を戻す取り消し（決定 7）を作るまで、止める（台帳 G-183）
-                stop("handover", "%s の対象 %s は、承認済みの交代の案（%s）の根拠の記録。まだ取り消せない（取り消すと、次の人の続柄だけが外れ、"
-                     "前の人が戻らない）。何も変えていない。管理者が確かめる" % (where, target_id, d["id"]), id=d["id"])
+            elif d["label"] == "ChangeProposal" and d.get("kind") == "Handover":   # 承認済みの交代の案も、一緒に外す
+                items.append({"label": "ChangeProposal", "id": d["id"]})
+                handover_back(d["id"], True)
             elif d["label"] == "ChangeProposal":
                 expires.append(d)
             elif _active_others(d.get("evidence"), target_id):
@@ -541,13 +600,12 @@ def withdraw_plan(world):
         elif semantics.expired(after, today) and not semantics.expired(before, today):
             plan["expired"].append({"label": subject["label"], "id": sid})
     if errors:
-        return dict(plan, relations=[], lines=[], validTo=[], unchanged=[], restored=[], expired=[], items=[])
+        return dict(plan, relations=[], lines=[], validTo=[], unchanged=[], restored=[], expired=[], items=[], handovers=[])
     plan["items"] = items
     counts = world.get("counts") or {}
     # 失効の案が外れて、残る禁忌・推奨ケアが有効に戻る・失効に変わる分も、今日のものの数に入れる（台帳 G-179）
     for item in plan["expired"]:
         removed[item["label"]] = removed.get(item["label"], 0) + 1
-    back = {}
     for item in plan["restored"]:
         back[item["label"]] = back.get(item["label"], 0) + 1
     counts = {d: counts.get(d, 0) + back.get(d, 0) for d in DOMAINS}
@@ -570,6 +628,8 @@ def withdraw_mark(plan):
     import hashlib
     import json
     kept = {k: plan.get(k) for k in ("errors", "items", "relations", "validTo", "unchanged", "kept")}
+    if plan.get("handovers"):   # 交代の取り消し：前の人が戻るか、次の人の線を外すか
+        kept["handovers"] = plan["handovers"]
     return hashlib.sha256(json.dumps(kept, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -629,6 +689,18 @@ def _apply_withdraw(tx, actor, plan, client, request_id, now, new_id):
         for _ in range(n):   # 監査の記録は、外した線の数だけ
             tx.run(gw.AUDIT_QUERY % ("Person", "personId"), id=person, actor=actor,
                    props=gw.audit_props(new_id, now, "Inactivate", "RELATED_TO", person, request_id, "Human"))
+    for h in plan.get("handovers") or []:   # 交代の取り消し：次の人の線を外し、前の人の終わりの日を空に戻す
+        line = {"client": client, "kind": h["kind"], "rank": h["rank"]}
+        if h["removeNext"]:
+            done = list(tx.run(SET_HANDOVER_NEXT_OFF, person=h["next"], since=h["since"], **line))
+            if not done or done[0]["n"] != 1:
+                fail("Person %s の続柄（交代で有効になった線）" % h["next"])
+            tx.run(gw.AUDIT_QUERY % ("Person", "personId"), id=h["next"], actor=actor,
+                   props=gw.audit_props(new_id, now, "Inactivate", "RELATED_TO", h["next"], request_id, "Human"))
+        if h["restore"]:
+            done = list(tx.run(SET_HANDOVER_PREV_BACK, person=h["prev"], until=h["until"], **line))
+            if not done or done[0]["n"] != 1:
+                fail("Person %s の続柄の終わりの日を空に戻せなかった" % h["prev"])
     for v in plan["validTo"]:
         done = list(tx.run(SET_VALID_TO_AGAIN % (v["label"], gw.key_of(v["label"])), id=v["id"], day=v["after"]))
         if not done or done[0]["n"] != 1:
@@ -667,6 +739,12 @@ SET_NEXT_PERSON = "MATCH (n:Person {personId: $person}) WHERE n.status = 'Pendin
 SET_NEXT_OTHER_LINES = """MATCH (:Person {personId: $person})-[r:RELATED_TO {status: 'Pending'}]->(:Client {clientId: $client})
 SET r.status = $status
 RETURN count(r) AS n"""
+# 新しい人の、キーパーソンのほかの未確定の続柄（姉など）の根拠の引用。交代の窓の一行にだけ使う（返事・端末には出さない。台帳 G-184）
+HANDOVER_NEXT_QUOTES = """MATCH (:Person {personId: $person})-[r:RELATED_TO {status: 'Pending'}]->(:Client {clientId: $client})
+WHERE r.kind <> $kind
+UNWIND r.evidenceRecordIds AS rid
+MATCH (e:Record {recordId: rid})
+RETURN DISTINCT e.quote AS quote ORDER BY quote"""
 NAME_KEYS = ("familyName", "givenName", "familyNameKana", "givenNameKana")
 HANDOVER_HELD = ("Person %s の未確定の続柄は、交代の案（%s）の一組に入っている。人からは、承認も差し戻しもできない。"
                  "交代の案（%s）を対象にして決める。何も変えていない")
@@ -697,7 +775,7 @@ def handover_world(tx, change_id):
     found = gv.handover_payload_of(w.get("payload"))
     nxt = (found or {}).get("successorPersonId")
     w.update(prevNode=None, prevLines=[], next=nxt, nextNode=None, nextLines=[], nextStatus=None, taken=0, elsewhere=0,
-             nextEvidence=(None, [], None))
+             nextEvidence=(None, [], None), nextQuotes=[])
     if not found or not w.get("prev") or not w.get("client"):
         return w
     person = _rows(tx.run(HANDOVER_PERSON, id=w["prev"]))
@@ -715,6 +793,8 @@ def handover_world(tx, change_id):
         w["elsewhere"] = scope["elsewhere"] if scope else 0
         if w["nextStatus"] == "Pending":   # 新しい人：この本人への未確定の続柄の根拠の記録
             w["nextEvidence"] = evidence_state(tx, "Person", "personId", nxt, w.get("code"))
+            w["nextQuotes"] = [r["quote"] for r in _rows(tx.run(HANDOVER_NEXT_QUOTES, person=nxt, client=w["client"], kind=found["kind"]))
+                               if r.get("quote")]
     return w
 
 
@@ -825,6 +905,8 @@ def handover_lines(world, plan, evidence, today, names=True):
     day = today.isoformat()
     if plan.get("next"):
         out.append("次の人：%s" % (person_name(world.get("nextNode")) if names else world.get("next")))
+        if plan.get("activatePerson") and names and world.get("nextQuotes"):   # 名前の無い人を、引用で確かめる（窓だけ）
+            out.append("　続柄の根拠の引用：%s" % "／".join("「%s」" % q for q in world["nextQuotes"]))
         if plan.get("activatePerson"):
             out.append("　続柄（未確定）：%s" % _line_words(world.get("nextLines") or [], today, "Pending"))
             out.append("次の人は新しい人（未確定）。承認すると、人と、この本人への続柄も有効になる")
@@ -847,6 +929,27 @@ def handover_lines(world, plan, evidence, today, names=True):
         out.append("承認できない：%s" % e)
     if plan.get("errors"):
         out.append("この案は、承認できない。差し戻すか、そのままにして管理者が確かめる")
+    return out
+
+
+GONE_FOR_GOOD = "前の人は戻らない。キーパーソンがいなくなる"
+
+
+def handover_back_lines(world, plan, today, names=True):
+    """交代の取り消しの行（承認の窓と端末が、同じ行を出す）。前の人が戻るか・次の人の線・今日の緊急時に出る人。
+    名前は、窓の行にだけ出る（names が偽の端末は、人の ID）。"""
+    out, day = [], today.isoformat() if hasattr(today, "isoformat") else str(today)
+    for h in plan.get("handovers") or []:
+        w = (world.get("handovers") or {}).get(h["id"]) or {}
+        who = person_name(w.get("prevNode")) if names else h["prev"]
+        out.append("前の人：%s　%s" % (who, "終わりの日（%s）を空に戻す（また、順位 %s のキーパーソンになる）" % (h["until"], h["rank"])
+                                   if h["restore"] else GONE_FOR_GOOD))
+        if h["next"]:
+            out.append("次の人：%s　キーパーソン（順位 %s）の続柄を外す（人と、ほかの続柄は残る）"
+                       % (person_name(w.get("nextNode")) if names else h["next"], h["rank"]))
+        shown = ("前の人が出る（次の人は外れ、出ない）" if h["next"] else "前の人が出る") if h["restore"] \
+            else "この順位のキーパーソンは出ない（%s）" % GONE_FOR_GOOD
+        out.append("承認すると、今日（%s）の緊急時には：%s" % (day, shown))
     return out
 
 
@@ -874,11 +977,24 @@ def _apply_handover(tx, plan):
     line = {"client": plan["client"], "kind": plan["kind"], "rank": plan["rank"]}
     _one(tx, SET_LINE_UNTIL, "前の人の続柄の終わりの日", person=plan["prev"], until=plan["until"], **line)
     if not plan.get("next"):
-        return
+        return None
     _one(tx, SET_NEXT_LINE, "次の人の続柄", person=plan["next"], status="Active", **line)
     if plan.get("activatePerson"):
         _one(tx, SET_NEXT_PERSON, "次の人", person=plan["next"], status="Active")
         list(tx.run(SET_NEXT_OTHER_LINES, person=plan["next"], client=plan["client"], status="Active"))
+        return plan["next"]   # 有効にした人（監査の記録を一件残す）
+    return None
+
+
+def _person_audit(tx, action, actor, person, request_id, now, new_id, reason=None):
+    """交代の承認・差し戻しで状態の変わった人の、監査の記録を一件（案の記録と同じ requestId。続柄の分は足さない。
+    2027-01-02 河原さん。台帳 G-184）。"""
+    props = gw.audit_props(new_id, now, action, "Person", person, request_id, "Human")
+    if action == "Approve":
+        props["selfApproval"] = _self(tx, actor, "Person", person)
+    if reason is not None:
+        props["reason"] = reason
+    tx.run(gw.AUDIT_QUERY % ("Person", "personId"), id=person, actor=actor, props=props)
 
 
 def _reject_handover(tx, change_id):
@@ -887,13 +1003,14 @@ def _reject_handover(tx, change_id):
     world = handover_world(tx, change_id)
     found = gv.handover_payload_of((world or {}).get("payload"))
     if not world or not found or not world.get("next") or not world.get("client"):
-        return
+        return None
     list(tx.run(SET_NEXT_LINE, person=world["next"], client=world["client"], kind=found["kind"], rank=found["rank"], status="Inactive"))
     if world.get("nextStatus") == "Pending":
         list(tx.run(SET_NEXT_OTHER_LINES, person=world["next"], client=world["client"], status="Inactive"))
         if not world.get("elsewhere"):
             list(tx.run(SET_NEXT_PERSON, person=world["next"], status="Inactive"))
-
+            return world["next"]   # 差し戻した人（監査の記録を一件残す）
+    return None
 
 
 def _apply_change(tx, change):
@@ -1063,10 +1180,14 @@ def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None
             _apply_withdraw(tx, actor, planned[target_id]["withdraw"], planned[target_id]["client"], request_id, now, new_id)
             changes.append(planned[target_id])
         elif planned.get(target_id) and "handover" in planned[target_id]:  # 交代（正典 v0.18 §7）
-            _apply_handover(tx, planned[target_id]["handover"])
+            person = _apply_handover(tx, planned[target_id]["handover"])
+            if person:
+                _person_audit(tx, "Approve", actor, person, request_id, now, new_id)
             changes.append(planned[target_id])
         elif target_id in rejected:   # 交代の案の差し戻し：次の人の続柄も入れない
-            _reject_handover(tx, target_id)
+            person = _reject_handover(tx, target_id)
+            if person:
+                _person_audit(tx, "Reject", actor, person, request_id, now, new_id, kept)
         elif planned.get(target_id):  # 変更の案を、同じトランザクションで対象に当てる（正典 v0.16 §7）
             _apply_change(tx, planned[target_id])
             changes.append(planned[target_id])
@@ -1139,6 +1260,9 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
                            "since": h["since"], "personActivated": h["activatePerson"], "otherRanks": h["otherRanks"]}
     if withdrawn:  # 取り消しで外したもの（ラベルと ID、決め直した終わりの日、残したもの）。事実の文・理由は入れない
         out["withdrawn"] = {k: withdrawn[0][k] for k in ("items", "relations", "validTo", "restored", "expired", "kept")}
+        if withdrawn[0].get("handovers"):   # 交代の取り消し（人の ID と順位だけ。名前・日付は入れない）
+            out["withdrawn"]["handovers"] = [{"id": h["id"], "previousPersonId": h["prev"], "successorPersonId": h["next"], "rank": h["rank"],
+                                              "previousRestored": h["restore"]} for h in withdrawn[0]["handovers"]]
     return out
 
 

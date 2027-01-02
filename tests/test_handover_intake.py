@@ -267,7 +267,11 @@ def test_the_gate_stops_a_handover_whose_record_is_not_the_memo_line_or_differs_
     _gate_stops(_set_payload(_req(), rank=2), "補足メモの決まった一行")
     req = _req()
     next(r for r in req["relationships"] if r["type"] == "EVIDENCED_BY")["to"] = {"label": "Record", "id": "REC-" + "5" * 26}
-    _gate_stops(req, "同じ依頼の記録")
+    # 2027-01-02 河原さん（直し 1。台帳 G-184）：既にある記録一件を根拠にする形は、依頼の検査を通す。その記録が補足メモの一行だけか・
+    # 有効か・推測でないかは、書く前に DB を読んで確かめる（write._check_handover。tests/test_handover_held.py）。二件は止める
+    assert gv.validate(req)["ok"], gv.validate(req)["errors"]
+    req["relationships"].append({"type": "EVIDENCED_BY", "from": _change(req)[0]["ref"], "to": {"label": "Record", "id": "REC-" + "6" * 26}})
+    _gate_stops(req, "一件だけ")
     req = _req()
     next(n for n in req["nodes"] if n["label"] == "Record")["properties"]["certainty"] = "Inference"
     _gate_stops(req, "推測")

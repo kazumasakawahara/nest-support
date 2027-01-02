@@ -24,7 +24,7 @@ import json
 import secrets
 import threading
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from nest import area_code, ids, semantics
 from nest.gate import intake
@@ -274,8 +274,9 @@ def _check_relation_records(tx, plan, errors):
         if r["type"] != "RELATED_TO" or r.get("origin") != "AiExtracted" or props.get("status") != "Pending":
             continue
         person, client, kind = r["from"][2], r["to"][2], props.get("kind")
+        handed = (person, client, props.get("rank")) in handovers(plan)   # 交代の次の人の線：根拠の記録は、交代の点検が読む
         for rid in props.get("evidenceRecordIds") or []:
-            if rid in made:
+            if rid in made or handed:
                 continue
             rows = list(tx.run(RELATION_RECORD_NOW, id=rid, client=client))
             row = rows[0] if rows else None
@@ -294,7 +295,7 @@ def _check_relation_records(tx, plan, errors):
                 errors.append("キーパーソンの根拠の記録 %s が推測（見立て）。キーパーソンは、希望や推測では書かない。何も書いていない" % rid)
             elif row["provided"]:
                 errors.append("キーパーソンの根拠の記録 %s が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所。何も書いていない" % rid)
-        if person in new_people or (person, client, props.get("rank")) in handovers(plan):
+        if person in new_people or handed:
             continue   # 交代の次の人には当てない（2 番目の人が 1 番目になる、一度終わった人が戻る。台帳 G-183）
         found = list(tx.run(SAME_RELATION, person=person, client=client, kind=kind, today=plan["today"].isoformat()))
         if found and found[0]["n"]:
@@ -407,13 +408,13 @@ def _check_withdraw(tx, where, label, target, client, errors):
     now = rows[0] if rows else None
     if not now or not now["mine"]:
         errors.append("%s: 対象 %s は、この本人の%sでない（無いか、ほかの本人のもの）" % (where, target, what))
-    elif label == "ChangeProposal" and now["kind"] != "Expire":
-        errors.append("%s: 対象 %s は失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ" % (where, target))
+    elif label == "ChangeProposal" and now["kind"] not in ("Expire", "Handover"):
+        errors.append("%s: 対象 %s は失効の案でも交代の案でもない。取り消せる変更の案は、承認済みの失効の案と交代の案だけ" % (where, target))
     elif now["status"] == "Pending":
         errors.append("%s: 対象 %s は未確定。未確定のものは、取り消しではなく差し戻しで扱う" % (where, target))
     elif now["status"] != "Active":
         errors.append("%s: 対象 %s は有効でない（%s）。取り消せるのは、有効なものだけ" % (where, target, now["status"]))
-    elif label == "ChangeProposal" and now["subjectStatus"] != "Active":
+    elif label == "ChangeProposal" and now["kind"] == "Expire" and now["subjectStatus"] != "Active":
         errors.append("%s: 失効の案 %s の対象（禁忌・推奨ケア）が有効でない。対象が取り消された後の失効の案は、取り消せない" % (where, target))
     else:
         older = [r["id"] for r in tx.run(PENDING_CHANGES % (label, key_of(label)), id=target, kind="Withdraw")]
@@ -458,6 +459,26 @@ def _check_handover(tx, plan, node, client, errors):
         errors.append("%s: 同じ続柄（前の人 %s・順位 %d）に、未確定の交代・終わりの案が既にある（%s）。何も書いていない。"
                       "先にある案を承認するか差し戻してから、出し直す" % (where, prev, rank, "・".join(older)))
     successor = found.get("successorPersonId")
+    cid, records = props[node["key"]], {n["props"][n["key"]] for n in plan["nodes"] if n["label"] == "Record"}
+    for rid in [r["to"][2] for r in plan["relationships"] if r["type"] == "EVIDENCED_BY" and r["from"][2] == cid]:
+        if rid in records:
+            continue   # 同じ依頼の記録は、依頼の検査（validate）が見ている
+        # 既にある記録を根拠にする（出し直し。台帳 G-184）。理由の文に、引用を入れない（ID だけ）
+        rows = list(tx.run(RELATION_RECORD_NOW, id=rid, client=client))
+        row = rows[0] if rows else None
+        memo = intake.handover_of(row["quote"]) if row and isinstance(row["quote"], str) else None
+        since = (date.fromisoformat(until) + timedelta(days=1)).isoformat() if successor is not None else None
+        if row is not None and row["status"] == "Pending" and row["mine"]:
+            errors.append("%s: 根拠の記録 %s は未確定。先にその記録を承認するか、差し戻す。何も書いていない" % (where, rid))
+        elif row is None or row["status"] != "Active" or not row["mine"]:
+            errors.append("%s: 根拠の記録 %s は、この本人の有効な記録でない（取り消し・差し戻し済みなら、原文から出し直す）。何も書いていない"
+                          % (where, rid))
+        elif not memo or (memo["rank"], memo["until"], memo["since"]) != (rank, until, since):
+            errors.append("%s: 根拠の記録 %s が、補足メモの決まった一行だけの記録（順位と日付は案と同じ）でない。何も書いていない" % (where, rid))
+        elif row["certainty"] == "Inference":
+            errors.append("%s: 根拠の記録 %s が推測（見立て）。交代は、希望や推測では書かない。何も書いていない" % (where, rid))
+        elif row["provided"]:
+            errors.append("%s: 根拠の記録 %s が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所。何も書いていない" % (where, rid))
     made = {n["props"][n["key"]] for n in plan["nodes"] if n["label"] == "Person"}
     if successor is not None and successor not in made:
         rows = list(tx.run(SUCCESSOR_NOW, id=successor))

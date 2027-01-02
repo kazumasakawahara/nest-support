@@ -14,6 +14,7 @@
 - 通ったら、orgName のある関わりごとに機関の候補（nest.org_candidates.for_involvement。資源の側を読むだけ）を orgChoices で返す。
   候補が 0 件でも、候補を引けなくても、書いたことは変わらない（関わりは機関未確定のまま入っている。2026-11-11 河原さん）
 """
+import re
 import uuid
 from collections import Counter
 
@@ -193,23 +194,80 @@ WHERE r.rank = $rank AND r.until IS NULL
 RETURN p.personId AS id ORDER BY id"""
 
 
-def _handover_memo(proposal):
+def _held_change(proposal):
+    """交代の案が、既にある記録を根拠にする形（changes の Handover に evidenceRecordId）なら、その変更。そうでなければ None。"""
     changes = proposal.get("changes") if isinstance(proposal, dict) else None
-    if not intake.is_handover(proposal) or len(changes) != 1 or not isinstance(changes[0].get("quote"), str):
+    if not intake.is_handover(proposal) or len(changes) != 1 or not isinstance(changes[0], dict) or "evidenceRecordId" not in changes[0]:
         return None
-    return intake.handover_of(changes[0]["quote"])
+    return changes[0]
 
 
-def handover_needs_choice(proposal):
-    """交代の案で、次の人が既にいる人（職員が窓で選ぶ）か。新しい人（successor・newPeople）と、終わりだけの案は、選ばない。"""
-    h = _handover_memo(proposal)
+def held_handover(driver, client_id, proposal):
+    """既にある記録を根拠にする交代の案（出し直し。2027-01-02 河原さん。台帳 G-184）の、その記録を読む。
+    返り値 ({"recordId", "quote", "certainty"} か None, 止める理由)。その形の案でない・ID の形が違うときは (None, None)
+    （形の誤りは、入口の点検が言う）。条件は relations のときと同じ：この本人の有効な記録、補足メモの一行だけ、推測でない、
+    他の機関の書面でない。理由の文に、引用・記録の文を入れない（ID だけ）。同じことを、ゲートも書く前に見る（write._check_handover）。"""
+    change = _held_change(proposal)
+    rid = change.get("evidenceRecordId") if change else None
+    if not ids.is_valid_id(rid, "REC"):
+        return None, None
+    where = "changes 1"
+    records, _, _ = driver.execute_query(HELD_RELATION, {"id": rid, "clientId": client_id}, database_="neo4j")
+    row = records[0] if records else None
+    if row and row["status"] == "Pending" and row["mine"]:
+        return None, ["%s: 根拠の記録 %s は未確定。先にその記録を承認するか、差し戻す（承認した後に、同じ案を出し直す。差し戻した後は、"
+                      "補足メモの一行を原文にして出し直す）。何も書いていない" % (where, rid)]
+    if not row or row["status"] != "Active" or not row["mine"]:
+        return None, ["%s: 根拠の記録 %s は、この本人の有効な記録でない（無い・差し戻し済み・取り消し済み・ほかの本人の記録）。"
+                      "補足メモの一行を原文にして、新しい記録として出す。何も書いていない" % (where, rid)]
+    if not isinstance(row["quote"], str) or intake.handover_of(row["quote"]) is None:
+        return None, ["%s: %s。職員に、補足メモの一行を原文にして出し直してもらう。何も書いていない" % (where, intake.HANDOVER_HELD_MEMO % rid)]
+    if row["certainty"] == "Inference":
+        return None, ["%s: 根拠の記録 %s が推測（見立て）。交代は、希望や推測では書かない。何も書いていない" % (where, rid)]
+    if row["provided"]:
+        return None, ["%s: 根拠の記録 %s が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所。自分の記録（補足メモ）で出す。"
+                      "何も書いていない" % (where, rid)]
+    return {"recordId": rid, "quote": row["quote"], "certainty": row["certainty"]}, None
+
+
+def _handover_memo(proposal, held=None):
+    changes = proposal.get("changes") if isinstance(proposal, dict) else None
+    if not intake.is_handover(proposal) or len(changes) != 1 or not isinstance(changes[0], dict):
+        return None
+    if "evidenceRecordId" in changes[0]:   # 既にある記録を根拠にする：補足メモは、受付が読んだその記録の引用
+        return intake.handover_of(held["quote"]) if held and held.get("recordId") == changes[0]["evidenceRecordId"] else None
+    return intake.handover_of(changes[0]["quote"]) if isinstance(changes[0].get("quote"), str) else None
+
+
+def handover_needs_choice(proposal, driver=None, code=None):
+    """交代の案で、次の人が既にいる人（職員が窓で選ぶ）か。新しい人（successor・newPeople）と、終わりだけの案は、選ばない。
+    既にある記録を根拠にする案は、補足メモがその記録にあるので、driver と code を渡したときだけ読んで決める（読めなければ偽）。"""
+    held = None
+    if _held_change(proposal) and driver is not None:
+        records, _, _ = driver.execute_query(CLIENT_OF, {"code": code}, database_="neo4j")
+        held = held_handover(driver, records[0]["id"], proposal)[0] if records else None
+    h = _handover_memo(proposal, held)
     return bool(h and h["form"] != "End" and proposal["changes"][0].get("successor") is None and not proposal.get("newPeople"))
 
 
-def handover_previous(driver, client_id, proposal):
+TWIN_HEAD = "二重登録："
+TWIN_RECORD = re.compile(r"既にある記録 (REC-[0-9A-Z]{26}) と同じ内容")
+
+
+def twin_guidance(proposal, errors):
+    """交代の案が、同じ補足メモの記録（二重登録）で止まったときの案内（出し直しの道。台帳 G-184）。ほかの案・ほかの理由には足さない。"""
+    if not intake.is_handover(proposal):
+        return []
+    found = sorted({m.group(1) for e in errors or [] if isinstance(e, str) and e.startswith(TWIN_HEAD) for m in [TWIN_RECORD.search(e)] if m})
+    return ["交代の案の出し直し：同じ補足メモの記録が既にある（%s）。その記録が有効なら、原文を空にし、changes の Handover に quote の代わりに "
+            "evidenceRecordId でその記録を書いて出し直す（facts は書かない）。未確定なら、先にその記録を承認するか、差し戻す" % "・".join(found)] \
+        if found else []
+
+
+def handover_previous(driver, client_id, proposal, held=None):
     """交代の案の前の人を、補足メモの順位で読む。返り値 (previous, 止める理由)。交代の案でない・補足メモを読めないときは (None, None)
     （書き方の誤りは、入口の点検が言う）。0 本・2 本以上なら止める。理由の文に、人の ID・名前・続柄の語を入れない。"""
-    h = _handover_memo(proposal)
+    h = _handover_memo(proposal, held)
     if not h or h["rank"] < 1:
         return None, None
     records, _, _ = driver.execute_query(HANDOVER_PREVIOUS, {"clientId": client_id, "kind": "KeyPerson", "rank": h["rank"]}, database_="neo4j")
@@ -260,12 +318,16 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     certainty, stopped = held_relation_state(driver, client_id, proposal)  # 続柄・関わりを、既にある記録を根拠に足す形（台帳 G-182）
     if stopped:
         return _stop("intake", stopped)
-    if handover_needs_choice(proposal):   # 交代の次の人が既にいる人：職員が窓で選ぶ（nest/gate/person_choice.py。台帳 G-183）
-        return _stop("input", ["交代の次の人が既にいる人の案は、書き込み受付（submit_proposal → choose_person）で、職員が窓で人を選んで出す"])
-    previous, stopped = handover_previous(driver, client_id, proposal)
+    memo, stopped = held_handover(driver, client_id, proposal)   # 交代の案を、承認済みの補足メモの記録を根拠に出し直す形（台帳 G-184）
     if stopped:
         return _stop("intake", stopped)
-    checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex, held_certainty=certainty, previous=previous)
+    if handover_needs_choice(proposal, driver, code):   # 交代の次の人が既にいる人：職員が窓で選ぶ（nest/gate/person_choice.py。台帳 G-183）
+        return _stop("input", ["交代の次の人が既にいる人の案は、書き込み受付（submit_proposal → choose_person）で、職員が窓で人を選んで出す"])
+    previous, stopped = handover_previous(driver, client_id, proposal, memo)
+    if stopped:
+        return _stop("intake", stopped)
+    checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex, held_certainty=certainty, previous=previous,
+                           held_handover=memo)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
@@ -278,7 +340,7 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
         warnings.append("同じ原文から、すでに %d 件の記録が入っている（未確定・有効）。同じ事実を二度入れていないかを、職員が一覧で確かめる" % held)
     out = gw.submit(checked["request"], driver)
     if not out["ok"]:
-        return _stop("gate", out["errors"], warnings)
+        return _stop("gate", out["errors"] + twin_guidance(proposal, out["errors"]), warnings)
     warnings += out.get("warnings") or []  # ゲートの注意（差し戻した記録と同じ内容など。台帳 G-145）
     made = [n for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted"]
     return {"ok": True, "pending": len(made), "counts": dict(Counter(n["label"] for n in made)),

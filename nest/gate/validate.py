@@ -536,8 +536,13 @@ def _check_handover(ck, ref, p, nodes, rels, label_of):
     elif any(r["type"] == "RELATED_TO" and r["properties"].get("kind") == "KeyPerson" for r in rels):
         ck.errors.append("ノード %s: 終わりだけの交代の案（次の人なし）と一緒に、KeyPerson の RELATED_TO を書かない" % ref)
     evidence = [r["to"] for r in rels if r["type"] == "EVIDENCED_BY" and r["from"] == ref]
-    if not evidence or any(isinstance(e, dict) or label_of(e) != "Record" for e in evidence):
-        ck.errors.append("ノード %s: 交代の案の根拠は、同じ依頼の記録（補足メモの一行の記録）だけ。既にある記録を根拠にする交代の案は作らない" % ref)
+    held = [e for e in evidence if isinstance(e, dict)]
+    if held:   # 既にある記録を根拠にする（出し直し。2027-01-02 河原さん。台帳 G-184）。その記録の中身は、DB を読む write が確かめる
+        if len(evidence) != 1 or held[0].get("label") != "Record" or not ids.is_valid_id(held[0].get("id"), "REC"):
+            ck.errors.append("ノード %s: 既にある記録を根拠にする交代の案の根拠は、その記録（REC-…）一件だけ" % ref)
+        return
+    if not evidence or any(label_of(e) != "Record" for e in evidence):
+        ck.errors.append("ノード %s: 交代の案の根拠は、同じ依頼の記録（補足メモの一行の記録）か、既にある記録（補足メモの一行だけの記録）一件" % ref)
         return
     memos = [intake.handover_of(by_ref[e]["properties"].get("quote")) for e in evidence]
     want = (h["rank"], h["until"], since if successor is not None else None)

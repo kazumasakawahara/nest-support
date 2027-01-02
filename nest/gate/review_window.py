@@ -334,6 +334,15 @@ WITHDRAW_NOTE = ("  取り消しは、そもそも事実でなかったものに
                  "  前は事実で、今は当てはまらなくなったものは、失効で扱う。")
 
 
+def _back_lines(world, plan):
+    """交代の取り消しの行（前の人が戻るか・次の人の線・今日の緊急時に出る人）。名前が出るのは、この窓だけ。"""
+    import datetime
+    from nest import semantics
+    today = world.get("today")
+    day = datetime.date.fromisoformat(today) if isinstance(today, str) else today or semantics.today()
+    return ap.handover_back_lines(world, plan, day)
+
+
 def _is_withdraw(raw):
     return raw.get("label") == "ChangeProposal" and (raw.get("node") or {}).get("kind") == "Withdraw"
 
@@ -412,13 +421,13 @@ def _stop_line(stop):
     if kind == "notActive":
         return "取り消す対象は、有効でない（%s）。取り消せるのは、有効なものだけ" % STATE_WORDS.get(stop.get("status"), "状態を読めない")
     if kind == "notExpire":
-        return "取り消す対象は、失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ"
+        return "取り消す対象は、失効の案でも交代の案でもない。取り消せる変更の案は、承認済みの失効の案と交代の案だけ"
     if kind == "subjectNotActive":
         return "失効の案の対象（禁忌・推奨ケア）が有効でない。この失効の案は取り消せない"
     if kind == "dayMismatch":
         return "%sの終わりの日が、承認済みの失効の案から決まる日と合わない。管理者が確かめる" % name
-    if kind == "handover":
-        return "取り消す記録は、承認済みの交代の案の根拠の記録。まだ取り消せない（前の人が戻らないため）。管理者が確かめる"
+    if kind == "laterHandover":   # 後の案の ID は出す（どれから取り消すかを、職員が読むため。2027-01-02 河原さん。台帳 G-184）
+        return "同じ順位に、後から承認された交代・終わりの案がある（%s）。新しいものから順に取り消す" % "・".join(stop.get("ids") or [])
     return "この案は承認できない。管理者が確かめる"
 
 
@@ -453,6 +462,10 @@ def _compose_withdraw(raw, places):
     if label == "Record":
         out = ["取り消しの案（記録）"]
         out += _record_lines(evidence[0], places) if evidence else ["  引用：「%s」" % (node.get("quote") or "")]
+    elif label == "ChangeProposal" and target.get("kind") == "Handover":
+        out = ["取り消しの案（承認済みの交代の案）"]
+        if not plan["errors"]:
+            out += ["  " + x for x in _back_lines(world, plan)]
     elif label == "ChangeProposal":
         subject = target.get("subject") or {}
         out = ["取り消しの案（承認済みの失効の案）", "  %s" % _fact_line(subject.get("label"), subject.get("node"))]
@@ -476,7 +489,11 @@ def _compose_withdraw(raw, places):
         for item in [i for i in plan["items"][1:] if i["label"] != "Review"]:
             n += 1
             d = by_id.get(item["id"]) or {}
-            if item["label"] == "ChangeProposal":
+            if item["label"] == "ChangeProposal" and d.get("kind") == "Handover":   # 承認済みの交代の案（前の人が戻る）
+                one = [h for h in plan["handovers"] if h["id"] == item["id"]]
+                lines.append("  %d 交代の案（キーパーソン・順位 %s）" % (n, one[0]["rank"] if one else "?"))
+                lines += ["    " + x for x in _back_lines(world, dict(plan, handovers=one))]
+            elif item["label"] == "ChangeProposal":
                 subject = d.get("subject") or {}
                 lines.append("  %d 失効の案　%s" % (n, _fact_line(subject.get("label"), subject.get("node"))))
                 lines += ["    対象ごと取り消す（終わりの日は決め直さない）"] if subject.get("id") in facts_out or subject.get("status") != "Active" \
@@ -504,16 +521,17 @@ def _compose_withdraw(raw, places):
             kept.append("  同じ書面から入った、ほかの有効・未確定の記録：%d 件。別人の書面なら、残りも一件ずつ取り消す（未確定は差し戻す）" % siblings)
         done = "承認すると：上の記録%sは、どの表示にも出なくなる。数だけ出る。" % ("と %d 件" % n if n else "")
     else:
-        what = "失効の案" if label == "ChangeProposal" else name
+        handed = label == "ChangeProposal" and target.get("kind") == "Handover"
+        what = "交代の案" if handed else "失効の案" if label == "ChangeProposal" else name
         for e in evidence:
-            out.append("%sの根拠の記録 %s%s" % ("失効の案" if label == "ChangeProposal" else "この" + name, e["recordId"], _state(e)))
+            out.append("%sの根拠の記録 %s%s" % (what if label == "ChangeProposal" else "この" + name, e["recordId"], _state(e)))
             out += _record_lines(e, places)
         staying = len([e for e in evidence if e.get("status") == "Active"])
         if label in ("NgAction", "CarePreference") and staying:  # 2027-01-01 河原さん。台帳 G-171
             kept.append("  根拠の記録：%d 件（有効のまま残る）。記録そのものが取り違えなら、記録のほうを取り消す" % staying)
         if plan["kept"]["pendingChanges"]:
             kept.append("  この%sの未確定の失効の案：%d 件（未確定のまま残る。取り消しの後、差し戻す）" % (name, len(plan["kept"]["pendingChanges"])))
-        done = "承認すると：この失効の案は、無かったことになる。" if label == "ChangeProposal" \
+        done = "承認すると：この交代の案は、無かったことになる。" if handed else "承認すると：この失効の案は、無かったことになる。" if label == "ChangeProposal" \
             else "承認すると：この%sは、どの表示にも出なくなる。「取り消した%sが 1 件」と数だけ出る。" % (what, what)
     if kept:
         out += ["残すもの"] + kept
@@ -530,6 +548,10 @@ def _recap_withdraw(raw):
     if label == "Record":
         n = max(len(plan["items"]) - 1, 0) + len(plan["relations"])
         text = "確かめているもの：取り消しの案（記録）　「%s」%s" % (_short(node.get("quote") or ""), "　一緒に取り消すもの %d 件" % n if n else "")
+    elif label == "ChangeProposal" and target.get("kind") == "Handover":
+        h = (world.get("handovers") or {}).get(target.get("id")) or {}
+        text = "確かめているもの：取り消しの案（承認済みの交代の案）　%s%s" % (
+            ap.person_name(h.get("prevNode")), "から、%sへ" % ap.person_name(h.get("nextNode")) if h.get("next") else "（終わりだけ）")
     elif label == "ChangeProposal":
         subject = target.get("subject") or {}
         main = SHAPES.get(subject.get("label"), (None, None))[1]
@@ -1051,6 +1073,7 @@ def withdraw(driver, staff, code, token, open_resource=None):
                 withdrawn=[{"label": i["label"], "id": i["id"]} for i in found.get("items") or []],
                 relations=[{"label": "Person", "id": r["personId"]} for r in found.get("relations") or []],
                 restored=[{"label": r["label"], "id": r["id"]} for r in found.get("restored") or []],
+                handovers=list(found.get("handovers") or []),
                 expired=[{"label": r["label"], "id": r["id"]} for r in found.get("expired") or []],
                 kept={"facts": (found.get("kept") or {}).get("facts", 0), "pending": (found.get("kept") or {}).get("pending") or [],
                       "pendingChanges": (found.get("kept") or {}).get("pendingChanges") or [],

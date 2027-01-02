@@ -119,7 +119,9 @@ REVIEW_NEXT = {
                  "伝えてから、withdrawToken で withdraw_reason を呼ぶ。理由は職員が窓に打つ。会話で理由を尋ねない・受け取らない・自分で考えない"),
     "withdrawn": ("取り消した（理由は記録に残した。Claude には返らない）。職員に、取り消した件数と ID をそのまま伝える。"
                   "restored があれば「有効に戻った禁忌・推奨ケアがある」と ID を伝える。expired があれば「失効に変わった禁忌・推奨ケアが"
-                  "ある（今日から、失効として出る）」と ID を伝える（有効に戻ったものと分けて言う）。kept の pending（未確定のまま残したもの）は、"
+                  "ある（今日から、失効として出る）」と ID を伝える（有効に戻ったものと分けて言う）。handovers があれば、交代を取り消した："
+                  "previousRestored が真なら「前の人の終わりの日を空に戻し、次の人のキーパーソンの続柄を外した」、偽なら"
+                  "「前の人は戻らない。キーパーソンがいなくなる」と、人の ID でそのまま伝える（名前・日付は返らない。言い当てない）。kept の pending（未確定のまま残したもの）は、"
                   "一件ずつ review_item で確かめて差し戻す。kept の siblings（同じ書面から入った、ほかの記録）があれば、件数と ID を"
                   "有効と未確定に分けて伝え、別人の書面なら残りも取り消しを続けるかを職員に尋ねる（自分で決めて続けない。"
                   "有効は一件ずつ取り消しの案、未確定は差し戻し）。取り消したものの中身は、照会口では読めない"),
@@ -160,6 +162,17 @@ def _review_next(out):
     return REVIEW_NEXT["restart" if out.get("restart") else "stopped"]
 
 
+HANDOVER_GONE = "前の人は戻らない。キーパーソンがいなくなる"
+
+
+def _handover_back(h):
+    """交代の取り消しの一行。人の ID だけ（名前・日付は入れない）。"""
+    nxt = "、次の人 %s のキーパーソンの続柄を外した" % h["successorPersonId"] if h.get("successorPersonId") else ""
+    if h.get("previousRestored"):
+        return "（交代の案 %s を取り消した：前の人 %s の終わりの日を空に戻し%s）" % (h["id"], h["previousPersonId"], nxt or "た")
+    return "（交代の案 %s を取り消した%s。%s）" % (h["id"], nxt, HANDOVER_GONE)
+
+
 def _review_summary(out, no_target="本人の仮名か対象の ID を確かめられなかった"):
     target = out.get("target")
     if not target:  # 印を読めなかったときなど、対象が分からない（2027-01-01 河原さん。台帳 G-165）
@@ -176,7 +189,8 @@ def _review_summary(out, no_target="本人の仮名か対象の ID を確かめ�
             out["code"], name, gone[0]["label"] if gone else "対象", gone[0]["id"] if gone else "",
             "。一緒に取り消したものは %d 件" % extra if extra > 0 else "",
             "".join("（%s %s は有効に戻った）" % (r["label"], r["id"]) for r in out.get("restored") or [])
-            + "".join("（%s %s は失効に変わった）" % (r["label"], r["id"]) for r in out.get("expired") or []))
+            + "".join("（%s %s は失効に変わった）" % (r["label"], r["id"]) for r in out.get("expired") or [])
+            + "".join(_handover_back(h) for h in out.get("handovers") or []))
     if out.get("handover"):  # 交代。人の ID だけ（名前・日付は入れない）
         h = out["handover"]
         applied += "（交代を当てた：前の人 %s%s%s）" % (
@@ -229,7 +243,7 @@ def staff_id():
 
 def _submit(driver, code, original, proposal_, resource_driver=None):
     mcp_guard.require_personal_allowed(driver)
-    if isinstance(proposal_, dict) and ("relations" in proposal_ or proposal.handover_needs_choice(proposal_)):
+    if isinstance(proposal_, dict) and ("relations" in proposal_ or proposal.handover_needs_choice(proposal_, driver, code)):
         # 既にいる人に続柄を足す案（台帳 G-182）と、次の人が既にいる人の交代の案（台帳 G-183）：候補の数と印を返すだけ
         out = person_choice.offer(driver, staff_id(), code, original, proposal_)
         found = out.get("personChoice")
@@ -366,7 +380,9 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     根拠の引用に違う日付が二つ以上あると、warnings に注意が出る（止まらない）。どれが終わりの日かを職員に確かめる。受診した日・聞いた日を、
     終わりの日と取り違えない。
     取り消しの案（changes の kind が Withdraw。そもそも事実でなかったもの：取り違え・別人の書面・読み違い）も、ここから出す。
-    形は {"documentKind": "OwnCaseRecord", "changes": [{"kind": "Withdraw", "targetId": 有効な禁忌・推奨ケア・記録・承認済みの失効の案の ID}]}。
+    形は {"documentKind": "OwnCaseRecord", "changes": [{"kind": "Withdraw", "targetId": 有効な禁忌・推奨ケア・記録・承認済みの失効の案・交代の案の ID}]}。
+    承認済みの交代の案（と、その根拠の記録）を取り消すと、前の人の終わりの日が空に戻り、次の人のキーパーソンの続柄が外れる（次の人と、
+    ほかの続柄は残る）。同じ順位に、後から承認された交代・終わりの案があると止まる：errors に出る ID を、新しいものから順に取り消す。
     一回に一件で、ほかのものと一緒に出さない。original は空。理由・引用・日付を案に書かない（書くと止まる）。
     理由は、職員が承認のときに Mac の窓に打つ。Claude は受け取らない・尋ねない。前は事実で今は当てはまらないものは、取り消しではなく失効で出す。
     承認済みの記録に、書き漏らした事実を後から足すのも、ここから出す。禁忌・推奨ケア・手帳と受給者証・診断・希望・親の役割・
@@ -398,6 +414,10 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     書かない）を書き、changes の successor にその名札を書く。次の人が既にいる人なら、successor も newPeople も書かない：personChoice が返るので、
     窓が出ることを職員に伝えてから choose_person を呼ぶ（職員が窓で選ぶ）。一回に一つの交代。一緒に書けるのは facts と newPeople だけ。
     入った交代の案（CHP-…）は、review_item の窓で職員が承認する（承認で、前の人の終わりの日と次の人の続柄が一度に入る）。
+    次の人を選び間違えて差し戻した後など、同じ補足メモの記録が既にあって「二重登録」で止まるときは、その記録を根拠に出し直す：
+    original は空、形は {"documentKind": "OwnCaseRecord", "changes": [{"kind": "Handover", "evidenceRecordId": 有効な補足メモの記録の ID}]}
+    （quote と facts は書かない。日付・順位・呼び方は、受付がその記録の引用から読む。次の人の書き方は同じ）。その記録が
+    未確定なら、先にその記録を承認するか差し戻す。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")
@@ -568,7 +588,9 @@ def withdraw_reason(code: str, withdraw_token: str) -> dict:
     withdraw_token は review_item が返した取り消しの印（withdrawToken。一度だけ、短い時間だけ有効）。
     理由が使えないとき（空・短すぎる・長すぎる・改行）は、何も変えずに止まり、どれで止まったか（reason）と新しい印が返る。
     decision が withdrawn なら取り消した。withdrawn は取り消したもの（対象が先頭。記録を取り消したときは、その記録だけを根拠にする
-    事実・確認の記録・承認済みの失効の案も）、relations は続柄を外した人、restored は有効に戻った禁忌・推奨ケア、
+    事実・確認の記録・承認済みの失効の案・交代の案も）、relations は続柄を外した人、restored は有効に戻った禁忌・推奨ケア、
+    handovers は取り消した交代（前の人と次の人の ID、順位、previousRestored：前の人の終わりの日を空に戻したか。偽なら、前の人は戻らず、
+    その順位のキーパーソンがいなくなる）、
     expired は失効に変わった禁忌・推奨ケア（後の失効の案を取り消して、過ぎた日に戻ったもの。今日から失効として出る）、kept は残したもの
     （pending：未確定のまま残した事実。後で差し戻す。siblings：同じ書面から入った、ほかの記録の ID。active は有効、pending は未確定）。
     どれもラベルと ID だけで、中身は返らない。siblings があれば、件数と ID を職員に伝え、別人の書面なら残りも続けるかを職員に尋ねる。

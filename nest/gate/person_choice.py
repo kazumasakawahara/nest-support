@@ -95,7 +95,7 @@ def _client(driver, code, proposal_):
 def offer(driver, staff_id, code, original, proposal_, now=time.time, store=STORE):
     """一段目。返り値はいつも ok が偽（何も書いていない）。選べる人がいれば stage は choice で、personChoice
     （candidateCount・pendingPeople・choiceToken・validSeconds）が付く。人の名前・続柄は返さない。"""
-    if not isinstance(proposal_, dict) or not ("relations" in proposal_ or proposal.handover_needs_choice(proposal_)):
+    if not isinstance(proposal_, dict) or not ("relations" in proposal_ or proposal.handover_needs_choice(proposal_, driver, code)):
         return _stop("input", ["人を選ぶ手順は、既にいる人に続柄を足す案（relations）と、次の人が既にいる人の交代の案だけ"])
     client_id, stopped = _client(driver, code, proposal_)
     if stopped:
@@ -104,10 +104,14 @@ def offer(driver, staff_id, code, original, proposal_, now=time.time, store=STOR
     certainty, stopped = proposal.held_relation_state(driver, client_id, proposal_)
     if stopped:
         return _stop("intake", stopped)
-    previous, stopped = proposal.handover_previous(driver, client_id, proposal_)   # 交代の案：前の人を順位で読む（台帳 G-183）
+    memo, stopped = proposal.held_handover(driver, client_id, proposal_)   # 交代の案を、承認済みの記録を根拠に出し直す形（台帳 G-184）
     if stopped:
         return _stop("intake", stopped)
-    checked = intake.check(proposal_, original, staff_id, "req-person-offer-" + uuid.uuid4().hex, held_certainty=certainty, previous=previous)
+    previous, stopped = proposal.handover_previous(driver, client_id, proposal_, memo)   # 交代の案：前の人を順位で読む（台帳 G-183）
+    if stopped:
+        return _stop("intake", stopped)
+    checked = intake.check(proposal_, original, staff_id, "req-person-offer-" + uuid.uuid4().hex, held_certainty=certainty, previous=previous,
+                           held_handover=memo)
     errors = [e for e in checked["errors"] if not e.startswith(intake.PERSON_CHOICE_ERROR)]
     if errors or "needsPersonChoice" not in checked:  # 選ぶ前に、ほかの理由で止まる案は、人の一覧を読まない
         return _stop("intake", errors or checked["errors"], checked["warnings"])
@@ -205,11 +209,14 @@ def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
     certainty, held = proposal.held_relation_state(driver, client_id, entry["proposal"])  # 窓の間に、記録が変わっていないか
     if held:
         return _stop("intake", held)
-    previous, stopped = proposal.handover_previous(driver, client_id, entry["proposal"])   # 窓の間に、前の人が変わっていないか
+    memo, stopped = proposal.held_handover(driver, client_id, entry["proposal"])   # 窓の間に、根拠の記録が変わっていないか
+    if stopped:
+        return _stop("intake", stopped)
+    previous, stopped = proposal.handover_previous(driver, client_id, entry["proposal"], memo)   # 窓の間に、前の人が変わっていないか
     if stopped:
         return _stop("intake", stopped)
     checked = intake.check(entry["proposal"], entry["original"], staff_id, "req-person-" + uuid.uuid4().hex,
-                           existing_person_id=chosen["personId"], held_certainty=certainty, previous=previous)
+                           existing_person_id=chosen["personId"], held_certainty=certainty, previous=previous, held_handover=memo)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
@@ -217,7 +224,7 @@ def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
         return dict(_stop("window", choice.stop("timeout")["errors"], warnings), window="timeout")
     out = gw.submit(checked["request"], driver, time_limit=window.WRITE_SECONDS)
     if not out["ok"]:
-        stopped = _stop("gate", out["errors"], warnings)
+        stopped = _stop("gate", out["errors"] + proposal.twin_guidance(entry["proposal"], out["errors"]), warnings)
         return dict(stopped, unknown=True) if out.get("unknown") else stopped
     warnings += list(out.get("warnings") or [])
     made = Counter(n["label"] for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted")

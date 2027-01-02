@@ -107,6 +107,8 @@ CHANGE_KINDS = ("Expire", "Withdraw", "Handover")
 # 交代の案（正典 v0.18。2027-01-02 河原さん 10:47。台帳 G-183。SEMANTICS SEM-HND-01）。案に書けるのは、職員が原文に足した補足メモの
 # 決まった一行だけ。前の人は、受付が順位で読む（案に人の ID・名前を書かない）。次の人は、新しい人（successor に名札）か、職員が窓で選ぶ
 HANDOVER_KEYS = {"kind", "quote", "successor"}
+HANDOVER_HELD_KEYS = {"kind", "evidenceRecordId", "successor"}   # 承認済みの補足メモの記録を根拠に出し直す形（台帳 G-184）
+HANDOVER_HELD_MEMO = "根拠の記録 %s は、交代の補足メモの一行だけの記録でない（記録の引用の全体が、その一行であること）"
 HANDOVER_ALONG = {"documentKind", "clientId", "facts", "newPeople", "changes"}
 HANDOVER_FORM = "キーパーソンの交代：〈前の人〉から〈次の人〉へ（順位 n、YYYY年M月D日から）"
 END_FORM = "キーパーソンの終わり：〈前の人〉（順位 n、YYYY年M月D日まで）"
@@ -1144,9 +1146,10 @@ def _check_support_log(p, original, errors):
         errors.append("supportLog: 原文に無い数字 %s がある（補わない）" % "・".join(extra))
 
 
-def _check_handover(p, original, errors, warnings, person_id, previous):
+def _check_handover(p, original, errors, warnings, person_id, previous, held=None):
     """交代の案（一件だけ）。返り値は、人を選ぶ窓が要るときの {kind, rank, name, handover}（要らなければ None）。
-    通れば、changes[0] に読んだ中身（_handover）と、次の人（_successor。名札か ID か None）を置く。"""
+    通れば、changes[0] に読んだ中身（_handover）と、次の人（_successor。名札か ID か None）を置く。
+    held は、既にある記録を根拠にするとき（evidenceRecordId）に、受付が読んだその記録（{"recordId", "quote", "certainty"}）。"""
     changes = p["changes"]
     where = "changes 1"
     if len(changes) != 1 or not isinstance(changes[0], dict):
@@ -1157,23 +1160,39 @@ def _check_handover(p, original, errors, warnings, person_id, previous):
         errors.append("changes: 交代の案は、それだけで出す（一緒に書けるのは facts と、次の人が新しい人のときの newPeople だけ。%s は別の案で出す）"
                       % "・".join(others))
     c = changes[0]
-    for k in sorted(set(c) - HANDOVER_KEYS):
+    on_record = "evidenceRecordId" in c   # 承認済みの補足メモの記録を根拠に出し直す（2027-01-02 河原さん。台帳 G-184）
+    if on_record and "quote" in c:
+        errors.append("%s: evidenceRecordId を書くときは、quote を書かない（日付・順位・呼び方は、その記録の引用から受付が読む）" % where)
+    for k in sorted(set(c) - (HANDOVER_HELD_KEYS | {"quote"} if on_record else HANDOVER_KEYS)):
         errors.append("%s: %s という項目は無い（交代の案に書くのは kind・quote と、次の人が新しい人のときの successor だけ。"
                       "人の ID・日付・順位は書かない。補足メモの一行から受付が読む）" % (where, k))
     if p.get("documentKind") != "OwnCaseRecord":
         errors.append("%s: 交代の案は、自分の記録（OwnCaseRecord）の案にだけ書ける。キーパーソンを決めるのは自分の事業所" % where)
-    quote = c.get("quote")
-    facts = {_norm(f.get("quote")): f for f in p.get("facts") or [] if isinstance(f, dict) and isinstance(f.get("quote"), str)}
-    fact = facts.get(_norm(quote)) if isinstance(quote, str) else None
-    if fact is None:
-        errors.append("%s: quote は案の事実の引用のどれか（補足メモの一行を事実にして、その記録を根拠に結ぶ）" % where)
-        return None
-    if fact.get("certainty") == "Inference":
+    if on_record:
+        rid = c.get("evidenceRecordId")
+        if not ids.is_valid_id(rid, "REC"):
+            errors.append("%s: %s（%r）" % (where, HELD_ID, rid))
+            return None
+        if not isinstance(held, dict) or held.get("recordId") != rid or not isinstance(held.get("quote"), str):
+            errors.append("%s: 根拠の記録 %s を、受付が読めていない（受付が DB を読んでから渡す）" % (where, rid))
+            return None
+        quote, certainty = held["quote"], held.get("certainty")
+    else:
+        quote = c.get("quote")
+        facts = {_norm(f.get("quote")): f for f in p.get("facts") or [] if isinstance(f, dict) and isinstance(f.get("quote"), str)}
+        fact = facts.get(_norm(quote)) if isinstance(quote, str) else None
+        if fact is None:
+            errors.append("%s: quote は案の事実の引用のどれか（補足メモの一行を事実にして、その記録を根拠に結ぶ）" % where)
+            return None
+        certainty = fact.get("certainty")
+    if certainty == "Inference":
         errors.append("%s: 根拠が推測（見立て）だけ。交代は、希望や推測では書かない" % where)
     forms = "「%s」か「%s」" % (HANDOVER_FORM, END_FORM)
     h = handover_of(quote)
     if h is None:
-        if _norm(quote).startswith(HANDOVER_HEADS):
+        if on_record:   # 理由の文に、記録の引用を入れない（ID だけ）
+            errors.append("%s: %s。職員に、補足メモの一行を原文にして出し直してもらう" % (where, HANDOVER_HELD_MEMO % c["evidenceRecordId"]))
+        elif _norm(quote).startswith(HANDOVER_HEADS):
             errors.append("%s: 補足メモの書き方が違う。職員に、一行を %s の形で書き直してもらう（Claude が書き直さない）" % (where, forms))
         else:
             errors.append("%s: 交代を案に書けるのは、職員が原文に足した補足メモの一行（%s）があるときだけ。原文の事実からは書かない。"
@@ -1184,7 +1203,7 @@ def _check_handover(p, original, errors, warnings, person_id, previous):
                       "（Claude が日を決めない）" % where)
     if h["rank"] < 1:
         errors.append("%s: 順位は 1 以上の数" % where)
-    if not _is_own_line(quote, original):
+    if not on_record and not _is_own_line(quote, original):
         errors.append("%s: 補足メモは、原文の一行がそれだけであること（前後にほかの文があると、打ち消しや昔の話のことがある）。"
                       "職員に、一行をそれだけにして書き直してもらう" % where)
     names = {w for ws in semantics.relation_words().values() for w in ws}
@@ -1232,12 +1251,14 @@ def _check_handover(p, original, errors, warnings, person_id, previous):
     elif successor == previous["personId"]:
         errors.append("%s: 前の人と次の人が同じ人。交代にならない。何も書いていない" % where)
     c["_handover"], c["_successor"] = h, successor
+    c["_certainty"] = certainty
     return needs
 
 
 def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, estimate=None, searched_name=None,
-          existing_person_id=None, held_certainty=None, previous=None):
+          existing_person_id=None, held_certainty=None, previous=None, held_handover=None):
     """返り値 {"ok", "errors", "warnings", "request"}。止めるときは request が None。
+    held_handover は、交代の案が既にある記録を根拠にするとき、受付が読んだその記録（{"recordId", "quote", "certainty"}）。
     provider_org_id は、職員が候補から選んだ提供元の機関 ID（情報提供の書面のとき）。選んでいなければ needsProviderChoice を返す。
     existing_person_id は、職員が窓で選んだ既にいる人の ID（relations の案と、交代の次の人）。選んでいなければ needsPersonChoice を返す。
     previous は、交代の案の前の人（{"personId"}。受付が、順位で決まる一本を DB から読んで渡す）。
@@ -1255,7 +1276,9 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
         errors = ["案はオブジェクト、原文は空でない文字列"]
         changes = p.get("changes") if isinstance(p, dict) else None
         for n, c in enumerate(changes if isinstance(changes, list) else [], start=1):  # 種類の書き間違いは、ここで名指しする
-            if isinstance(c, dict) and c.get("kind") == "Handover":
+            if isinstance(c, dict) and c.get("kind") == "Handover" and "evidenceRecordId" in c:
+                errors.append("changes %d: %s（%r）" % (n, HELD_ID, c.get("evidenceRecordId")))
+            elif isinstance(c, dict) and c.get("kind") == "Handover":
                 errors.append("changes %d: kind が Handover（交代）の案には、原文（職員の補足メモの一行）と、それを引用した事実が要る" % n)
             elif isinstance(c, dict) and c.get("kind") not in CHANGE_KINDS:
                 errors.append("changes %d: kind は Expire（失効）か Withdraw（取り消し）（%r）" % (n, c.get("kind")))
@@ -1367,7 +1390,7 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
     needs_person, held_relations = _check_existing_relations(p, original, errors, warnings, None if handover else existing_person_id,
                                                              held_certainty)
     if handover:
-        needs_person, held = _check_handover(p, original, errors, warnings, existing_person_id, previous), []
+        needs_person, held = _check_handover(p, original, errors, warnings, existing_person_id, previous, held_handover), []
     else:
         held = _check_changes(p, original, errors, warnings)
     used = {f.get("toldBy") for f in facts} | {inv.get("concerns") for inv in p.get("involvements") or [] if isinstance(inv, dict)}
@@ -1538,7 +1561,8 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
     if is_handover(p):  # 交代の案（正典 v0.18）。前の人の続柄は変えず、変更の案と、次の人の未確定の続柄を作る（承認で一組に当てる）
         c = p["changes"][0]
         h, successor = c["_handover"], c["_successor"]
-        evidence = fact_refs[_norm(c["quote"])]
+        rid = c.get("evidenceRecordId")   # 既にある記録を根拠にする（台帳 G-184）。新しい記録は作らない
+        evidence = {"label": "Record", "id": rid} if rid else fact_refs[_norm(c["quote"])]
         payload = {"kind": "KeyPerson", "rank": h["rank"], "until": h["until"]}
         if successor is not None:
             payload["successorPersonId"] = successor
@@ -1549,10 +1573,10 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
         rels.append({"type": "TARGETS", "from": "change-1", "to": {"label": "Person", "id": previous["personId"]}})
         rels.append({"type": "EVIDENCED_BY", "from": "change-1", "to": evidence})
         if successor is not None:
-            certainty = next(n for n in nodes if n["ref"] == evidence)["properties"]["certainty"]
+            certainty = c["_certainty"] if rid else next(n for n in nodes if n["ref"] == evidence)["properties"]["certainty"]
             line = {"type": "RELATED_TO", "from": {"label": "Person", "id": successor} if successor.startswith("PER-") else successor,
                     "to": client, "properties": {"kind": "KeyPerson", "rank": h["rank"], "since": h["since"], "certainty": certainty,
-                                                 "evidenceRecordIds": [evidence]}}
+                                                 "evidenceRecordIds": [rid or evidence]}}
             if successor.startswith("PER-"):
                 line["origin"] = "AiExtracted"
             rels.append(line)

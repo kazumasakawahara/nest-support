@@ -362,6 +362,7 @@ def _withdraw_lines(world, target_id):
     out += ["  一緒に取り消すもの：%s %s" % (i["label"], i["id"]) for i in plan["items"][1:]]
     out += ["  一緒に外す続柄：Person %s（%s）" % (r["personId"], _relation_name(r["kind"])) for r in plan["relations"]]
     out += ["  終わりの日を決め直す：%s %s（今 %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い") for v in plan["validTo"]]
+    out += ["  " + x for x in ap.handover_back_lines(world, plan, (world or {}).get("today") or semantics.today(), names=False)]   # 交代の取り消し（人の ID で出す）
     out += ["  有効に戻る：%s %s" % (r["label"], r["id"]) for r in plan["restored"]]
     out += ["  失効に変わる：%s %s（今日から、失効として出る）" % (r["label"], r["id"]) for r in plan["expired"]]
     if plan["kept"]["facts"]:
@@ -531,6 +532,10 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             print("続柄を外した：Person %s（%s）" % (r["personId"], _relation_name(r["kind"])))
         for v in gone["validTo"]:
             print("終わりの日を決め直した：%s %s（前は %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い"))
+        for h in gone.get("handovers") or []:   # 交代の取り消し（人の ID だけ）
+            print("前の人 %s の終わりの日を空に戻した" % h["previousPersonId"] if h["previousRestored"] else ap.GONE_FOR_GOOD)
+            if h.get("successorPersonId"):
+                print("次の人 %s のキーパーソン（順位 %s）の続柄を外した（人と、ほかの続柄は残っている）" % (h["successorPersonId"], h["rank"]))
         for r in gone["restored"]:
             print("有効に戻った：%s %s" % (r["label"], r["id"]))
         for r in gone.get("expired") or []:

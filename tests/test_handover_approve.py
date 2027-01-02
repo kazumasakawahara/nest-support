@@ -340,6 +340,35 @@ def test_rejecting_the_proposal_takes_the_pending_line_of_the_next_person_out():
         {"person": NEXT, "client": CLIENT, "kind": "KeyPerson", "rank": 1, "status": "Inactive"}]
 
 
+def _audits(tx):
+    return [p["props"] for q, p in tx.ran if "props" in p]
+
+
+def test_approving_a_handover_to_a_new_person_also_leaves_an_approval_of_the_person():
+    """2027-01-02 河原さん（台帳 G-184）：案の Approve に加えて、有効になった人の Approve も一件（同じ requestId）。続柄の分は足さない。"""
+    w = world(next_status="Pending", next_lines=[line(status="Pending", since="2027-01-10"), line("Sibling", status="Pending")])
+    tx = Whole(w)
+    decide(tx, "Approve", CHANGE, expect={"handover": ap.handover_plan(w)["mark"]})
+    audits = _audits(tx)
+    assert [(a["action"], a["targetLabel"], a["targetId"]) for a in audits] == [("Approve", "ChangeProposal", CHP), ("Approve", "Person", NEXT)]
+    assert audits[1]["requestId"] == audits[0]["requestId"] == "req-1" and audits[1]["selfApproval"] is False
+    assert [p["id"] for q, p in tx.ran if "props" in p] == [CHP, NEXT], "監査の記録は、案と人にそれぞれ結ぶ"
+
+
+def test_rejecting_a_handover_leaves_a_rejection_of_the_person_only_when_the_person_is_rejected():
+    lines = [line(status="Pending", since="2027-01-10"), line("Sibling", status="Pending")]
+    tx = Whole(world(next_status="Pending", next_lines=lines))
+    decide(tx, "Reject", CHANGE, reason="人が違う")
+    assert [(a["action"], a["targetLabel"], a["targetId"]) for a in _audits(tx)] == [("Reject", "ChangeProposal", CHP), ("Reject", "Person", NEXT)]
+    assert _audits(tx)[1]["requestId"] == "req-1" and "selfApproval" not in _audits(tx)[1]
+    kept = Whole(world(next_status="Pending", next_lines=lines, elsewhere=1))   # ほかの本人への未確定の続柄が残る：人は未確定のまま
+    decide(kept, "Reject", CHANGE, reason="人が違う")
+    assert [(a["action"], a["targetLabel"]) for a in _audits(kept)] == [("Reject", "ChangeProposal")]
+    known = Whole(world())   # 次の人が既にいる人：人の分は無い
+    decide(known, "Reject", CHANGE, reason="日付が違う")
+    assert [(a["action"], a["targetLabel"]) for a in _audits(known)] == [("Reject", "ChangeProposal")]
+
+
 @pytest.mark.parametrize("action", ["Approve", "Reject"])
 def test_the_person_cannot_be_decided_while_a_handover_holds_the_line(action):
     tx = Whole(world(), held=[CHP])
@@ -357,18 +386,51 @@ def test_the_reply_of_an_approved_handover_has_ids_and_days_only():
     assert '"previousPersonId"' in body and '"successorPersonId"' in body and "prevNode" not in body and "nextNode" not in body
 
 
-# ---- 交代の根拠の記録の取り消し（決定 7）は、次の区切りで作る。それまでは止める（前の人が戻らないまま、次の人の続柄だけが外れるため） ----
+# ---- 交代の根拠の記録の取り消し（決定 7）。承認済みの交代の案も一緒に外し、前の人を戻す（台帳 G-184。細かい確かめは tests/test_handover_withdraw.py） ----
 
-def test_the_record_under_an_approved_handover_cannot_be_withdrawn_yet():
+def test_the_record_under_an_approved_handover_is_withdrawn_with_the_handover():
+    from tests.test_handover_withdraw import by_record
     from tests.test_withdraw_gate import _rec, _world
-    item = {"label": "ChangeProposal", "id": CHP, "status": "Active", "kind": "Handover", "day": None, "node": {}, "subject": None,
+    plan = ap.withdraw_plan(by_record())
+    assert plan["errors"] == [] and {"label": "ChangeProposal", "id": CHP} in plan["items"] and plan["handovers"][0]["restore"] is True
+    item = {"label": "ChangeProposal", "id": CHP, "status": "Pending", "kind": "Handover", "day": None, "node": {}, "subject": None,
             "evidence": [_rec()]}
-    plan = ap.withdraw_plan(_world(dependents=[item]))
-    assert any(CHP in e and "交代の案" in e and "まだ取り消せない" in e for e in plan["errors"]), plan["errors"]
-    assert ap.withdraw_plan(_world(dependents=[dict(item, status="Pending")]))["errors"] == [], "未確定の交代の案は、状態を変えずに残す"
+    kept = ap.withdraw_plan(_world(dependents=[item]))
+    assert kept["errors"] == [] and kept["kept"]["pending"] == [{"label": "ChangeProposal", "id": CHP}], "未確定の交代の案は、状態を変えずに残す"
 
 
-def test_the_window_says_in_its_own_words_why_that_record_cannot_be_withdrawn():
-    from nest.gate import review_window as rw
-    line = rw._stop_line({"kind": "handover", "id": CHP})
-    assert "交代の案の根拠の記録" in line and "まだ取り消せない" in line and CHP not in line
+# ---- 新しい人の続柄の根拠の引用を、交代の窓に一行（2027-01-02 河原さん。台帳 G-184。窓だけ。返事と端末には足さない） ----
+
+NEW_LINES = [line("Sibling", status="Pending"), line(status="Pending", since="2027-01-10")]
+KIN = "姉から電話があった。"
+
+
+def test_the_window_shows_the_quote_of_the_kin_line_under_a_new_next_person():
+    w = world(next_status="Pending", next_lines=NEW_LINES, nextQuotes=[KIN])
+    out = ap.handover_lines(w, ap.handover_plan(w), [{"quote": MEMO}], TODAY)
+    at = out.index("次の人：名前の記録なし") if "次の人：名前の記録なし" in out else [i for i, x in enumerate(out) if x.startswith("次の人：")][0]
+    assert out[at + 1] == "　続柄の根拠の引用：「%s」" % KIN, out
+    ids = ap.handover_lines(w, ap.handover_plan(w), [{"quote": MEMO}], TODAY, names=False)
+    assert KIN not in "\n".join(ids), "端末には出さない"
+    known = world(nextQuotes=[KIN])
+    assert KIN not in "\n".join(ap.handover_lines(known, ap.handover_plan(known), [{"quote": MEMO}], TODAY)), "既にいる人には出さない"
+    none = world(next_status="Pending", next_lines=NEW_LINES)
+    assert "続柄の根拠の引用" not in "\n".join(ap.handover_lines(none, ap.handover_plan(none), [{"quote": MEMO}], TODAY))
+
+
+def test_the_quotes_are_read_only_for_a_new_person_and_stay_out_of_the_mark_and_the_reply():
+    class Quoted(Tx):
+        def run(self, query, **p):
+            if query == ap.HANDOVER_NEXT_QUOTES:
+                self.ran.append((query, p))
+                return [{"quote": KIN}]
+            return super().run(query, **p)
+    w = world(next_status="Pending", next_lines=NEW_LINES)
+    tx = Quoted(w)
+    got = ap.handover_world(tx, CHP)
+    assert got["nextQuotes"] == [KIN]
+    assert [p for q, p in tx.ran if q == ap.HANDOVER_NEXT_QUOTES] == [{"person": NEXT, "client": CLIENT, "kind": "KeyPerson"}]
+    assert KIN not in str(ap.handover_plan(got)) and ap.handover_plan(got)["mark"] == ap.handover_plan(w)["mark"]
+    known = Quoted(world())
+    assert ap.handover_world(known, CHP)["nextQuotes"] == [] and not [q for q, _ in known.ran if q == ap.HANDOVER_NEXT_QUOTES]
+    assert "r.kind <> $kind" in ap.HANDOVER_NEXT_QUOTES and " SET " not in ap.HANDOVER_NEXT_QUOTES
