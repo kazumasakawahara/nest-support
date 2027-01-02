@@ -1,0 +1,286 @@
+{
+ "displayCode": "C-7K3M9Q",
+ "world": {
+  "found": true,
+  "ngActions": [
+   {
+    "id": "NGA-01KAKUU0000000000000000001",
+    "action": "背後から急に体に触れる",
+    "riskLevel": "Panic",
+    "reason": "驚いて、その場から走り出すことがある",
+    "status": "Active",
+    "validTo": null,
+    "expired": false,
+    "evidence": [
+     {
+      "recordId": "REC-01KAKUU0000000000000000001",
+      "certainty": "Hearsay",
+      "informantKind": "Family",
+      "heardOn": "2026-12-01",
+      "kind": "Interview",
+      "provided": false,
+      "told": false
+     }
+    ],
+    "openContradictions": 0,
+    "conditions": []
+   },
+   {
+    "id": "NGA-01KAKUU0000000000000000002",
+    "action": "予定を当日の朝に変える",
+    "riskLevel": "Discomfort",
+    "reason": "前の日までに伝えれば落ち着いて動ける",
+    "status": "Pending",
+    "validTo": null,
+    "expired": false,
+    "evidence": [
+     {
+      "recordId": "REC-01KAKUU0000000000000000003",
+      "certainty": "Confirmed",
+      "informantKind": "Agency",
+      "heardOn": "2026-12-15",
+      "kind": "Observation",
+      "provided": false,
+      "told": false
+     }
+    ],
+    "openContradictions": 0,
+    "conditions": []
+   },
+   {
+    "id": "NGA-01KAKUU0000000000000000003",
+    "action": "牛乳を飲ませる",
+    "riskLevel": "Discomfort",
+    "reason": "小学生のころ、お腹をこわした",
+    "status": "Active",
+    "validTo": "2026-11-30",
+    "expired": true,
+    "evidence": [
+     {
+      "recordId": "REC-01KAKUU0000000000000000001",
+      "certainty": "Hearsay",
+      "informantKind": "Family",
+      "heardOn": "2026-12-01",
+      "kind": "Interview",
+      "provided": false,
+      "told": false
+     }
+    ],
+    "openContradictions": 0,
+    "conditions": []
+   }
+  ],
+  "reviews": [
+   {
+    "domain": "NgAction",
+    "lastReviewedAt": "2026-12-01T05:00:00+00:00",
+    "informantKinds": [
+     "Family"
+    ],
+    "withdrawn": 0,
+    "lastWithdrawnAt": null,
+    "ended": 0,
+    "lastEndedOn": null,
+    "endedUndated": 0,
+    "confirmed": true
+   },
+   {
+    "domain": "CarePreference",
+    "lastReviewedAt": null,
+    "informantKinds": [],
+    "withdrawn": 0,
+    "lastWithdrawnAt": null,
+    "ended": 0,
+    "lastEndedOn": null,
+    "endedUndated": 0,
+    "confirmed": false
+   },
+   {
+    "domain": "KeyPerson",
+    "lastReviewedAt": "2026-12-01T05:00:00+00:00",
+    "informantKinds": [
+     "Family"
+    ],
+    "withdrawn": 0,
+    "lastWithdrawnAt": null,
+    "ended": 0,
+    "lastEndedOn": null,
+    "endedUndated": 0,
+    "confirmed": true
+   },
+   {
+    "domain": "Guardianship",
+    "lastReviewedAt": "2026-12-15T01:00:00+00:00",
+    "informantKinds": [
+     "Family",
+     "Agency"
+    ],
+    "withdrawn": 0,
+    "lastWithdrawnAt": null,
+    "ended": 0,
+    "lastEndedOn": null,
+    "endedUndated": 0,
+    "confirmed": true
+   },
+   {
+    "domain": "Certificate",
+    "lastReviewedAt": null,
+    "informantKinds": [],
+    "withdrawn": 1,
+    "lastWithdrawnAt": "2026-12-20T02:00:00+00:00",
+    "ended": 0,
+    "lastEndedOn": null,
+    "endedUndated": 0,
+    "confirmed": false
+   },
+   {
+    "domain": "CareRole",
+    "lastReviewedAt": null,
+    "informantKinds": [],
+    "withdrawn": 0,
+    "lastWithdrawnAt": null,
+    "ended": 0,
+    "lastEndedOn": null,
+    "endedUndated": 0,
+    "confirmed": false
+   }
+  ],
+  "counts": {
+   "CarePreference": 2,
+   "KeyPerson": 2,
+   "Guardianship": 0,
+   "Certificate": 0,
+   "CareRole": 3
+  },
+  "records": {
+   "REC-01KAKUU0000000000000000001": {
+    "status": "Active",
+    "mine": true,
+    "certainty": "Hearsay",
+    "informantKind": "Family",
+    "heardOn": "2026-12-01",
+    "kind": "Interview",
+    "provided": false,
+    "told": false
+   },
+   "REC-01KAKUU0000000000000000002": {
+    "status": "Active",
+    "mine": true,
+    "certainty": "Hearsay",
+    "informantKind": "Family",
+    "heardOn": "2026-12-10",
+    "kind": "Interview",
+    "provided": false,
+    "told": false
+   },
+   "REC-01KAKUU0000000000000000004": {
+    "status": "Active",
+    "mine": true,
+    "certainty": "SelfReport",
+    "informantKind": "Self",
+    "heardOn": "2026-12-15",
+    "kind": "Interview",
+    "provided": false,
+    "told": false
+   },
+   "REC-01KAKUU0000000000000000003": {
+    "status": "Active",
+    "mine": true,
+    "certainty": "Confirmed",
+    "informantKind": "Agency",
+    "heardOn": "2026-12-15",
+    "kind": "Observation",
+    "provided": false,
+    "told": false
+   },
+   "REC-01KAKUU0000000000000000005": {
+    "status": "Active",
+    "mine": true,
+    "certainty": "Confirmed",
+    "informantKind": "Agency",
+    "heardOn": "2026-12-18",
+    "kind": "Interview",
+    "provided": false,
+    "told": true
+   }
+  },
+  "values": [
+   "架空山",
+   "たろう",
+   "093-000-0000"
+  ]
+ },
+ "items": {
+  "1-1": {
+   "known": [
+    {
+     "text": "キーパーソンは母（PER-01KAKUU0000000000000000001。順位 1）と姉（PER-01KAKUU0000000000000000002。順位 2）。",
+     "recordId": "REC-01KAKUU0000000000000000001"
+    },
+    {
+     "text": "お金の管理と通院の付き添いは母が担っている。住まい・仕事と日中・余暇・移動について、本人の意思を受け取る人の記録は無い。"
+    }
+   ],
+   "view": "お金と医療は母に集まっている。住まいと日中の場面の受け手を、次の担当者会議で確かめたい。"
+  },
+  "1-3": {
+   "known": [
+    {
+     "text": "急な出来事のときに本人に意思を尋ねる人についての記録は無い。禁忌（背後から急に触れない）は記録がある。"
+    }
+   ]
+  },
+  "2-1": {
+   "known": [
+    {
+     "text": "親の担ってきた役割は、まだ洗い出されていない（確認の状況：未確認）。面接の記録には、通院の付き添い・お金の管理・朝の声かけを母がしている、とある。",
+     "recordId": "REC-01KAKUU0000000000000000001"
+    }
+   ],
+   "view": "役割ごとの書き出しは、母への聞き取りを一度とれば埋まる見込み。"
+  },
+  "2-2": {
+   "known": [
+    {
+     "text": "姉が「通院の付き添いは、月に一度なら代われる」と話した。",
+     "recordId": "REC-01KAKUU0000000000000000002"
+    }
+   ]
+  },
+  "3-1": {
+   "known": [
+    {
+     "text": "本人が「土曜は作業所の友だちと出かけたい」と話した。",
+     "recordId": "REC-01KAKUU0000000000000000004"
+    }
+   ],
+   "view": "本人が自分で選んだ人として、作業所の友だちを輪に入れられるかを本人に尋ねたい。"
+  },
+  "4-4": {
+   "known": [
+    {
+     "text": "後見人・保佐人・補助人はいない（確認済み。0 件）。"
+    }
+   ]
+  },
+  "5-1": {
+   "known": [
+    {
+     "text": "予定は前の日までに伝えると落ち着いて動ける。当日の朝の変更は苦手（未確定の禁忌）。",
+     "recordId": "REC-01KAKUU0000000000000000003"
+    },
+    {
+     "text": "選ぶときは、二つを並べて見せると決めやすい。",
+     "recordId": "REC-01KAKUU0000000000000000005"
+    }
+   ]
+  },
+  "5-4": {
+   "known": [
+    {
+     "text": "禁忌「牛乳を飲ませる」は 2026-11-30 で失効している。いちばん新しい記録は 2026-12-18。"
+    }
+   ]
+  }
+ }
+}

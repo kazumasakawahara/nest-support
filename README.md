@@ -69,6 +69,7 @@ uv run python scripts/check_drift.py   # 正典の表と JSON のずれ
 | `insight-agent` | 支援記録の推移から予兆を見る（数字を出し、判断は職員） |
 | `ecomap-generator` | 支援のネットワークの図（Mermaid） |
 | `provider-search` | 事業所の公開情報を資源の側から探す |
+| `support-circle-check` | 「支援の輪の確認事項」（28 項目）を本人ごとに PDF で出す（答えは空ける。読むだけ） |
 | `inheritance-calculator` | 法定相続の計算（DB に触れない） |
 | `html-to-pdf` | HTML を PDF にする（DB に触れない） |
 

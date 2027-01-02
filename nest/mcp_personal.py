@@ -7,6 +7,8 @@
 取り消した・差し戻した記録（状態が Inactive）の引用は、read_quote では返さず、状態だけを返す（2027-01-01 河原さん。台帳 G-170）。
 どの道具も、NEXT-02 の歯止めがそろうか、架空の印のある DB のときだけ動く（台帳 G-54 (3)）。
 名前を受け取る道具は作らない。名前から仮名を引くのは Claude の外で行う（台帳 G-42 (2)）。
+support_circle_pdf は、「支援の輪の確認事項」を本人ごとに PDF にして、手元のフォルダに置く（2027-01-02 河原さん。台帳 G-187）。
+読むだけで、DB に書かない。返すのは、ファイルの所在と件数だけ（紙の中身は返さない）。
 
 起動（.mcp.json から）：uv run --quiet python -m nest.mcp_personal
 """
@@ -58,6 +60,29 @@ def read_quote(record_id: str) -> dict:
     out = mcp_guard.cap_quote(rows[0]["q"])
     out["quote"] = mcp_guard.to_plain(out["quote"], True, values)
     return {"recordId": record_id, "found": True, "status": status, **out}
+
+
+@server.tool()
+def support_circle_pdf(display_code: str, items: dict | None = None) -> dict:
+    """「支援の輪の確認事項」（v1.1。7 章 28 項目）を、本人（仮名）ごとに PDF にして、手元の決まったフォルダに置く。読むだけで、DB に書かない。
+    items は、項目の番号（"1-1"〜"7-5"。2 章は "2-1"〜"2-5"）ごとに {"known": [{"text": 短い文, "recordId": "REC-…"}], "view": 見立ての案}。
+    答え（はい・一部・いいえ・当てはまらない）・確度・聞いた日は渡さない（答えは職員が紙に書く。確度などは道具が記録から読む）。
+    recordId は、この本人の、承認済みの記録だけ。禁忌・確認の状況・今の件数は、道具が DB から読んで並べる。
+    返すのは、ファイルの所在と件数だけ（紙の中身は返さない）。止まったときは、理由だけを返し、何も作らない。"""
+    from nest import connections, support_circle as sc
+    items = {} if items is None else items
+    try:
+        errors = sc.check(display_code, items)
+        if errors:
+            raise sc.Stop(errors)
+        connections.probe("personal")
+        with connections.driver("personal") as d:
+            mcp_guard.require_personal_allowed(d)
+            with d.session(database="neo4j") as s:
+                world = s.execute_read(lambda tx: sc.read_world(tx, display_code, sc.record_ids(items), sc.person_ids(items)))
+        return sc.make(display_code, world, items)
+    except sc.Stop as stop:
+        raise mcp_entry.Told("止めた。何も作っていない：\n" + "\n".join("- " + e for e in stop.errors)) from None
 
 
 @server.tool()
