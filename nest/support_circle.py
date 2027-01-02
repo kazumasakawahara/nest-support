@@ -41,7 +41,11 @@ UNKNOWN = "記録からは分からない"
 VIEW = "記録者の見立て（案）"
 NO_EVIDENCE = "根拠の記録なし"
 NOT_MINE = "%s の記録（%s）は、この本人の、承認済みの記録として見つからない（未確定・取り消し済みの記録と、ほかの記録は、材料にできない）"
-REGISTERED = "%s の文に、登録済みの実名・電話・住所・生年月日と同じ文字がある。出していない。その所を、続柄や役割の言葉に直す"
+REGISTERED = "%s に、登録済みの実名・電話・住所・生年月日と同じ文字がある。出していない。その所を、続柄や役割の言葉に直す"
+# 一文字の値と、かなだけで二文字以下の値は、すぐ後ろにこの敬称が続くときだけ止める（2027-01-02 河原さん。台帳 G-188。これ以上増やさない）
+HONORIFICS = ("さん", "様", "さま", "氏", "君", "くん", "ちゃん")
+KANA_ONLY = re.compile(r"[\u3041-\u309f\u30a0-\u30ff]+")
+NO_RELATION = "この本人との続柄の記録なし"
 
 # ---- DB から読む照会（読むだけ） ----
 CLIENT = "MATCH (c:Client {displayCode: $code}) RETURN count(c) AS n"
@@ -75,6 +79,14 @@ WITH r, count(c) > 0 AS mine
 RETURN r.recordId AS recordId, r.status AS status, mine, r.certainty AS certainty, r.informantKind AS informantKind,
        r.heardOn AS heardOn, r.kind AS kind,
        EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told"""
+
+# 文に出てきた人の、この本人との今の続柄（有効で、今日のものだけ。名前は読まない）
+PEOPLE = """MATCH (p:Person)-[r:RELATED_TO {status: 'Active'}]->(:Client {displayCode: $code})
+WHERE p.personId IN $people
+WITH p, r, date({timezone: 'Asia/Tokyo'}) AS today
+WHERE (r.since IS NULL OR r.since <= today) AND (r.until IS NULL OR r.until >= today)
+RETURN p.personId AS personId, r.kind AS kind, r.rank AS rank
+ORDER BY personId, CASE r.kind WHEN 'KeyPerson' THEN 1 ELSE 0 END, kind"""
 
 
 class Stop(Exception):
@@ -111,11 +123,26 @@ def record_ids(items):
     return out
 
 
+def person_ids(items):
+    """文と見立てに出てきた人の ID（PER-…。順に、重ねずに）。"""
+    out = []
+    for item in (items or {}).values() if isinstance(items, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        known = item.get("known") if isinstance(item.get("known"), list) else []
+        texts = [e.get("text") for e in known if isinstance(e, dict)] + [item.get("view")]
+        for text in texts:
+            for found in re.findall(r"PER-[0-9A-Z]{26}", text) if isinstance(text, str) else []:
+                if found not in out:
+                    out.append(found)
+    return out
+
+
 def _rows(result):
     return [mcp_guard.to_plain(dict(r), False) for r in result]
 
 
-def read_world(tx, code, ids):
+def read_world(tx, code, ids, people=()):
     """DB から読む（読むだけ）。本人が見つからなければ、ほかは読まない。"""
     if not _rows(tx.run(CLIENT, code=code))[0]["n"]:
         return {"found": False}
@@ -123,6 +150,9 @@ def read_world(tx, code, ids):
     counts = _rows(tx.run(COUNTS, code=code))
     world["counts"] = {k: (v or 0) for k, v in counts[0].items()} if counts else {}
     world["records"] = {r["recordId"]: r for r in _rows(tx.run(RECORDS, code=code, ids=list(ids)))}
+    world["people"] = {}
+    for r in _rows(tx.run(PEOPLE, code=code, people=list(people))):
+        world["people"].setdefault(r["personId"], []).append({"kind": r["kind"], "rank": r["rank"]})
     world["values"] = list(_rows(tx.run(mcp_guard.SENSITIVE_VALUES, names=list(mcp_guard.SENSITIVE)))[0]["vs"])
     return world
 
@@ -189,6 +219,17 @@ def check(code, items):
     return list(dict.fromkeys(errors))
 
 
+def _registered(text, values):
+    """文に、登録済みの値があるか。一文字の値と、かなだけで二文字以下の値は、すぐ後ろに敬称が続くときだけ。"""
+    for v in values:
+        if len(v) == 1 or (len(v) <= 2 and KANA_ONLY.fullmatch(v)):
+            if any(v + h in text for h in HONORIFICS):
+                return True
+        elif v in text:
+            return True
+    return False
+
+
 def judge(world, items):
     """DB から読んだものと照らす点検。止める理由の一覧（文の中身・登録済みの値は、理由に出さない）。"""
     if not world.get("found"):
@@ -201,9 +242,11 @@ def judge(world, items):
     records = world.get("records") or {}
     for item_id, item in items.items():
         where = "項目 %s" % item_id
-        texts = [e["text"] for e in item.get("known") or []] + ([item["view"]] if item.get("view") else [])
-        if any(v in text for text in texts for v in values):
-            errors.append(REGISTERED % where)
+        for n, entry in enumerate(item.get("known") or [], 1):
+            if _registered(entry["text"], values):
+                errors.append(REGISTERED % ("%s の %d 件目の文" % (where, n)))
+        if item.get("view") and _registered(item["view"], values):
+            errors.append(REGISTERED % ("%s の見立て" % where))
         for entry in item.get("known") or []:
             rid = entry.get("recordId")
             row = records.get(rid) if rid else None
@@ -272,6 +315,16 @@ def _record_line(long_id, meta):
         if source:
             parts.append(source)
     return "／".join(parts)
+
+
+def _person_line(long_id, relations):
+    """人の行：DB にある、この本人との今の続柄（キーパーソンなら順位も）を添える。読む人が、文の呼び方と照らせるように。"""
+    names = semantics.enum_names().get("clientRelationKind", {})
+    parts = []
+    for r in relations or []:
+        name = names.get(r.get("kind"), str(r.get("kind")))
+        parts.append("%s（順位 %s）" % (name, r["rank"]) if r.get("kind") == "KeyPerson" and r.get("rank") is not None else name)
+    return "%s/%s" % ("・".join(parts) or NO_RELATION, long_id)
 
 
 def _split(rows, today):
@@ -417,7 +470,11 @@ def render(code, world, items, today=None):
     out.append('<div class="refs" id="refs"><div class="label">番号と ID の対応</div><ul>')
     for kind, ids in refs.seen.items():
         for n, long_id in enumerate(ids, 1):
-            line = _record_line(long_id, metas.get(long_id)) if kind == "記録" else long_id
+            line = long_id
+            if kind == "記録":
+                line = _record_line(long_id, metas.get(long_id))
+            elif kind == "人":
+                line = _person_line(long_id, (world.get("people") or {}).get(long_id))
             out.append("<li>〔%s%d〕 %s</li>" % (kind, n, _e(line)))
     if not refs.seen:
         out.append("<li>この紙に、番号は出ていません。</li>")

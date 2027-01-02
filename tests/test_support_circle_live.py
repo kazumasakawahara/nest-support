@@ -88,7 +88,7 @@ def test_the_tool_reads_the_database_itself_and_makes_the_paper(driver, fictiona
     body, refs = html[:html.index('id="refs"')], text_of(html[html.index('id="refs"'):])
     assert not re.search(r"[A-Z]{3}-[0-9A-Z]{26}", body), "本文に長い ID を出さない"
     assert "話 %s の人〔人1〕が支える。" % mark in text_of(body)
-    assert "〔記録1〕 %s／伝聞／家族・親族／聞いた日 %s" % (fictional["r0"], TODAY) in refs and "〔人1〕 %s" % fictional["p"] in refs
+    assert "〔記録1〕 %s／伝聞／家族・親族／聞いた日 %s" % (fictional["r0"], TODAY) in refs and "〔人1〕 キーパーソン（順位 1）/%s" % fictional["p"] in refs
 
 
 def test_a_pending_record_cannot_be_material(fictional, out):
@@ -129,6 +129,19 @@ def test_a_sentence_with_a_registered_name_is_stopped(driver, admin, fictional, 
                   {"2-1": {"view": "%sさんに集まっている。" % name}}):
         said = _stopped(out, {"display_code": fictional["code"], "items": items}, "登録済み")
         assert name not in said
+
+
+def test_a_short_registered_name_stops_only_before_an_honorific_and_the_reason_tells_which_sentence(driver, admin, fictional, out):
+    short = chr(0x4E00 + uuid.uuid4().int % 20000)   # 漢字一文字の架空の名
+    _client(driver, admin, givenName=short)
+    plain = {"5-1": {"known": [{"text": "一件目 %s。" % letters()}, {"text": "%sの話。" % short}]}}
+    is_error, said = call({"display_code": fictional["code"], "items": plain})
+    assert not is_error, said
+    for f in out.iterdir():
+        f.unlink()
+    polite = {"5-1": {"known": [{"text": "一件目 %s。" % letters()}, {"text": "%sさんの話。" % short}]}}
+    said = _stopped(out, {"display_code": fictional["code"], "items": polite}, "項目 5-1 の 2 件目の文")
+    assert short not in said
 
 
 def test_a_code_that_is_not_in_the_database_is_stopped(out):

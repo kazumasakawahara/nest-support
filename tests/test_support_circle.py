@@ -45,7 +45,7 @@ def record(**over):
 
 def world(**over):
     """道具が DB から読んだもの。"""
-    w = {"found": True, "ngActions": [], "reviews": [], "counts": {}, "records": {}, "values": []}
+    w = {"found": True, "ngActions": [], "reviews": [], "counts": {}, "records": {}, "people": {}, "values": []}
     w.update(over)
     return w
 
@@ -326,9 +326,53 @@ def test_long_ids_are_numbers_in_the_body_and_listed_at_the_end(sc):
     body, refs = text_of(body_of(html)), text_of(html[html.index('id="refs"'):])
     assert "キーパーソンは母〔人1〕（順位 1）と姉〔人2〕。" in body and "姉〔人2〕が話した。" in body and "母〔人1〕に集まっている。" in body
     assert not re.search(r"(PER|REC|NGA|ORG)-[0-9A-Z]{26}", body), "本文に長い ID を出さない"
-    assert "〔人1〕 %s" % P1 in refs and "〔人2〕 %s" % P2 in refs
+    assert "〔人1〕 この本人との続柄の記録なし/%s" % P1 in refs and "〔人2〕 この本人との続柄の記録なし/%s" % P2 in refs
     assert "〔記録1〕 %s／伝聞／家族・親族／聞いた日 2026-12-01" % R1 in refs
     assert "〔記録2〕 %s／確認済み／機関／聞いた日 2026-12-15／記録者の観察" % R2 in refs
+
+
+def test_the_relation_in_the_database_is_shown_beside_each_person_so_that_a_reader_can_compare(sc):
+    """2027-01-02 14:33 河原さんの直し 2：Claude が「母」と「妹」を取り違えて書いても、紙から照らせる。止めない"""
+    items = {"1-1": {"known": [{"text": "キーパーソンは母（%s）と姉（%s）。" % (P1, P2)}]}}
+    people = {P1: [{"kind": "Sibling", "rank": None}, {"kind": "KeyPerson", "rank": 2}], P2: [{"kind": "Parent", "rank": None}]}
+    html = page(sc, items, people=people)
+    refs = text_of(html[html.index('id="refs"'):])
+    assert "〔人1〕 きょうだい・キーパーソン（順位 2）/%s" % P1 in refs and "〔人2〕 親/%s" % P2 in refs
+    assert "母〔人1〕と姉〔人2〕" in text_of(body_of(html)), "本文は、渡された文のまま"
+
+
+def test_the_ids_of_people_in_the_sentences_are_collected_for_the_reading(sc):
+    items = {"1-1": {"known": [{"text": "母（%s）と姉（%s）。" % (P1, P2)}], "view": "母（%s）に集まる。" % P1}, "2-1": {"view": "%s" % R1}}
+    assert sc.person_ids(items) == [P1, P2]
+
+
+@pytest.mark.parametrize("value, text, stops", [
+    ("きく", "声を大きくすると驚く。", False), ("桜", "桜の花見の外出を楽しみにしている。", False), ("ハナ", "ハナミズキの道を歩く。", False),
+    ("きく", "きくさんが付き添う。", True), ("桜", "桜ちゃんと出かける。", True), ("桜", "桜様に連絡した。", True), ("ハナ", "ハナ氏が話した。", True),
+    ("桜", "桜くんと桜君。", True), ("きく", "きくさまが来た。", True),
+    ("桜子", "桜子の花見。", True), ("さくら", "さくらの花見。", True), ("山田", "山田の畑。", True), ("架空町一丁目", "架空町一丁目の家に住む。", True),
+])
+def test_a_short_registered_value_stops_only_before_an_honorific(sc, value, text, stops):
+    """2027-01-02 14:33 河原さんの直し 1：一文字の値と、かなだけで二文字以下の値は、すぐ後ろに敬称が続くときだけ止める"""
+    items = {"5-1": {"known": [{"text": "前の文。"}, {"text": text}]}}
+    if stops:
+        with pytest.raises(sc.Stop) as e:
+            page(sc, items, values=[value])
+        assert "登録済み" in str(e.value) and value not in str(e.value)
+    else:
+        assert "前の文。" in page(sc, items, values=[value])
+
+
+def test_the_honorifics_are_the_seven_decided_ones(sc):
+    assert tuple(sc.HONORIFICS) == ("さん", "様", "さま", "氏", "君", "くん", "ちゃん")
+
+
+def test_the_reason_tells_which_sentence_without_the_registered_letters(sc):
+    items = {"5-1": {"known": [{"text": "前の文。"}, {"text": "架空山さんが来た。"}]}, "2-1": {"view": "架空山さんに集まる。"}}
+    with pytest.raises(sc.Stop) as e:
+        page(sc, items, values=["架空山"])
+    said = str(e.value)
+    assert "項目 5-1 の 2 件目の文" in said and "項目 2-1 の見立て" in said and "項目 5-1 の 1 件目" not in said and "架空山" not in said
 
 
 def test_the_records_behind_the_contraindications_are_numbered_and_listed_too(sc):
@@ -361,25 +405,27 @@ def test_the_line_for_the_writer_and_the_day_does_not_wrap(sc):
 class Tx:
     """偽の DB。照会ごとに、決めた行を返す。流した照会を覚える"""
 
-    def __init__(self, found=1, ngs=(), reviews=(), counts=None, records=(), values=()):
+    def __init__(self, found=1, ngs=(), reviews=(), counts=None, records=(), values=(), people=()):
         self.ran = []
         self.rows = {"client": [{"n": found}], "ng": list(ngs), "reviews": list(reviews),
                      "counts": [counts or {"CarePreference": 0, "KeyPerson": 0, "Guardianship": 0, "Certificate": 0, "CareRole": 0}],
-                     "records": list(records), "values": [{"vs": list(values)}]}
+                     "records": list(records), "people": list(people), "values": [{"vs": list(values)}]}
 
     def run(self, query, params=None, **kw):
         from nest import mcp_guard, support_circle as sc
-        names = {sc.CLIENT: "client", sc.NG: "ng", sc.REVIEWS: "reviews", sc.COUNTS: "counts", sc.RECORDS: "records",
+        names = {sc.CLIENT: "client", sc.NG: "ng", sc.REVIEWS: "reviews", sc.COUNTS: "counts", sc.RECORDS: "records", sc.PEOPLE: "people",
                  mcp_guard.SENSITIVE_VALUES: "values"}
         self.ran.append((names[query], dict(params or {}, **kw)))
         return iter(self.rows[names[query]])
 
 
 def test_the_world_is_read_with_the_code_and_the_record_ids_only(sc):
-    tx = Tx(ngs=[ng()], reviews=[review()], records=[dict(record(), recordId=R1)], values=["架空山"])
-    w = sc.read_world(tx, CODE, [R1])
-    assert [name for name, _ in tx.ran] == ["client", "ng", "reviews", "counts", "records", "values"]
-    assert all(p.get("code", CODE) == CODE for _, p in tx.ran) and tx.ran[4][1]["ids"] == [R1]
+    tx = Tx(ngs=[ng()], reviews=[review()], records=[dict(record(), recordId=R1)], values=["架空山"],
+            people=[{"personId": P1, "kind": "Parent", "rank": None}, {"personId": P1, "kind": "KeyPerson", "rank": 1}])
+    w = sc.read_world(tx, CODE, [R1], [P1])
+    assert [name for name, _ in tx.ran] == ["client", "ng", "reviews", "counts", "records", "people", "values"]
+    assert all(p.get("code", CODE) == CODE for _, p in tx.ran) and tx.ran[4][1]["ids"] == [R1] and tx.ran[5][1]["people"] == [P1]
+    assert w["people"] == {P1: [{"kind": "Parent", "rank": None}, {"kind": "KeyPerson", "rank": 1}]}
     assert w["found"] and w["ngActions"][0]["action"] == "背後から急に体に触れる" and w["reviews"][0]["domain"] == "NgAction"
     assert w["counts"]["KeyPerson"] == 0 and w["records"][R1]["status"] == "Active" and w["values"] == ["架空山"]
 
@@ -399,11 +445,12 @@ def test_the_queries_are_the_ones_of_the_reading_skill_and_only_read(sc):
     assert sc.NG.strip() in theirs and sc.REVIEWS.strip() in theirs, "禁忌と確認の状況は、neo4j-support-db の照会 2・9 と同じ文"
     assert "MUST_AVOID" in sc.NG and "n.validTo" in sc.NG and "Review" in sc.REVIEWS and "AS confirmed" in sc.REVIEWS
     assert "MUST_AVOID" not in (REPO / "nest" / "support_circle.py").read_text(encoding="utf-8"), "写しを持たず、スキルのファイルから読む"
-    for q in (sc.CLIENT, sc.NG, sc.REVIEWS, sc.COUNTS, sc.RECORDS):
+    for q in (sc.CLIENT, sc.NG, sc.REVIEWS, sc.COUNTS, sc.RECORDS, sc.PEOPLE):
         assert not re.search(r"\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|FOREACH|CALL)\b", q)
         assert "$code" in q
     for key in ("familyName", "givenName", "phone", "address", "birthDate", ".text", ".quote"):
-        assert all(key not in q for q in (sc.CLIENT, sc.NG, sc.REVIEWS, sc.COUNTS, sc.RECORDS)), key
+        assert all(key not in q for q in (sc.CLIENT, sc.NG, sc.REVIEWS, sc.COUNTS, sc.RECORDS, sc.PEOPLE)), key
+    assert "r.since IS NULL OR r.since <= today" in sc.PEOPLE and "r.until IS NULL OR r.until >= today" in sc.PEOPLE and "status: 'Active'" in sc.PEOPLE
 
 
 def test_the_counts_are_of_today_like_the_withdraw_window(sc):
@@ -472,7 +519,7 @@ ITEMS = {"1-1": {"known": [{"text": "キーパーソンは母（%s）。" % P1, 
 
 
 def test_the_tool_makes_the_pdf_and_tells_the_place_and_the_numbers_only(monkeypatch, tmp_path):
-    db = Db(ngs=[ng()], records=[dict(record(), recordId=R1)], counts={"CarePreference": 0, "KeyPerson": 1, "Guardianship": 0,
+    db = Db(ngs=[ng()], records=[dict(record(), recordId=R1)], people=[{"personId": P1, "kind": "Parent", "rank": 1}], counts={"CarePreference": 0, "KeyPerson": 1, "Guardianship": 0,
                                                                        "Certificate": 0, "CareRole": 0})
     db, is_error, said, out = tool(monkeypatch, tmp_path, {"display_code": CODE, "items": ITEMS}, db)
     assert not is_error, said
@@ -485,7 +532,9 @@ def test_the_tool_makes_the_pdf_and_tells_the_place_and_the_numbers_only(monkeyp
         assert word not in said, "返事に中身を入れない（所在と件数だけ）"
     page_ = (out / files[0]).read_bytes().decode("utf-8")
     assert "キーパーソン：今 1 人（ほかに無いかは未確認）" in text_of(page_) and "母〔人1〕" in page_ and "〔記録1〕 " + R1 in text_of(page_)
-    assert [name for name, _ in db.ran] == ["client", "ng", "reviews", "counts", "records", "values"]
+    assert "〔人1〕 親/" + P1 in text_of(page_)
+    assert [name for name, _ in db.ran] == ["client", "ng", "reviews", "counts", "records", "people", "values"]
+    assert db.ran[5][1]["people"] == [P1]
 
 
 @pytest.mark.parametrize("args, db, word", [

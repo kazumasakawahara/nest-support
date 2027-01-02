@@ -79,7 +79,7 @@ def support_circle_pdf(display_code: str, items: dict | None = None) -> dict:
         with connections.driver("personal") as d:
             mcp_guard.require_personal_allowed(d)
             with d.session(database="neo4j") as s:
-                world = s.execute_read(lambda tx: sc.read_world(tx, display_code, sc.record_ids(items)))
+                world = s.execute_read(lambda tx: sc.read_world(tx, display_code, sc.record_ids(items), sc.person_ids(items)))
         return sc.make(display_code, world, items)
     except sc.Stop as stop:
         raise mcp_entry.Told("止めた。何も作っていない：\n" + "\n".join("- " + e for e in stop.errors)) from None
