@@ -314,11 +314,30 @@ def test_an_unknown_exception_in_the_resource_side_is_not_told(world):
     assert error and SECRET not in text
 
 
+# ---- 支援の輪の確認事項の道具（2027-01-02 河原さん。台帳 G-187） ----
+
+def test_support_circle_pdf_tells_that_the_db_is_down(world):
+    world["down"].add("personal")
+    stopped(mcp_personal.server, "support_circle_pdf", {"display_code": CODE}, "DB が起きていない", "管理者")
+    assert world["opened"]["personal"] == 0
+
+
+def test_support_circle_pdf_tells_a_wrong_shape_without_opening_the_db(world):
+    stopped(mcp_personal.server, "support_circle_pdf", {"display_code": "架空 太郎"}, "何も作っていない", "仮名")
+    assert world["opened"]["personal"] == 0
+
+
+def test_support_circle_pdf_does_not_tell_an_unknown_exception(world):
+    world["personal"] = Db(fail=ValueError("中身 %s" % SECRET))
+    error, text = call(mcp_personal.server, "support_circle_pdf", {"display_code": CODE})
+    assert error and text == CRASH % "support_circle_pdf"
+
+
 # ---- 全部の道具に場面がある・入口がそろっている ----
 
 SCENES = {"nest-gate": {"submit_proposal", "organization_candidates", "link_organization", "choose_provider", "provider_alias",
                         "review_item", "reject_reason", "withdraw_reason", "choose_person"},
-          "nest-personal": {"read_personal_cypher", "read_quote", "personal_schema"},
+          "nest-personal": {"read_personal_cypher", "read_quote", "personal_schema", "support_circle_pdf"},
           "nest-resource": {"read_resource_cypher", "resource_version"}}
 
 

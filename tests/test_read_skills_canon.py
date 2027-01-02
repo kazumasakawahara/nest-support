@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 C = canon.load(REPO / "docs" / "SCHEMA.md")
 P = C["personal"]
 SKILLS = ["neo4j-support-db", "visit-prep", "emergency-protocol", "data-quality-agent", "resilience-checker",
-          "onboarding-wizard", "ecomap-generator", "insight-agent", "provider-search", "support-circle-check"]
+          "onboarding-wizard", "ecomap-generator", "insight-agent", "provider-search"]
 LABELS = set(P["nodes"])
 RELS = set(P["relationships"])
 PROPS = set(P["commonRequired"]) | {k for n in P["nodes"].values() for k in n["required"] + n["optional"]} | \
@@ -104,8 +104,7 @@ def test_queries_match_the_canon_and_only_read(skill):
     assert not bad, bad
 
 
-REASON_QUERIES, REASON_READS = 4, 5  # 理由を読む照会は 4 本。読む所は合わせて 5（emergency-protocol の一つの照会が二か所で読む。
-# support-circle-check は neo4j-support-db の照会 2 と同じ文を写している。2027-01-02。台帳 G-186）
+REASON_QUERIES, REASON_READS = 3, 4  # 理由を読む照会は 3 本。読む所は合わせて 4（emergency-protocol の一つの照会が二か所で読む）
 
 
 def reason_queries():

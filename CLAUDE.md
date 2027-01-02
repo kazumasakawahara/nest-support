@@ -37,7 +37,7 @@ This file provides guidance to Claude Code / Claude Desktop when working with th
 
 | DB | 中身 | 待ち受け | 読む道具 |
 |---|---|---|---|
-| 個人の側（`nest-redesign-personal`） | 本人・家族・支援の記録 | 127.0.0.1:37687 | MCP `nest-personal`：`read_personal_cypher`・`read_quote`・`personal_schema` |
+| 個人の側（`nest-redesign-personal`） | 本人・家族・支援の記録 | 127.0.0.1:37687 | MCP `nest-personal`：`read_personal_cypher`・`read_quote`・`personal_schema`・`support_circle_pdf`（「支援の輪の確認事項」の PDF を手元に作る。読むだけ） |
 | 資源の側（`nest-redesign-resource`） | 事業所・窓口・区域・サービスの公開情報 | 127.0.0.1:38687 | MCP `nest-resource`：`read_resource_cypher`・`resource_version` |
 | 試験用（`nest-redesign-test`） | DB を使う試験の架空の残りだけ（試験の始まりに毎回空にする） | 127.0.0.1:36687 | DB を使う試験だけ（`NEST_DB_TARGET=test`）。Claude Desktop の道具・端末の道具は向かない |
 | 架空の資源（`nest-redesign-resource-fictional`） | 架空の機関だけ（架空の 3 事例の通し用。`scripts/load_fictional_resource.py` で人が入れる） | 127.0.0.1:34687 | 向き先を架空にしたとき（`NEST_RESOURCE_TARGET=fictional`）だけ。個人の側と資源の側の両方に架空の印があるときだけ動く（`nest/resource_target.py`） |

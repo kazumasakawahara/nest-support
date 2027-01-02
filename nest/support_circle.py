@@ -1,35 +1,80 @@
-"""L-3「支援の輪の確認事項」を、本人（仮名）ごとに HTML にする（2027-01-02 河原さん。計画 docs/proposals/2027-01-02-l3-support-circle-plan.md）。
+"""L-3「支援の輪の確認事項」を、本人（仮名）ごとに PDF にする（2027-01-02 河原さん。計画 docs/proposals/2027-01-02-l3-support-circle-plan.md）。
 
-読むだけ。DB につながない。入るのは、Claude が照会口で読んで作った材料のファイル（JSON）。
+照会口（MCP nest-personal）の道具 support_circle_pdf が呼ぶ部品。読むだけで、DB に書かない（台帳 G-186・G-187）。
+- Claude が渡すのは、本人の仮名と、項目ごとの材料（文と recordId、見立ての案）だけ
+- 禁忌・確認の状況・今の件数は、ここが DB から直接読む。根拠の記録の確度・情報源・聞いた日・出どころも、recordId からここが読む
+- 材料にしてよいのは、この本人の、承認済み（Active）の記録だけ。違えば止める（どの理由かは言い分けない）
 - 27 項目（7 章）を、元の文のまま全部並べる（元の文は nest/data/support-circle-v1.0.md。一字も変えない）
 - 答えの欄（はい・いいえ）は空ける。答えを受け取る所が無い（材料に、決めた形に無い項目があれば止める）
-- 項目ごとに「記録から分かること」（無ければ「記録からは分からない」）と「記録者の見立て（案）」を分ける
-- 本人は仮名だけ。実名・かな・電話・住所・生年月日の項目、文の中の電話番号・メール・生年月日の形があれば止める
-- 禁忌は有効・未確定・「失効（日付）」に分ける。0 件は、確認の記録があるときだけ「確認済み（0 件）」。確認した日と立場を添える
-文の中に書かれた名前と住所は、形が決まらないので、ここでは見つけられない（スキルの決まりと、職員が読むことで守る）。
+- 本人は仮名だけ。実名・かな・電話・住所・生年月日の項目、文の中の電話番号・メール・生年月日の形、登録済みの実名などと同じ文字
+  （read_quote と同じ照会 mcp_guard.SENSITIVE_VALUES で読む）があれば止める
+- 本文に長い ID を出さない。人は〔人1〕、記録は〔記録1〕の番号にし、番号と ID・確度・聞いた日・出どころの対応を最後に並べる
+- PDF は、手元の決まったフォルダ（OUT_DIR）に作る。返すのは所在と件数だけ
+登録されていない名前と住所は、形が決まらないので、ここでは見つけられない（スキルの決まりと、職員が読むことで守る）。
 """
 import datetime as dt
 import html
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
-from nest import pseudonym, semantics
+from nest import mcp_guard, pseudonym, semantics
 
 SOURCE = Path(__file__).resolve().parent / "data" / "support-circle-v1.0.md"
 VERSION = "v1.0"
+OUT_DIR = Path.home() / "nest-output" / "support-circle"   # 手元の決まったフォルダ（持ち主だけが読める）
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+PDF_SECONDS = 60
 CODE = re.compile(r"C-[0-9A-Z]{6}")
-SENSITIVE = ("familyName", "givenName", "familyNameKana", "givenNameKana", "phone", "address", "birthDate")  # 照会口が返さない項目と同じ
-TOP_KEYS = ("displayCode", "ngActions", "reviews", "items")
+LONG_ID = r"[A-Z]{3}-[0-9A-Z]{26}"
+REF_NAMES = {"PER": "人", "REC": "記録", "ORG": "機関"}   # ほかの ID は「番号」
+SENSITIVE = mcp_guard.SENSITIVE   # 照会口が返さない項目と同じ
 ITEM_KEYS = ("known", "view")
-KNOWN_KEYS = ("text", "evidence")
-EVIDENCE_KEYS = ("recordId", "certainty", "informantKind", "heardOn", "aboutDate", "kind", "provided", "told", "toldBy")
+KNOWN_KEYS = ("text", "recordId")
 SHAPES = ("メール", "電話番号", "生年月日")   # 文の中に見つけたら止める形（nest/pseudonym.py の規則のうち、この三つ）
 DOMAINS = (("NgAction", "禁忌"), ("CarePreference", "推奨ケア"), ("KeyPerson", "キーパーソン"), ("Guardianship", "後見"),
            ("Certificate", "手帳・受給者証"), ("CareRole", "親の担ってきた役割"))
 EMPTY_ANSWER = "□ はい　□ いいえ"
 UNKNOWN = "記録からは分からない"
 VIEW = "記録者の見立て（案）"
-NO_EVIDENCE = "根拠の記録の添えなし"
+NO_EVIDENCE = "根拠の記録なし"
+NOT_MINE = "%s の記録（%s）は、この本人の、承認済みの記録として見つからない（未確定・取り消し済みの記録と、ほかの記録は、材料にできない）"
+REGISTERED = "%s の文に、登録済みの実名・電話・住所・生年月日と同じ文字がある。出していない。その所を、続柄や役割の言葉に直す"
+
+# ---- DB から読む照会（読むだけ） ----
+CLIENT = "MATCH (c:Client {displayCode: $code}) RETURN count(c) AS n"
+# 禁忌と確認の状況は、スキル neo4j-support-db の照会 2・9 を、そのスキルのファイルから読んで使う（写しを持たない。照会が直れば、ここも同じに直る）
+SKILL_QUERIES = Path(__file__).resolve().parents[1] / "claude-skills" / "neo4j-support-db" / "SKILL.md"
+
+
+def _skill_query(number):
+    found = re.search(r"### %d\.[^\n]*\n(?:[^`]*?)```cypher\n(.*?)```" % number, SKILL_QUERIES.read_text(encoding="utf-8"), re.S)
+    return found.group(1).strip()
+
+
+NG = _skill_query(2)
+REVIEWS = _skill_query(9)
+# 今の件数。数え方は、取り消しの窓（nest/gate/approve.py の W_COUNTS）と同じ（今日のものだけ）
+COUNTS = """MATCH (c:Client {displayCode: $code})
+WITH c, date({timezone: 'Asia/Tokyo'}) AS today
+RETURN COUNT { (c)-[:REQUIRES]->(p:CarePreference {status: 'Active'})
+               WHERE p.validTo IS NULL OR p.validTo >= today } AS CarePreference,
+       COUNT { (:Person)-[r:RELATED_TO {kind: 'KeyPerson', status: 'Active'}]->(c)
+               WHERE (r.since IS NULL OR r.since <= today) AND (r.until IS NULL OR r.until >= today) } AS KeyPerson,
+       COUNT { (i:Involvement {kind: 'Guardianship', status: 'Active'})-[:CONCERNS]->(c)
+               WHERE i.howEnded IN ['Ongoing', 'Unknown'] AND (i.startDate IS NULL OR i.startDate <= today)
+                 AND (i.endDate IS NULL OR i.endDate >= today) } AS Guardianship,
+       COUNT { (c)-[:HAS_CERTIFICATE]->(:Certificate {status: 'Active'}) } AS Certificate,
+       COUNT { (:CareRole {status: 'Active'})-[:ROLE_FOR]->(c) } AS CareRole"""
+# 材料に添えた記録。この本人のものか（mine）と状態、表示に使う項目だけ（原文・引用は読まない）
+RECORDS = """MATCH (r:Record) WHERE r.recordId IN $ids
+OPTIONAL MATCH (r)-[:ABOUT]->(c:Client {displayCode: $code})
+WITH r, count(c) > 0 AS mine
+RETURN r.recordId AS recordId, r.status AS status, mine, r.certainty AS certainty, r.informantKind AS informantKind,
+       r.heardOn AS heardOn, r.kind AS kind,
+       EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (r)-[:TOLD_BY]->(:Person) } AS told"""
 
 
 class Stop(Exception):
@@ -38,6 +83,7 @@ class Stop(Exception):
     def __init__(self, errors):
         super().__init__("\n".join(errors))
         self.errors = list(errors)
+
 
 
 def chapters():
@@ -53,6 +99,32 @@ def chapters():
         elif line.startswith("  > ") and out and out[-1]["items"]:
             out[-1]["items"][-1]["note"] = line[4:]
     return out
+
+
+def record_ids(items):
+    """材料に添えた記録の ID（順に、重ねずに）。形の違う所は飛ばす（形は check が止める）。"""
+    out = []
+    for item in (items or {}).values() if isinstance(items, dict) else []:
+        for entry in (item.get("known") or []) if isinstance(item, dict) and isinstance(item.get("known", []), list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("recordId"), str) and entry["recordId"] not in out:
+                out.append(entry["recordId"])
+    return out
+
+
+def _rows(result):
+    return [mcp_guard.to_plain(dict(r), False) for r in result]
+
+
+def read_world(tx, code, ids):
+    """DB から読む（読むだけ）。本人が見つからなければ、ほかは読まない。"""
+    if not _rows(tx.run(CLIENT, code=code))[0]["n"]:
+        return {"found": False}
+    world = {"found": True, "ngActions": _rows(tx.run(NG, code=code)), "reviews": _rows(tx.run(REVIEWS, code=code))}
+    counts = _rows(tx.run(COUNTS, code=code))
+    world["counts"] = {k: (v or 0) for k, v in counts[0].items()} if counts else {}
+    world["records"] = {r["recordId"]: r for r in _rows(tx.run(RECORDS, code=code, ids=list(ids)))}
+    world["values"] = list(_rows(tx.run(mcp_guard.SENSITIVE_VALUES, names=list(mcp_guard.SENSITIVE)))[0]["vs"])
+    return world
 
 
 def _sensitive(value, where, errors):
@@ -77,28 +149,18 @@ def _shapes(text, where, errors):
 def _extra(value, allowed, where, errors):
     for key in value:
         if key not in allowed and key not in SENSITIVE:
-            errors.append("%s に、決めた形に無い項目（%s）がある。出していない（答えを書く欄は、材料に無い。答えは職員が紙に書く）" % (where, key))
+            errors.append("%s に、決めた形に無い項目（%s）がある。出していない（一件に書けるのは文と recordId だけ。"
+                          "答えは職員が紙に書く。確度や聞いた日は、道具が記録から読む）" % (where, key))
 
 
-def check(material):
-    """材料の点検。止める理由の一覧（空なら通る）。"""
+def check(code, items):
+    """渡された材料の形の点検（DB を読む前）。止める理由の一覧（空なら通る）。"""
     errors = []
-    if not isinstance(material, dict):
-        return ["材料のファイルの形が違う（一番外側は、項目と値の組）"]
-    code = material.get("displayCode")
     if not isinstance(code, str) or not CODE.fullmatch(code):
         errors.append("本人の仮名（displayCode。C- と英数字 6 文字）が無いか、形が違う。名前や ID では出さない")
-    _extra(material, TOP_KEYS, "材料", errors)
-    _sensitive(material, "材料", errors)
-    for key in ("ngActions", "reviews"):
-        if not isinstance(material.get(key, []), list):
-            errors.append("%s は、照会の結果の行の一覧で渡す" % key)
-    for n, row in enumerate(material.get("ngActions") or [] if isinstance(material.get("ngActions", []), list) else [], 1):
-        for field in ("action", "reason"):
-            _shapes((row or {}).get(field) if isinstance(row, dict) else None, "禁忌の %d 件目" % n, errors)
-    items = material.get("items", {})
     if not isinstance(items, dict):
         return errors + ["items は、項目の番号（1-1 など）ごとの組で渡す"]
+    _sensitive(items, "材料", errors)
     known_ids = {i["id"] for c in chapters() for i in c["items"]}
     for item_id, item in items.items():
         where = "項目 %s" % item_id
@@ -122,11 +184,31 @@ def check(material):
                 continue
             _extra(entry, KNOWN_KEYS, where, errors)
             _shapes(entry["text"], where, errors)
-            evidence = entry.get("evidence")
-            if evidence is not None and not isinstance(evidence, dict):
-                errors.append("%s の根拠（evidence）の形が違う" % where)
-            elif evidence:
-                _extra(evidence, EVIDENCE_KEYS, where + " の根拠", errors)
+            if entry.get("recordId") is not None and not isinstance(entry["recordId"], str):
+                errors.append("%s の recordId は、記録の ID（REC-…）を一つ" % where)
+    return list(dict.fromkeys(errors))
+
+
+def judge(world, items):
+    """DB から読んだものと照らす点検。止める理由の一覧（文の中身・登録済みの値は、理由に出さない）。"""
+    if not world.get("found"):
+        return ["この仮名の本人が見つからない。仮名を確かめる"]
+    errors = []
+    for n, row in enumerate(world.get("ngActions") or [], 1):
+        for field in ("action", "reason"):
+            _shapes(row.get(field) if isinstance(row, dict) else None, "禁忌の %d 件目" % n, errors)
+    values = [v for v in world.get("values") or [] if isinstance(v, str) and v]
+    records = world.get("records") or {}
+    for item_id, item in items.items():
+        where = "項目 %s" % item_id
+        texts = [e["text"] for e in item.get("known") or []] + ([item["view"]] if item.get("view") else [])
+        if any(v in text for text in texts for v in values):
+            errors.append(REGISTERED % where)
+        for entry in item.get("known") or []:
+            rid = entry.get("recordId")
+            row = records.get(rid) if rid else None
+            if rid and not (row and row.get("status") == "Active" and row.get("mine")):
+                errors.append(NOT_MINE % (where, rid))
     return list(dict.fromkeys(errors))
 
 
@@ -155,17 +237,40 @@ def _names(group, values):
     return "・".join(names.get(v, str(v)) for v in values if v)
 
 
-def _evidence(evidence):
-    if not evidence:
-        return NO_EVIDENCE
-    parts = [evidence.get("recordId") or "記録の ID なし"]
-    if evidence.get("certainty") or evidence.get("informantKind"):
-        parts.append(semantics.marks(evidence.get("certainty"), evidence.get("informantKind")))
-    if evidence.get("heardOn"):
-        parts.append("聞いた日 %s" % semantics.iso_day(evidence["heardOn"]))
-    source = semantics.source_of(evidence.get("informantKind"), evidence.get("provided"), evidence.get("told"), evidence.get("kind"))
-    if source:
-        parts.append(source)
+class Refs:
+    """長い ID を、出てきた順の番号にする（〔人1〕〔記録1〕）。番号と ID の対応は、最後の一覧に出す。"""
+
+    def __init__(self):
+        self.seen = {}   # 種類 → [ID, …]
+
+    def mark(self, long_id):
+        kind = REF_NAMES.get(long_id[:3], "番号")
+        ids = self.seen.setdefault(kind, [])
+        if long_id not in ids:
+            ids.append(long_id)
+        return "〔%s%d〕" % (kind, ids.index(long_id) + 1)
+
+    def text(self, text):
+        """文の中の ID を番号にする。「母（PER-…）」は「母〔人1〕」、「母（PER-…。順位 1）」は「母〔人1〕（順位 1）」。"""
+        pattern = r"[（(]\s*(%s)\s*[）)]|[（(]\s*(%s)\s*[。、,]\s*|(?<![0-9A-Za-z])(%s)(?![0-9A-Za-z])" % (LONG_ID, LONG_ID, LONG_ID)
+
+        def number(m):   # 出てきた順に番号を付ける
+            if m.group(2):
+                return self.mark(m.group(2)) + "（"
+            return self.mark(m.group(1) or m.group(3))
+        return re.sub(pattern, number, text)
+
+
+def _record_line(long_id, meta):
+    parts = [long_id]
+    if meta:
+        if meta.get("certainty") or meta.get("informantKind"):
+            parts.append(semantics.marks(meta.get("certainty"), meta.get("informantKind")))
+        if meta.get("heardOn"):
+            parts.append("聞いた日 %s" % semantics.iso_day(meta["heardOn"]))
+        source = semantics.source_of(meta.get("informantKind"), meta.get("provided"), meta.get("told"), meta.get("kind"))
+        if source:
+            parts.append(source)
     return "／".join(parts)
 
 
@@ -189,23 +294,24 @@ def _asked(row):
     return "確かめた日 %s／聞いた相手の立場：%s" % (_japan_day(row.get("lastReviewedAt")), kinds or "記録が無い")
 
 
-def _status(domain, name, row, split):
-    """領域ごとの確認の状況の一行。0 件のときの言い方は、照会の confirmed で決める（時刻を自分で比べない）。"""
+def _status(domain, name, row, split, count):
+    """領域ごとの確認の状況の一行。件数で言い切る。0 件のときの言い方は、照会の confirmed で決める（時刻を自分で比べない）。"""
     row = row or {}
-    reviewed = _japan_day(row.get("lastReviewedAt"))
+    now = "今 %d %s" % (count, "人" if domain == "KeyPerson" else "件")
     if domain == "NgAction":
         active, pending, expired = split
-        if not active and not pending and expired:   # 有効 0 件で、失効だけ：失効の後の確認が要る
+        count = len(active) + len(pending)
+        now = "今 %d 件%s" % (len(active), "・未確定 %d 件" % len(pending) if pending else "")
+        if not count and expired:   # 有効 0 件で、失効だけ：失効の後の確認が要る
             last = max(semantics.iso_day(x.get("validTo")) for x in expired)
+            reviewed = _japan_day(row.get("lastReviewedAt"))
             if row.get("confirmed") and reviewed and reviewed > last:
                 return "%s：確認済み（有効 0 件）（%s）" % (name, _asked(row))
             return "%s：未確認（失効の後の確認が無い）" % name
-        if not active and not pending and row.get("confirmed"):
-            return "%s：確認済み（0 件）（%s）" % (name, _asked(row))
+    if count:
+        return "%s：%s（%s）" % (name, now, _asked(row) if row.get("confirmed") else "ほかに無いかは未確認")
     if row.get("confirmed"):
-        if domain == "NgAction":
-            return "%s：確認あり（%s）" % (name, _asked(row))
-        return "%s：確認あり（%s）。0 件のときは「確認済み（0 件）」と言える" % (name, _asked(row))
+        return "%s：確認済み（0 件）（%s）" % (name, _asked(row))
     why = []
     if row.get("withdrawn"):
         why.append("取り消した%sが %d 件" % (name, row["withdrawn"]))
@@ -214,96 +320,152 @@ def _status(domain, name, row, split):
     return "%s：未確認%s" % (name, "（%s）" % "・".join(why) if why else "")
 
 
-def _ng_line(row, today, expired=False):
+def _ng_line(row, refs, metas, expired=False):
     risk = _names("riskLevel", [row.get("riskLevel")])
-    text = _e(row.get("action"))
+    text = _e(refs.text(row.get("action") or ""))
     if expired:
         return "<li>%s　失効（%s まで）</li>" % (text, _e(semantics.iso_day(row.get("validTo"))))
     marks = "（未確定）" if row.get("status") == "Pending" else ""
     until = "（%s まで有効）" % _e(semantics.iso_day(row["validTo"])) if row.get("validTo") else ""
-    reason = "　理由：%s" % _e(row["reason"]) if row.get("reason") else ""
-    evidence = "".join('<div class="ev">根拠：%s</div>' % _e(_evidence(e)) for e in row.get("evidence") or [] if e and e.get("recordId"))
+    reason = "　理由：%s" % _e(refs.text(row["reason"])) if row.get("reason") else ""
+    numbers = []
+    for e in row.get("evidence") or []:
+        if e and e.get("recordId"):
+            metas.setdefault(e["recordId"], e)
+            numbers.append(refs.mark(e["recordId"]))
+    evidence = '　<span class="ev">根拠：%s</span>' % "".join(numbers) if numbers else ""
     return "<li>%s%s%s　［%s］%s%s</li>" % (text, marks, until, _e(risk), reason, evidence)
 
 
-CSS = """@page { size: A4; margin: 14mm 13mm; }
-body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif; font-size: 10.5pt; line-height: 1.6; color: #111; }
-h1 { font-size: 16pt; margin: 0 0 2mm; }
-h2 { font-size: 12.5pt; margin: 7mm 0 2mm; padding-bottom: 1mm; border-bottom: 1.5pt solid #333; break-after: avoid; }
-.meta { font-size: 10pt; margin-bottom: 3mm; }
-.notice, .safety { border: 0.8pt solid #666; padding: 2.5mm 3.5mm; margin: 3mm 0; font-size: 9.5pt; }
-.notice ul, .safety ul { margin: 1mm 0; padding-left: 5mm; }
-.item { border: 0.8pt solid #999; margin: 3mm 0; padding: 2.5mm 3.5mm; break-inside: avoid; }
-.q { font-weight: bold; }
+CSS = """@page { size: A4; margin: 12mm 13mm; }
+body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif; font-size: 10.5pt; line-height: 1.5; color: #111; }
+h1 { font-size: 16pt; margin: 0 0 1.5mm; }
+h2 { font-size: 12pt; margin: 4mm 0 1mm; padding-bottom: 0.5mm; border-bottom: 1.5pt solid #333; break-after: avoid; }
+.meta, .sign { font-size: 10pt; }
+.sign { white-space: nowrap; margin-bottom: 2mm; }
+.notice, .safety, .refs { border: 0.8pt solid #666; padding: 2mm 3mm; margin: 2mm 0; font-size: 9.5pt; }
+.notice ul, .safety ul, .refs ul { margin: 0.5mm 0; padding-left: 5mm; }
+.item { border-bottom: 0.6pt solid #999; padding: 1.5mm 0 2mm; break-inside: avoid; }
+.q { display: flex; justify-content: space-between; gap: 4mm; font-weight: bold; }
 .no { display: inline-block; min-width: 9mm; }
-.note { font-size: 9pt; color: #444; margin: 1mm 0 1.5mm 9mm; }
-.answer { margin: 1.5mm 0; font-size: 11pt; }
-.answer small { font-size: 8.5pt; color: #555; }
+.answer { white-space: nowrap; font-weight: normal; font-size: 11pt; }
+.note { font-size: 9pt; color: #444; margin: 0 0 0.5mm 9mm; }
+.known, .view, .memo { margin-left: 9mm; }
 .label { font-size: 9pt; font-weight: bold; color: #333; }
-.known ul { margin: 0.5mm 0 1mm; padding-left: 5mm; }
+.known ul { margin: 0; padding-left: 5mm; }
 .ev { font-size: 8.5pt; color: #555; }
-.view { border-top: 0.6pt dashed #999; margin-top: 1.5mm; padding-top: 1mm; min-height: 9mm; }
-.foot { font-size: 8.5pt; color: #555; margin-top: 6mm; }"""
+.view { border-left: 2pt solid #999; padding-left: 2mm; margin-top: 0.5mm; }
+.memo { display: flex; gap: 1mm; margin-top: 1mm; font-size: 9pt; color: #333; }
+.memo .line { flex: 1; border-bottom: 0.5pt dotted #666; min-height: 6mm; }
+.refs li { font-size: 8.5pt; word-break: break-all; }
+.foot { font-size: 8.5pt; color: #555; margin-top: 3mm; }"""
 
 
-def render(material, today=None):
-    """材料から HTML を作る。点検で止まれば Stop（何も作らない）。"""
-    errors = check(material)
+def render(code, world, items, today=None):
+    """DB から読んだもの（world）と、渡された材料（items）から HTML を作る。点検で止まれば Stop（何も作らない）。"""
+    items = {} if items is None else items
+    errors = check(code, items)
+    if not errors:
+        errors = judge(world, items)
     if errors:
         raise Stop(errors)
     today = today or semantics.today()
-    code = material["displayCode"]
-    split = _split(material.get("ngActions"), today)
+    refs, metas = Refs(), dict(world.get("records") or {})
+    split = _split(world.get("ngActions"), today)
     active, pending, expired = split
-    reviews = {r.get("domain"): r for r in material.get("reviews") or [] if isinstance(r, dict)}
+    reviews = {r.get("domain"): r for r in world.get("reviews") or [] if isinstance(r, dict)}
+    counts = world.get("counts") or {}
     out = ["<!DOCTYPE html>", '<html lang="ja"><head><meta charset="utf-8">',
            "<title>支援の輪の確認事項 %s</title>" % _e(code), "<style>%s</style></head><body>" % CSS,
            "<h1>支援の輪の確認事項（%s）</h1>" % VERSION,
-           '<div class="meta">本人：%s　／　作った日：%s　／　答えを書いた人：＿＿＿＿＿＿＿＿　書いた日：＿＿＿＿＿＿</div>' % (_e(code), today.isoformat()),
+           '<div class="meta">本人：%s　／　作った日：%s</div>' % (_e(code), today.isoformat()),
+           '<div class="sign">答えを書いた人：＿＿＿＿＿＿＿＿＿＿　書いた日：＿＿＿＿年＿＿月＿＿日</div>',
            '<div class="notice"><ul>'
            "<li>27 の項目は、元の一覧の文のままです。<strong>答えの欄は空けてあります。職員が読んで、紙に書きます。</strong>Claude もプログラムも、答えを付けていません。</li>"
-           "<li>「記録から分かること」は、承認の前の記録（未確定）も含めて、DB の記録から Claude が短くまとめたものです。材料が無い項目には、その旨を書いています。読んで、違っていれば直してください。</li>"
+           "<li>「記録から分かること」は、承認済みの記録から Claude が短くまとめたものです。材料が無い項目は、その旨を一行で書いています。読んで、違っていれば直してください。</li>"
            "<li>「%s」は、Claude が書いた案です。事実ではありません。<strong>DB には入っていない</strong>ので、残すかどうかは職員が決めます。</li>"
-           "<li>全部に「はい」が並ぶことは目的ではありません。空欄が見つかったときが、この一覧の役に立った時です。</li>"
+           "<li>〔人1〕〔記録1〕などの番号は、最後の「番号と ID の対応」で引けます。</li>"
            "</ul></div>" % VIEW,
-           '<div class="safety"><div class="label">確認の状況（照会の結果から、プログラムが並べた欄）</div><ul>']
+           '<div class="safety"><div class="label">確認の状況（プログラムが DB から読んで並べた欄）</div><ul>']
     for domain, name in DOMAINS:
-        out.append("<li>%s</li>" % _e(_status(domain, name, reviews.get(domain), split)))
+        out.append("<li>%s</li>" % _e(_status(domain, name, reviews.get(domain), split, counts.get(domain) or 0)))
     out.append("</ul>")
     out.append('<div class="label">禁忌：有効 %d 件・未確定 %d 件・失効 %d 件</div><ul>' % (len(active), len(pending), len(expired)))
-    out += [_ng_line(r, today) for r in active + pending]
-    out += [_ng_line(r, today, expired=True) for r in expired]
+    out += [_ng_line(r, refs, metas) for r in active + pending]
+    out += [_ng_line(r, refs, metas, expired=True) for r in expired]
     out.append("</ul></div>")
-    items = material.get("items") or {}
     for chapter in chapters():
         out.append("<h2>%d. %s</h2>" % (chapter["no"], _e(chapter["title"])))
         for item in chapter["items"]:
             given = items.get(item["id"]) or {}
             out.append('<div class="item" id="item-%s">' % item["id"])
-            out.append('<div class="q"><span class="no">%s</span>%s</div>' % (item["id"], _bold(item["text"])))
+            out.append('<div class="q"><div><span class="no">%s</span>%s</div><div class="answer">%s</div></div>'
+                       % (item["id"], _bold(item["text"]), EMPTY_ANSWER))
             if item["note"]:
                 out.append('<div class="note">%s</div>' % _bold(item["note"]))
-            out.append('<div class="answer">%s　<small>（職員が書く）</small></div>' % EMPTY_ANSWER)
-            out.append('<div class="known"><span class="label">記録から分かること</span>')
             known = given.get("known") or []
             if known:
-                out.append("<ul>%s</ul>" % "".join('<li>%s<div class="ev">%s</div></li>' % (_e(k["text"]), _e(_evidence(k.get("evidence"))))
-                                                   for k in known))
+                lines = "".join('<li>%s <span class="ev">%s</span></li>'
+                                % (_e(refs.text(k["text"])), refs.mark(k["recordId"]) if k.get("recordId") else NO_EVIDENCE) for k in known)
+                out.append('<div class="known"><span class="label">記録から分かること</span><ul>%s</ul></div>' % lines)
             else:
-                out.append("<div>%s</div>" % UNKNOWN)
+                out.append('<div class="known none"><span class="label">記録から分かること：</span>%s</div>' % UNKNOWN)
+            if given.get("view"):
+                out.append('<div class="view"><span class="label">%s：</span>%s</div>' % (VIEW, _e(refs.text(given["view"]))))
+            out.append('<div class="memo"><span>メモ：</span><span class="line"></span></div>')
             out.append("</div>")
-            out.append('<div class="view"><span class="label">%s</span>%s</div>'
-                       % (VIEW, "<div>%s</div>" % _e(given["view"]) if given.get("view") else ""))
-            out.append("</div>")
+    out.append('<div class="refs" id="refs"><div class="label">番号と ID の対応</div><ul>')
+    for kind, ids in refs.seen.items():
+        for n, long_id in enumerate(ids, 1):
+            line = _record_line(long_id, metas.get(long_id)) if kind == "記録" else long_id
+            out.append("<li>〔%s%d〕 %s</li>" % (kind, n, _e(line)))
+    if not refs.seen:
+        out.append("<li>この紙に、番号は出ていません。</li>")
+    out.append("</ul></div>")
     out.append('<div class="foot">元の一覧：支援の輪の確認事項 %s（7 章 27 項目）。本人は仮名で表しています。'
                "連絡先・氏名・住所は、この紙には出ません。手元の台帳で確かめてください。</div>" % VERSION)
     out.append("</body></html>")
     return "\n".join(out)
 
 
-def counts(material):
-    """端末に出す件数（中身は出さない）。"""
-    items = material.get("items") or {}
-    return {"items": sum(len(c["items"]) for c in chapters()),
-            "withKnown": sum(1 for i in items.values() if isinstance(i, dict) and i.get("known")),
-            "withView": sum(1 for i in items.values() if isinstance(i, dict) and i.get("view"))}
+def counts(items):
+    """返事に入れる件数（中身は入れない）。"""
+    items = items or {}
+    total = sum(len(c["items"]) for c in chapters())
+    with_known = sum(1 for i in items.values() if isinstance(i, dict) and i.get("known"))
+    return {"items": total, "withKnown": with_known, "unknown": total - with_known,
+            "withView": sum(1 for i in items.values() if isinstance(i, dict) and i.get("view")), "records": len(record_ids(items))}
+
+
+def to_pdf(html_path, pdf_path):
+    """HTML を PDF にする（スキル html-to-pdf と同じ、画面を出さない Chrome。自分だけの一時の設定フォルダで動かす）。"""
+    if not Path(CHROME).exists():
+        raise Stop(["Google Chrome が見つからない"])
+    with tempfile.TemporaryDirectory() as profile:
+        subprocess.run([CHROME, "--headless", "--disable-gpu", "--user-data-dir=%s" % profile, "--no-pdf-header-footer",
+                        "--print-to-pdf=%s" % pdf_path, Path(html_path).resolve().as_uri()],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PDF_SECONDS, check=False)
+    if not Path(pdf_path).exists():
+        raise Stop(["Chrome が PDF を作らなかった"])
+
+
+def make(code, world, items, today=None, now=None):
+    """点検して、手元の決まったフォルダに PDF を作る。返すのは所在と件数だけ。止まれば Stop（何も作らない）。"""
+    page = render(code, world, items, today=today)
+    stamp = (now or dt.datetime.now(semantics.JAPAN)).strftime("%Y%m%d-%H%M%S")
+    OUT_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    source = OUT_DIR / ("支援の輪の確認事項_%s_%s.html" % (code, stamp))
+    target = source.with_suffix(".pdf")
+    fd = os.open(source, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(page)
+    out = dict(counts(items))
+    try:
+        to_pdf(source, target)
+    except (Stop, OSError, subprocess.SubprocessError) as e:
+        why = "・".join(e.errors) if isinstance(e, Stop) else type(e).__name__
+        return dict(out, made=False, path=str(source),
+                    note="PDF にできなかった（%s）。HTML は作った。スキル html-to-pdf で PDF にする" % why)
+    os.chmod(target, 0o600)
+    source.unlink()
+    return dict(out, made=True, path=str(target))
