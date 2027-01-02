@@ -208,22 +208,39 @@ def validate(req):
         raw = dict(rel.get("properties") or {})
         managed = set(GATE_MANAGED_REL.get(rtype, set()))
         ai_relation = rtype == "RELATED_TO" and ai_request
-        if ai_relation:  # 正典 v0.14 §7（台帳 G-102）：状態はゲートが Pending にする。Pending 以外を書いていたら止める（自動で直さない）
+        # 既にいる人に足す続柄（2027-01-02 河原さん。台帳 G-182）：受付が線に AI 由来の印（origin AiExtracted）を付けたものだけ、
+        # 既にいる人から張れる。未確定（Pending）で入り、根拠の記録が要る。印の無い線は、今までどおり
+        marked = rel.get("origin")
+        added = False
+        if marked is not None:
+            if rtype != "RELATED_TO" or marked != "AiExtracted" or not isinstance(rel.get("from"), dict):
+                ck.errors.append("%s: リレーションの origin は、既にいる人から張る RELATED_TO に AiExtracted と書くときだけ（%r）" % (where, marked))
+            else:
+                added = True
+        if added:
+            if "status" in raw and raw.pop("status") != "Pending":
+                ck.errors.append("%s: AI 由来の RELATED_TO は未確定（Pending）で入る。status を Pending 以外にしない（ゲートが Pending にする）" % where)
+            managed.add("status")
+            if not raw.get("evidenceRecordIds"):
+                ck.errors.append("%s: 既にいる人に足す AI 由来の RELATED_TO には、根拠の記録（evidenceRecordIds）が要る" % where)
+        elif ai_relation:  # 正典 v0.14 §7（台帳 G-102）：状態はゲートが Pending にする。Pending 以外を書いていたら止める（自動で直さない）
             if "status" in raw and raw.pop("status") != "Pending":
                 ck.errors.append("%s: AI 由来の RELATED_TO は未確定（Pending）で入る。status を Pending 以外にしない（ゲートが Pending にする）" % where)
             managed.add("status")
             frm = rel.get("from")
             if isinstance(frm, dict) or origins_by_ref.get(frm) != "AiExtracted" or labels_by_ref.get(frm) != "Person":
                 ck.errors.append("%s: AI 由来の RELATED_TO は、同じ依頼で作る AI 由来の新しい Person からだけ張れる"
-                                 "（既にいる人に後から続柄を足す道は無い）。AI 由来のものと職員が作る続柄は、別の依頼に分ける" % where)
+                                 "（既にいる人に続柄を足すのは、受付が人を選ぶ窓を通して出す依頼だけ）。AI 由来のものと職員が作る続柄は、別の依頼に分ける" % where)
         props = ck.check_props(where, rtype, spec, raw, managed)
         if rtype == "RELATED_TO":
             for rid in props.get("evidenceRecordIds") or []:
                 if not (labels_by_ref.get(rid) == "Record" or ids.is_valid_id(rid, "REC")):
                     ck.errors.append("%s: evidenceRecordIds の %r は、同じ依頼の記録（Record）の名札か、既にある記録の ID（REC-…）" % (where, rid))
-        if ai_relation:
+        if ai_relation or added:
             props["status"] = "Pending"
         rels_out.append({"type": rtype, "from": rel.get("from"), "to": rel.get("to"), "properties": props})
+        if added:
+            rels_out[-1]["origin"] = "AiExtracted"
 
     _check_guardianship(ck, nodes_out)
     _check_concerns_person(ck, nodes_out, rels_out)
@@ -339,6 +356,8 @@ def _check_key_person(ck, nodes, rels):
         from nest.gate import intake   # 補足メモの一行の形は、入口の点検と同じものを読む
         memos = [m for m in (intake.memo_of(e["properties"].get("quote")) for e in evidence) if m]
         names = {w for ws in semantics.relation_words().values() for w in ws}
+        if isinstance(r["from"], dict):   # 既にいる人：呼び方は「既にいる人」でもよい（続柄の語が無い支援者など。台帳 G-182）
+            names = names | {intake.EXISTING_NAME}
         if evidence and not any(m[1] == rank and m[0] in names for m in memos):
             ck.errors.append("%s: KeyPerson の根拠が、補足メモの決まった一行（%s。呼び方は続柄の語一つ、順位は rank と同じ数）でない。原文の事実からは書かない。"
                              "職員に補足メモの一行を足してもらう" % (where, intake.MEMO_FORM))

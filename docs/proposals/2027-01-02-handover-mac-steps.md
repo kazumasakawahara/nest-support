@@ -100,3 +100,22 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 - 足した DB を使う試験は 2 本（`tests/test_person_open_client_live.py` の終わり）。本物の DB で初めて流す書き方はありません
 - 入口の点検を手で試すときの文は、`tests/test_key_person_memo_only.py` に並べました（止まる文と、通る文）。ほかに止まるべき文が通ったら、その文を教えてください
 - 正典の版は変えていません（v0.18 のまま）。SEMANTICS に表を一つ足しました（同じ人を指すとみなす語の組）。`scripts/apply_schema.py --write` は要りません
+
+## 9. 三つ目の区切り（台帳 G-182。計画の 47〜52）を確かめる
+
+0〜1 と同じ命令で流します（`git pull` の後）。クラウドでは 3630 合格・328 省略・ずれ 0 でした。人が本物の窓で見るものは、今回はありません（人を選ぶ窓は、四つ目の交代の窓と一緒に見ます）。合流もしません。
+
+- 足した DB を使う試験は 6 本（`tests/test_existing_person_live.py`）。窓は偽物で、本物の窓は出ません
+  - 窓で選んだ人に続柄が未確定で入り、承認で有効になる
+  - 同じ続柄を二度は足せない
+  - 未確定の人は件数だけ、終わった人は「終了」、続柄が無効の人は出ない
+  - 既にある記録を根拠にするキーパーソンは、補足メモの一行だけの記録のときだけ
+  - 名前のある架空の人 20 人から 20 番目を選べる
+  - 新しい人の続柄と関わりを、既にある記録を根拠に足す
+- **本物の DB で初めて流す照会の文**（落ちたら、試験の名前と例外の一行目を教えてください）
+  1. `nest/gate/person_choice.py` の `PEOPLE`（人の一覧。登録の日を日本時間の日付にする書き方を含む）
+  2. `nest/gate/proposal.py` の `HELD_RELATION`（指した記録の状態と確度を読む）
+  3. `nest/gate/write.py` の `RELATION_RECORD_NOW`・`SAME_RELATION`・`SAME_INVOLVEMENT`（`EXISTS { … }` を含む）
+  4. data-quality-agent の照会 12（有効な人の、未確定の続柄の件数）
+- 正典の版は変えていません（v0.18 のまま）。SEMANTICS の文を直しました。`scripts/apply_schema.py --write` は要りません
+- 手で試すとき：直し 1・2 の文は `tests/test_key_person_memo_only.py` の終わりに並べました。止まるべき文が通ったら、その文を教えてください

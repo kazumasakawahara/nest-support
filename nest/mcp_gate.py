@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 from nest import ids, mcp_entry, mcp_guard
-from nest.gate import org_link, proposal, provider_choice, review_window, window
+from nest.gate import org_link, person_choice, proposal, provider_choice, review_window, window
 
 CONFIG = Path.home() / ".config" / "nest" / "nest-gate.env"
 KEY = "NEST_GATE_STAFF_ID"
@@ -74,6 +74,15 @@ TWINS = ("何も書いていない。候補は、名前も所在地も見分け�
 DUPLICATE = "何も書いていない。同じ書面の同じ引用がすでに入っていることと、どの引用かを職員に伝える。この後どうするかは理由（errors）のとおりで、職員が決める"
 CHOOSE_AGAIN = ("何も書いていない。印は使い切った。職員に理由（errors）をそのまま伝える。職員がもう一度選ぶと言ったら、"
                 "submit_proposal からやり直す（理由を読み替えて通さない）")
+CHOOSE_PERSON = ("何も書いていない。候補の数（candidateCount）と候補の印（choiceToken）だけが返る。人の名前・続柄は返らない（尋ねない・推測しない）。"
+                 "職員に「Mac の画面に、続柄を足す人を選ぶ窓が出ます」と伝えてから、choose_person を印で呼ぶ。選ぶのは職員で、自分で選ばない。"
+                 "pendingPeople が 1 以上なら、一覧に出ない未確定の人がいる。件数だけを伝え、その人に足すときは、先にその人を承認する（review_item）。" + WINDOW)
+NO_PERSON = ("何も書いていない。職員に理由（errors）をそのまま伝える。未確定の人がいるときは、先にその人を承認する（review_item）。"
+             "初めての人は、新しい人（newPeople）として出す。人を作らない・推測で選ばない")
+PERSON_AGAIN = ("何も書いていない。印は使い切った。職員に理由（errors）をそのまま伝える。職員がもう一度選ぶと言ったら、"
+                "submit_proposal からやり直す")
+PERSON_DONE = ("続柄を未確定（Pending）で入れた。だれに足したかは、Claude には返らない。承認・差し戻しは、職員が受付の窓で、名前と根拠を読んでから行う"
+               "（照会口で、この本人の支える人の照会（neo4j-support-db の照会 5）から、続柄が未確定の人の ID を引き、review_item を呼ぶ）。人が違っていれば、その続柄を差し戻す")
 BUSY = "何も書いていない。別の窓が開いている。職員にその窓を先に済ませてもらい、閉じてから同じ印でもう一度呼ぶ"
 NO_WINDOW = "何も書いていない。この Mac では窓を出せない。会話で選ぶ形に戻さない。職員に理由（errors）を伝え、管理者に確かめてもらう"
 UNKNOWN = ("書かれたかどうかは分からない。出し直さない。職員に伝え、未確定の一覧で、入っているかを確かめる"
@@ -205,6 +214,11 @@ def staff_id():
 
 def _submit(driver, code, original, proposal_, resource_driver=None):
     mcp_guard.require_personal_allowed(driver)
+    if isinstance(proposal_, dict) and "relations" in proposal_:  # 既にいる人に続柄を足す案：候補の数と印を返すだけ（台帳 G-182）
+        out = person_choice.offer(driver, staff_id(), code, original, proposal_)
+        found = out.get("personChoice")
+        nxt = CHOOSE_PERSON if found and found["choiceToken"] else NO_PERSON if out["stage"] == "choice" else AGAIN
+        return dict(out, pending=0, counts={}, code=code, summary="%s には何も入れていない（0 件）" % code, next=nxt)
     if isinstance(proposal_, dict) and proposal_.get("documentKind") == "ProvisionDocument":  # 書面：候補と印を返すだけ（L-ウ）
         out = provider_choice.offer(driver, resource_driver, staff_id(), code, original, proposal_)
         choice = out.get("providerChoice")
@@ -294,6 +308,18 @@ def _choose(driver, code, token):
                 next=DUPLICATE if out.get("stage") == "duplicate" else _after_window(out, CHOOSE_AGAIN))
 
 
+def _choose_person(driver, code, token):
+    mcp_guard.require_personal_allowed(driver)
+    out = person_choice.confirm(driver, staff_id(), code, token)
+    if out["ok"]:
+        parts = "・".join("%s %d" % (k, v) for k, v in sorted(out["counts"].items()))
+        summary = "%s に未確定（Pending）で %d 件入れた（%s）。職員が窓で選んだ人に、続柄「%s」を足した" % (
+            code, out["pending"], parts, person_choice.relation_name(out["relation"]["kind"], out["relation"]["rank"]))
+        return dict(out, code=code, summary=summary, next=PERSON_DONE)
+    summary = "%s に書かれたかどうかは分からない" % code if out.get("unknown") else "%s には何も入れていない（0 件）" % code
+    return dict(out, pending=0, counts={}, code=code, summary=summary, next=_after_window(out, PERSON_AGAIN))
+
+
 @server.tool()
 def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     """書き込みの案（narrative-extractor の JSON）を、入口の点検とゲートに通し、未確定（Pending）で入れる。
@@ -327,7 +353,9 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     年金と手当・生活歴の欄の一件ずつに、evidenceRecordId（有効な記録の ID。REC-…）を書ける。quote は、その記録に残っている引用の
     中にある文字と一字も違わないこと（空白や句読点も変えない）。事実だけが未確定で入り、新しい記録は作らない。既にある記録だけを
     根拠にするときは、facts は要らず、original は空でよい。書面の記録を根拠にするときも documentKind は OwnCaseRecord。
-    続柄・関わり・面接記録は、この形では足せない。同じ記録を根拠に、同じ内容の事実が未確定・有効・失効であれば止まり、その ID が
+    続柄と関わりも、同じ形で足せる（新しい人の relation と、機関の名前（orgName）が指した引用にある involvements に evidenceRecordId）。
+    後見（任意後見を含む）・任意代理の関わり、本人以外の人の関わり、終了予定日は足せない（原文を添えて出す）。
+    面接記録は、この形では足せない。同じ記録を根拠に、同じ内容の事実が未確定・有効・失効であれば止まり、その ID が
     errors に出る。前に取り消した・差し戻した同じ内容があるとき、危険度の違う同じ禁忌があるときは、warnings に ID が出る（止まらない）。
     そのまま職員に伝える。危険度の違う同じ禁忌は、新しいほうが承認された後に、古いほうの取り消しの案を出す（先に取り消さない）。
     新しい人（newPeople）をキーパーソンにする案も、ここから出す。その人の relation を一覧にして、続柄と KeyPerson を並べる
@@ -335,6 +363,13 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     職員が原文に足した補足メモの一行があるときだけ（キーパーソン：〈呼び方〉（順位 n）。原文の一行がそれだけ）。原文の事実からは書かない
     （原文にそう書いてあれば、職員に補足メモの一行を頼む。自分で足さない）。呼び方は続柄の語ちょうど一つで、その人の続柄の引用に同じ語が
     あること。rank は補足メモに書かれた順位と同じ数。書かれていなければ職員に尋ねる（自分で決めない）。同じ順位で期間の重なる人がいると止まる（errors をそのまま職員に示す）。
+    既にいる人に続柄を足す案（proposal の relations）も、ここから出す。形は {"documentKind": "OwnCaseRecord", "facts": […],
+    "relations": [{"kind": …, "quote": …}]}。一回に一件で、一緒に書けるのは facts だけ。人の ID・名前は書かない（書くと止まる）。
+    personChoice（候補の数・未確定の人の数・候補の印）が返る。人の名前・続柄は返らない。next のとおりに、窓が出ることを職員に伝えてから
+    choose_person を呼ぶ。選ぶのは職員で、受付が Mac に出す窓で行う。既にいる人をキーパーソンにするときは、kind を KeyPerson、
+    quote を補足メモの一行、rank をその順位にする。続柄の語が無い人（支援者など）は、職員に「キーパーソン：既にいる人（順位 n）」と
+    書いてもらう（新しい人には使えない）。既にある有効な記録を根拠にするときは evidenceRecordId を書く（facts と original は要らない）。
+    キーパーソンの根拠にできるのは、補足メモの一行だけの記録。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")
@@ -403,6 +438,27 @@ def choose_provider(code: str, choice_token: str) -> dict:
     connections.probe("personal")
     with connections.driver("personal") as d:
         return _choose(d, code, choice_token)
+
+
+@server.tool()
+def choose_person(code: str, choice_token: str) -> dict:
+    """既にいる人に続柄を足す案について、受付が Mac の画面に窓を出し、職員がそこで人を選んで、続柄を未確定（Pending）で入れる。
+
+    選ぶのは職員。この道具は、選んだ人を受け取らない（引数は、本人の仮名と候補の印だけ）。人の名前・かな・今の続柄は、窓にだけ出る。
+    返事には入らない（尋ねない・推測しない）。
+    呼ぶ前に、職員に「Mac の画面に、続柄を足す人を選ぶ窓が出ます」と伝える。窓は、人の一覧（名前・今の続柄・登録の日）と、
+    選んだ人を確かめる窓の二つ。両方を通ったときだけ書く。「選ばない」「やめる」・時間切れ・窓を出せないときは、何も書かない。
+    一覧に出るのは、その本人に続柄のある有効な人だけ。未確定の人は出ない（先にその人を承認してから、出し直す）。
+    並べても見分けられない人は選べない。窓は、二つを合わせて 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない。
+    choice_token は submit_proposal が返した候補の印（personChoice の choiceToken。一度だけ、短い時間だけ有効）。
+    返り値の summary（仮名・件数・足した続柄）を職員にそのまま伝える。ok が偽なら errors をそのまま示し、next のとおりにする。
+    unknown が真なら、書かれたかどうかは分からない。
+    この道具が時間切れやつながりの切れで終わったとき（Request timed out など）も、書かれたかどうかは分からない。
+    出し直す前に、未確定の一覧で確かめる。確かめずに出し直さない。"""
+    from nest import connections
+    connections.probe("personal")
+    with connections.driver("personal") as d:
+        return _choose_person(d, code, choice_token)
 
 
 @server.tool()

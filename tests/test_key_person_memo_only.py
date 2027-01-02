@@ -171,3 +171,60 @@ def test_the_gate_stops_a_key_person_whose_record_is_not_the_memo_line(quote):
     node["properties"].update(quote=quote, text=quote)
     out = gv.validate(req)
     assert not out["ok"] and any("KeyPerson" in e and "補足メモ" in e for e in out["errors"]), out["errors"]
+
+
+# ---- 補足メモの数字の全角（2027-01-02 河原さん 10:08。台帳 G-182）----
+
+@pytest.mark.parametrize("memo, rank", [("キーパーソン：姉（順位１）", 1), ("キーパーソン：姉（順位 １２）", 12), ("キーパーソン：姉(順位２)", 2)])
+def test_a_rank_in_wide_digits_is_read_as_a_number(memo, rank):
+    rep = _check(memo=memo, rank=rank)
+    assert rep["ok"], rep["errors"]
+    (key,) = [r for r in rep["request"]["relationships"] if r["type"] == "RELATED_TO" and r["properties"]["kind"] == "KeyPerson"]
+    assert key["properties"]["rank"] == rank
+    (node,) = [n for n in rep["request"]["nodes"] if n["ref"] == key["properties"]["evidenceRecordIds"][0]]
+    assert node["properties"]["quote"] == memo, "引用は一字も変えない"
+    from nest.gate import validate as gv
+    assert gv.validate(rep["request"])["ok"], "ゲートも、全角の数字を同じ数と読む"
+    assert intake.memo_of(memo) == ("姉", rank)
+
+
+def test_a_rank_in_wide_digits_that_differs_stops():
+    _stops(_check(memo="キーパーソン：姉（順位２）", rank=1), "順位", "違う")
+
+
+# ---- 続柄の引用の読み違い：語のすぐ後ろが「の」か打ち消し ----
+
+@pytest.mark.parametrize("quote", ["姉の友人から電話があった。", "姉ではない人から電話があった。", "姉でない人から電話があった。",
+                                   "姉じゃない人から電話があった。", "姉ではなく、その友人が来た。", "姉の春香さんから電話があった。",
+                                   "お姉さんの知り合いが来た。"])
+def test_a_key_person_whose_quote_has_no_or_a_denial_after_the_word_stops(quote):
+    _stops(_check(kin=("Sibling", quote)), "すぐ後ろ", "一つだけ、はっきり読める引用")
+
+
+@pytest.mark.parametrize("memo, kin", [("キーパーソン：近所の人（順位 1）", ("Neighbor", "近所の人が様子を見に来る。")),
+                                       ("キーパーソン：隣の人（順位 1）", ("Neighbor", "隣の人が様子を見に来る。")),
+                                       ("キーパーソン：かかりつけの医師（順位 1）", ("PrimaryDoctor", "かかりつけの医師に相談した。"))])
+def test_a_word_that_has_no_in_itself_does_not_stop(memo, kin):
+    assert _check(memo=memo, kin=kin)["ok"]
+
+
+NOTE = "続柄の語の後ろに「の」か打ち消しがある。別の人のことでないかを、職員が承認の窓で引用を見て確かめる"
+
+
+@pytest.mark.parametrize("quote", ["姉の友人から電話があった。", "姉ではない人から電話があった。"])
+def test_an_ordinary_relation_with_the_same_quote_passes_with_a_note(quote):
+    p, original = _case(kin=("Sibling", quote))
+    p["newPeople"][0]["relation"] = {"kind": "Sibling", "quote": quote}
+    p["facts"] = p["facts"][:1]
+    rep = intake.check(p, original, ACTOR, "req-kp")
+    assert rep["ok"], rep["errors"]
+    (note,) = [w for w in rep["warnings"] if NOTE in w]
+    assert "who" in note and "友人" not in note and "電話" not in note, "引用の中身は注意に入れない"
+
+
+def test_an_ordinary_relation_with_a_plain_quote_has_no_note():
+    p, original = _case()
+    p["newPeople"][0]["relation"] = {"kind": "Sibling", "quote": "姉から電話があった。"}
+    p["facts"] = p["facts"][:1]
+    rep = intake.check(p, original, ACTOR, "req-kp")
+    assert rep["ok"] and not [w for w in rep["warnings"] if "続柄の語の後ろ" in w]

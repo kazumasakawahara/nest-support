@@ -133,6 +133,60 @@ def held_fact_errors(driver, client_id, items):
     return errors
 
 
+# 既にいる人に足す続柄が根拠にする、既にある記録（2027-01-02 河原さん。台帳 G-182）。読むだけ
+HELD_RELATION = """MATCH (r:Record {recordId: $id})
+OPTIONAL MATCH (r)-[:ABOUT]->(c:Client {clientId: $clientId})
+RETURN r.status AS status, c IS NOT NULL AS mine, r.quote AS quote, r.certainty AS certainty,
+       EXISTS { (r)-[:PROVIDED_BY]->(:Organization) } AS provided"""
+
+
+def held_relation_state(driver, client_id, proposal):
+    """既にある記録を根拠にする続柄（relations の evidenceRecordId）を、その記録と照らす。返り値 ({記録の ID: 確度}, 止める理由の一覧)。
+    理由の文に、引用・記録の文を入れない（ID だけ）。
+    - 記録は、この本人の有効な記録であること
+    - 案の引用は、記録に残っている引用の中にある文字と一字も違わないこと
+    - キーパーソンの根拠にできるのは、補足メモの一行だけの記録（記録の引用の全体が、その一行。推測でなく、他の機関の書面でない）
+    形の違う案（ID や引用が無い）は、ここでは見ない（入口の点検が止める）。同じことを、ゲートも書く前に見る（write._check_relation_records）。"""
+    certainty, errors, items = {}, [], []
+    if not isinstance(proposal, dict):
+        return certainty, errors
+    rels = proposal.get("relations")
+    items += [("relations %d" % n, rel) for n, rel in enumerate(rels if isinstance(rels, list) else [], start=1)]
+    people = proposal.get("newPeople")
+    for person in people if isinstance(people, list) else []:  # 新しい人の続柄を、後から足す形
+        if isinstance(person, dict):
+            items += [("newPeople の %s の relation" % person.get("ref"), rel) for rel in intake._relations_of(person) or []]
+    involvements = proposal.get("involvements")   # 関わりを、後から足す形（kind は続柄の値でないので、キーパーソンの確かめには当たらない）
+    items += [("関わり %d" % n, inv) for n, inv in enumerate(involvements if isinstance(involvements, list) else [], start=1)]
+    for where, rel in items:
+        rid, quote = (rel.get("evidenceRecordId"), rel.get("quote")) if isinstance(rel, dict) else (None, None)
+        if not ids.is_valid_id(rid, "REC") or not isinstance(quote, str) or not quote.strip():
+            continue
+        records, _, _ = driver.execute_query(HELD_RELATION, {"id": rid, "clientId": client_id}, database_="neo4j")
+        row = records[0] if records else None
+        if not row or row["status"] != "Active" or not row["mine"]:
+            errors.append("%s: 根拠の記録 %s は、この本人の有効な記録でない（無い・未確定・差し戻し済み・取り消し済み・ほかの本人の記録）。"
+                          "有効な記録を根拠にするか、原文を添えて新しい記録として出す" % (where, rid))
+            continue
+        if not isinstance(row["quote"], str) or quote not in row["quote"]:
+            errors.append("%s: 引用が、記録 %s に残っている引用の中に無い（一字も違わないこと。空白や句読点も変えない）" % (where, rid))
+            continue
+        if rel.get("kind") == "KeyPerson":
+            memo = intake.memo_of(row["quote"])
+            if memo is None or memo != intake.memo_of(quote):
+                errors.append("%s: キーパーソンの根拠にできるのは、補足メモの一行だけの記録（%s）。記録 %s は、そうでない。"
+                              "職員に、補足メモの一行を原文にして出し直してもらう" % (where, intake.MEMO_FORM, rid))
+                continue
+            if row["certainty"] == "Inference":
+                errors.append("%s: 根拠の記録 %s が推測（見立て）。キーパーソンは、希望や推測では書かない" % (where, rid))
+                continue
+            if row["provided"]:
+                errors.append("%s: 根拠の記録 %s が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所。自分の記録（補足メモ）で出す" % (where, rid))
+                continue
+        certainty[rid] = row["certainty"]
+    return certainty, errors
+
+
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
     """orgName のある関わりごとに、候補の数と候補の印を返す。候補の中身は返さない（職員が、受付の出す窓で見て選ぶ）。"""
     out = []
@@ -161,6 +215,8 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
         return _stop("input", ["案は JSON のオブジェクト"])
     if proposal.get("documentKind") != "OwnCaseRecord":
         return _stop("input", ["ここは自分の記録（OwnCaseRecord）だけを受ける。書面は、書き込み受付で提供元を職員が選ぶ手順で出す"])
+    if "relations" in proposal:  # 既にいる人に続柄を足す案は、職員が窓で人を選ぶ（nest/gate/person_choice.py。台帳 G-182）
+        return _stop("input", ["既にいる人に続柄を足す案（relations）は、書き込み受付（submit_proposal → choose_person）で、職員が窓で人を選んで出す"])
     records, _, _ = driver.execute_query(CLIENT_OF, {"code": code}, database_="neo4j")
     if not records:
         return _stop("input", ["仮名 %s の本人がいない" % code])
@@ -169,7 +225,10 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     if ids.is_valid_id(written, "CLI") and written != client_id:
         return _stop("input", ["案の clientId が仮名 %s の本人と違う" % code])
     proposal = dict(proposal, clientId=client_id)
-    checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex)
+    certainty, stopped = held_relation_state(driver, client_id, proposal)  # 続柄・関わりを、既にある記録を根拠に足す形（台帳 G-182）
+    if stopped:
+        return _stop("intake", stopped)
+    checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex, held_certainty=certainty)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
