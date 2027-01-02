@@ -58,7 +58,7 @@ def test_the_schema_is_v017_and_the_drift_is_zero():
 def test_withdraw_is_added_without_a_new_label_or_item():
     assert C["enums"]["changeKind"] == ["Expire", "Withdraw", "Handover"], "交代は v0.18 で足した（台帳 G-176）"
     rels = C["personal"]["relationships"]
-    assert rels["TARGETS"] == {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal"],
+    assert rels["TARGETS"] == {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal", "Person"],
                                "required": [], "optional": []}
     assert C["personal"]["nodes"]["ChangeProposal"] == {
         "required": ["changeProposalId", "kind", "targetLabel", "targetId", "payload"], "optional": [], "unique": ["changeProposalId"]}

@@ -208,26 +208,44 @@ def validate(req):
         raw = dict(rel.get("properties") or {})
         managed = set(GATE_MANAGED_REL.get(rtype, set()))
         ai_relation = rtype == "RELATED_TO" and ai_request
-        if ai_relation:  # 正典 v0.14 §7（台帳 G-102）：状態はゲートが Pending にする。Pending 以外を書いていたら止める（自動で直さない）
+        # 既にいる人に足す続柄（2027-01-02 河原さん。台帳 G-182）：受付が線に AI 由来の印（origin AiExtracted）を付けたものだけ、
+        # 既にいる人から張れる。未確定（Pending）で入り、根拠の記録が要る。印の無い線は、今までどおり
+        marked = rel.get("origin")
+        added = False
+        if marked is not None:
+            if rtype != "RELATED_TO" or marked != "AiExtracted" or not isinstance(rel.get("from"), dict):
+                ck.errors.append("%s: リレーションの origin は、既にいる人から張る RELATED_TO に AiExtracted と書くときだけ（%r）" % (where, marked))
+            else:
+                added = True
+        if added:
+            if "status" in raw and raw.pop("status") != "Pending":
+                ck.errors.append("%s: AI 由来の RELATED_TO は未確定（Pending）で入る。status を Pending 以外にしない（ゲートが Pending にする）" % where)
+            managed.add("status")
+            if not raw.get("evidenceRecordIds"):
+                ck.errors.append("%s: 既にいる人に足す AI 由来の RELATED_TO には、根拠の記録（evidenceRecordIds）が要る" % where)
+        elif ai_relation:  # 正典 v0.14 §7（台帳 G-102）：状態はゲートが Pending にする。Pending 以外を書いていたら止める（自動で直さない）
             if "status" in raw and raw.pop("status") != "Pending":
                 ck.errors.append("%s: AI 由来の RELATED_TO は未確定（Pending）で入る。status を Pending 以外にしない（ゲートが Pending にする）" % where)
             managed.add("status")
             frm = rel.get("from")
             if isinstance(frm, dict) or origins_by_ref.get(frm) != "AiExtracted" or labels_by_ref.get(frm) != "Person":
                 ck.errors.append("%s: AI 由来の RELATED_TO は、同じ依頼で作る AI 由来の新しい Person からだけ張れる"
-                                 "（既にいる人に後から続柄を足す道は無い）。AI 由来のものと職員が作る続柄は、別の依頼に分ける" % where)
+                                 "（既にいる人に続柄を足すのは、受付が人を選ぶ窓を通して出す依頼だけ）。AI 由来のものと職員が作る続柄は、別の依頼に分ける" % where)
         props = ck.check_props(where, rtype, spec, raw, managed)
         if rtype == "RELATED_TO":
             for rid in props.get("evidenceRecordIds") or []:
                 if not (labels_by_ref.get(rid) == "Record" or ids.is_valid_id(rid, "REC")):
                     ck.errors.append("%s: evidenceRecordIds の %r は、同じ依頼の記録（Record）の名札か、既にある記録の ID（REC-…）" % (where, rid))
-        if ai_relation:
+        if ai_relation or added:
             props["status"] = "Pending"
         rels_out.append({"type": rtype, "from": rel.get("from"), "to": rel.get("to"), "properties": props})
+        if added:
+            rels_out[-1]["origin"] = "AiExtracted"
 
     _check_guardianship(ck, nodes_out)
     _check_concerns_person(ck, nodes_out, rels_out)
     _check_person_tied(ck, nodes_out, rels_out)
+    _check_key_person(ck, nodes_out, rels_out)
     _check_ngaction_evidence(ck, nodes_out, rels_out)
     _check_provided(ck, nodes_out, rels_out)
     _check_record_about(ck, nodes_out, rels_out)
@@ -321,6 +339,37 @@ def _check_ngaction_evidence(ck, nodes, rels):
             ck.errors.append("ノード %s: %sには根拠の記録（EVIDENCED_BY → Record）が要る%s" % (n["ref"], what, hint))
 
 
+def _check_key_person(ck, nodes, rels):
+    """AI 由来のキーパーソン（未確定で入る続柄）の点検（2027-01-02 河原さん。台帳 G-180）。受付（入口の点検）と同じものを、ゲートも止める：
+    順位が無い、根拠が推測（見立て）の記録だけ、他の機関の書面の記録を根拠にしている。"""
+    by_ref = {n["ref"]: n for n in nodes}
+    provided = {r["from"] for r in rels if r["type"] == "PROVIDED_BY"}
+    for i, r in enumerate(rels):
+        props = r["properties"]
+        if r["type"] != "RELATED_TO" or props.get("kind") != "KeyPerson" or props.get("status") != "Pending":
+            continue
+        where = "リレーション RELATED_TO（%s）" % (r["from"] if not isinstance(r["from"], dict) else r["from"].get("id"))
+        rank = props.get("rank")
+        if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+            ck.errors.append("%s: KeyPerson の順位（rank）が無いか、1 以上の整数でない。職員に順位を尋ねる" % where)
+        evidence = [by_ref[e] for e in props.get("evidenceRecordIds") or [] if e in by_ref]
+        from nest.gate import intake   # 補足メモの一行の形は、入口の点検と同じものを読む
+        memos = [m for m in (intake.memo_of(e["properties"].get("quote")) for e in evidence) if m]
+        names = {w for ws in semantics.relation_words().values() for w in ws}
+        if isinstance(r["from"], dict):   # 既にいる人：呼び方は「既にいる人」でもよい（続柄の語が無い支援者など。台帳 G-182）
+            names = names | {intake.EXISTING_NAME}
+        who = r["from"].get("id") if isinstance(r["from"], dict) else r["from"]
+        if who in handover_successors(nodes):   # 交代の次の人：根拠の一行は、交代の案の側で確かめる（_check_handover）
+            continue
+        if evidence and not any(m[1] == rank and m[0] in names for m in memos):
+            ck.errors.append("%s: KeyPerson の根拠が、補足メモの決まった一行（%s。呼び方は続柄の語一つ、順位は rank と同じ数）でない。原文の事実からは書かない。"
+                             "職員に補足メモの一行を足してもらう" % (where, intake.MEMO_FORM))
+        if evidence and all(e["properties"].get("certainty") == "Inference" for e in evidence):
+            ck.errors.append("%s: KeyPerson の根拠が推測（見立て）の記録だけ。キーパーソンは、希望や推測では書かない" % where)
+        if any(e["ref"] in provided for e in evidence):
+            ck.errors.append("%s: KeyPerson の根拠が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所。自分の記録で出す" % where)
+
+
 def _check_person_tied(ck, nodes, rels):
     """確認点 L-0 の決めごと 11。根拠の記録にも本人にも結ばれない AI 由来の人を作らない（SEMANTICS SEM-REC-04）。"""
     for n in nodes:
@@ -394,6 +443,11 @@ CHANGE_TARGETS = {"NgAction": "禁忌", "CarePreference": "推奨ケア"}  # 失
 WITHDRAW_TARGETS = {"NgAction": "禁忌", "CarePreference": "推奨ケア", "Record": "記録", "ChangeProposal": "承認済みの失効の案"}
 
 
+def withdraw_not_mine(label):
+    """「この本人の○でない」の○。変更の案は、失効の案か交代の案か分からないので、両方を言う（2027-01-02 河原さん。台帳 G-185）。"""
+    return "承認済みの失効の案か交代の案" if label == "ChangeProposal" else WITHDRAW_TARGETS.get(label, "対象")
+
+
 def payload_of(text):
     """変更の案の payload（JSON の文字列）を読む。{"validTo": "YYYY-MM-DD"（実在する日）} だけを受け、ほかは None。"""
     try:
@@ -417,6 +471,95 @@ def payload_text(day):
     return json.dumps({"validTo": day}, separators=(",", ":"))
 
 
+HANDOVER_PAYLOAD_KEYS = {"kind", "rank", "until", "successorPersonId"}
+HANDOVER_KINDS = ("KeyPerson",)   # 交代で終えられる続柄の種類（今回はキーパーソンだけ。計画の 13 の 4）
+
+
+def handover_payload_of(text, refs=()):
+    """交代の案の payload を読む。{"kind", "rank", "until", "successorPersonId"?} だけを書いた JSON ならその辞書、違えば None。
+    successorPersonId は、既にいる人の ID（PER-…）か、同じ依頼で作る人の名札（refs にあるもの）。"""
+    try:
+        value = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or not {"kind", "rank", "until"} <= set(value) or set(value) - HANDOVER_PAYLOAD_KEYS:
+        return None
+    rank, day, successor = value["rank"], value["until"], value.get("successorPersonId")
+    if value["kind"] not in HANDOVER_KINDS or isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+        return None
+    if not isinstance(day, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+        return None
+    try:
+        dt.date.fromisoformat(day)
+    except ValueError:
+        return None
+    if "successorPersonId" in value and not (isinstance(successor, str) and (ids.is_valid_id(successor, "PER") or successor in refs)):
+        return None
+    return value
+
+
+def handover_payload_text(value):
+    """payload の書き方を一つにそろえる（空白の無い JSON。項目の順も決める）。"""
+    return json.dumps({k: value[k] for k in ("kind", "rank", "until", "successorPersonId") if k in value}, separators=(",", ":"))
+
+
+def handover_successors(nodes):
+    """依頼の中の交代の案が指す、次の人（名札か ID）の集まり"""
+    refs = {n["ref"] for n in nodes if n["label"] == "Person"}
+    found = (handover_payload_of(n["properties"].get("payload"), refs) for n in nodes
+             if n["label"] == "ChangeProposal" and n["properties"].get("kind") == "Handover")
+    return {h["successorPersonId"] for h in found if h and h.get("successorPersonId")}
+
+
+def _check_handover(ck, ref, p, nodes, rels, label_of):
+    """交代の案（正典 v0.18 §7。2027-01-02 河原さん。台帳 G-183）。前の線が順位で決まる一本か、重なりが無いかは、DB を読む write が確かめる。"""
+    from nest.gate import intake   # 補足メモの一行の形は、入口の点検と同じものを読む
+    by_ref = {n["ref"]: n for n in nodes}
+    target = p.get("targetId")
+    if p.get("targetLabel") != "Person" or not ids.is_valid_id(target, "PER"):
+        ck.errors.append("ノード %s: 交代の案の targetLabel は Person（前の人）で、targetId はその人の ID（PER-…）" % ref)
+    h = handover_payload_of(p.get("payload"), {n["ref"] for n in nodes if n["label"] == "Person"})
+    if h is None:
+        ck.errors.append("ノード %s: 交代の案の payload は {\"kind\": \"KeyPerson\", \"rank\": 1 以上の数, \"until\": 実在する日, "
+                         "\"successorPersonId\": 次の人（終わりだけなら書かない）} だけを書いた JSON の文字列" % ref)
+        return
+    p["payload"] = handover_payload_text(h)
+    successor = h.get("successorPersonId")
+    if successor is not None and successor == target:
+        ck.errors.append("ノード %s: 前の人と次の人が同じ人。交代にならない" % ref)
+    since = (dt.date.fromisoformat(h["until"]) + dt.timedelta(days=1)).isoformat()
+    about = [r["to"] for r in rels if r["type"] == "ABOUT" and r["from"] == ref]
+    client = about[0] if len(about) == 1 else None
+    if successor is not None:   # 次の人の未確定の続柄が、同じ依頼に一本（一組で入れる）
+        lines = [r for r in rels if r["type"] == "RELATED_TO" and r["properties"].get("kind") == "KeyPerson"
+                 and (r["from"].get("id") if isinstance(r["from"], dict) else r["from"]) == successor]
+        fits = [r for r in lines if r["to"] == client and r["properties"].get("rank") == h["rank"]
+                and str(r["properties"].get("since")) == since and r["properties"].get("status") == "Pending"]
+        if len(lines) != 1 or len(fits) != 1:
+            ck.errors.append("ノード %s: 交代の案には、次の人からこの本人への未確定の RELATED_TO（KeyPerson。順位は同じ、始まりの日は"
+                             "終わりの日の翌日 %s）が、同じ依頼に一本要る（%d 本）" % (ref, since, len(fits)))
+    elif any(r["type"] == "RELATED_TO" and r["properties"].get("kind") == "KeyPerson" for r in rels):
+        ck.errors.append("ノード %s: 終わりだけの交代の案（次の人なし）と一緒に、KeyPerson の RELATED_TO を書かない" % ref)
+    evidence = [r["to"] for r in rels if r["type"] == "EVIDENCED_BY" and r["from"] == ref]
+    held = [e for e in evidence if isinstance(e, dict)]
+    if held:   # 既にある記録を根拠にする（出し直し。2027-01-02 河原さん。台帳 G-184）。その記録の中身は、DB を読む write が確かめる
+        if len(evidence) != 1 or held[0].get("label") != "Record" or not ids.is_valid_id(held[0].get("id"), "REC"):
+            ck.errors.append("ノード %s: 既にある記録を根拠にする交代の案の根拠は、その記録（REC-…）一件だけ" % ref)
+        return
+    if not evidence or any(label_of(e) != "Record" for e in evidence):
+        ck.errors.append("ノード %s: 交代の案の根拠は、同じ依頼の記録（補足メモの一行の記録）か、既にある記録（補足メモの一行だけの記録）一件" % ref)
+        return
+    memos = [intake.handover_of(by_ref[e]["properties"].get("quote")) for e in evidence]
+    want = (h["rank"], h["until"], since if successor is not None else None)
+    if not any(m and (m["rank"], m["until"], m["since"]) == want for m in memos):
+        ck.errors.append("ノード %s: 交代の案の根拠が、補足メモの決まった一行（%s／%s。順位と日付は payload と同じ）でない。"
+                         "職員に補足メモの一行を足してもらう" % (ref, intake.HANDOVER_FORM, intake.END_FORM))
+    if all(by_ref[e]["properties"].get("certainty") == "Inference" for e in evidence):
+        ck.errors.append("ノード %s: 交代の案の根拠が推測（見立て）の記録だけ。交代は、希望や推測では書かない" % ref)
+    if any(r["type"] == "PROVIDED_BY" and r["from"] in evidence for r in rels):
+        ck.errors.append("ノード %s: 交代の案の根拠が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所" % ref)
+
+
 def _check_change(ck, nodes, rels):
     """変更の案（正典 v0.16。2027-01-01 河原さん。台帳 G-167）。今ある事実を変える案は、いつも未確定で入り、承認で対象に当てる。
     対象がその本人の有効な禁忌・推奨ケアか、根拠の記録が有効か、終わりの日の出どころは、DB を読む write が確かめる。"""
@@ -432,8 +575,17 @@ def _check_change(ck, nodes, rels):
             ck.errors.append("ノード %s: 変更の案は、いつも未確定（Pending）で入り、人が承認して当てる。origin は AiExtracted だけ"
                              "（人が直接作ると、承認を通らずに有効になる）" % ref)
         label, target = p.get("targetLabel"), p.get("targetId")
-        if p.get("kind") == "Handover":  # 正典 v0.18 に値はあるが、当てる処理は次の段（二）で作る（2027-01-02 河原さん。台帳 G-176）
-            ck.errors.append("ノード %s: changeKind の Handover（交代）は、まだ受け付けない（当てる処理を作っていない）" % ref)
+        if p.get("kind") == "Handover":
+            about = [r["to"] for r in rels if r["type"] == "ABOUT" and r["from"] == ref]
+            if len(about) != 1 or label_of(about[0]) != "Client":
+                ck.errors.append("ノード %s: 変更の案は ABOUT 一本で本人（Client）一人に結ぶ（%d 本）" % (ref, len(about)))
+            targets = [r["to"] for r in rels if r["type"] == "TARGETS" and r["from"] == ref]
+            if targets != [{"label": label, "id": target}]:
+                ck.errors.append("ノード %s: 変更の案は TARGETS 一本で、targetLabel・targetId と同じ対象に結ぶ（%d 本）" % (ref, len(targets)))
+            _check_handover(ck, ref, p, nodes, rels, label_of)
+            continue
+        if label == "Person":
+            ck.errors.append("ノード %s: targetLabel に人（Person）を書けるのは、交代の案（Handover）だけ" % ref)
             continue
         withdraw = p.get("kind") == "Withdraw"
         if withdraw and label not in WITHDRAW_TARGETS:

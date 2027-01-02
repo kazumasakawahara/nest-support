@@ -78,7 +78,7 @@ OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
 WITH c, today, p, rt,
      CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 'NotStarted'
           WHEN rt.until IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS rstate
-ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 ELSE 1 END, rt.rank
+ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 ELSE 1 END, CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 1 ELSE 0 END, rt.rank
 WITH c, today, collect(CASE WHEN p IS NULL THEN NULL ELSE {personId: p.personId, kind: rt.kind, rank: rt.rank,
        status: rt.status, state: rstate, since: rt.since, until: rt.until} END) AS people
 OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c)
@@ -104,7 +104,7 @@ RETURN people, involvements, collect(DISTINCT CASE WHEN ct IS NULL THEN NULL
 
 `state` の区分と未記入（`NotRecorded`）の書き方は `neo4j-support-db` の照会 8 と同じ。`renewals` が空なのは、期限の迫ったものも未記入のものも無いか、手帳・受給者証の登録そのものが無いとき。「更新は不要」と書かない。
 
-支える人・関わり・更新期限の「今日」は日本の日付（`Asia/Tokyo`）で決める。終わった続柄（`until` が昨日以前）と、終わった関わり（終わり方が終了、または `endDate` が昨日以前）は出さない。区分（`state`）を必ず添える：`ContinuingUntil` は「終了予定あり（日付）」、`NotStarted` は「開始前（日付）」、`UnknownEnd` は「終わったかどうか未確認（今回の訪問で確かめる）」。`orgId` も `personId` も無い関わりは「機関未確定」、`personId` がある関わりは個人が担っている（個人の後見人など）。
+支える人・関わり・更新期限の「今日」は日本の日付（`Asia/Tokyo`）で決める。開始前の人は、同じ種類の中で、今の人の後ろに並ぶ（先の日付の交代では、次の人が前の人と同じ順位にいる。2027-01-02 河原さん。台帳 G-179）。終わった続柄（`until` が昨日以前）と、終わった関わり（終わり方が終了、または `endDate` が昨日以前）は出さない。区分（`state`）を必ず添える：`ContinuingUntil` は「終了予定あり（日付）」、`NotStarted` は「開始前（日付）」、`UnknownEnd` は「終わったかどうか未確認（今回の訪問で確かめる）」。`orgId` も `personId` も無い関わりは「機関未確定」、`personId` がある関わりは個人が担っている（個人の後見人など）。
 
 機関の名前（`orgId` から）：
 

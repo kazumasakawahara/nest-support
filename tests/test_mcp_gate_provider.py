@@ -26,9 +26,9 @@ def _candidates(monkeypatch, found=(C1, C2)):
 def test_the_gate_has_the_choose_provider_tool():
     m = _mcp()
     tools = [n for n, f in inspect.getmembers(m, inspect.isfunction) if f.__module__ == m.__name__ and not n.startswith("_")]
-    assert sorted(tools) == ["choose_provider", "link_organization", "organization_candidates", "provider_alias", "reject_reason", "review_item",
-                             "staff_id", "submit_proposal", "withdraw_reason"]  # 2027-01-01：取り消しで withdraw_reason（台帳 G-170）
-    # 前からの注：2026-12-31：E-2 で provider_alias。2027-01-01：L-エ で review_item・reject_reason
+    assert sorted(tools) == ["choose_person", "choose_provider", "link_organization", "organization_candidates", "provider_alias", "reject_reason", "review_item",
+                             "staff_id", "submit_proposal", "withdraw_reason"]  # 2027-01-02：既にいる人を選ぶ choose_person（台帳 G-182）
+    # 前からの注：2027-01-01：取り消しで withdraw_reason（台帳 G-170）。2026-12-31：E-2 で provider_alias。2027-01-01：L-エ で review_item・reject_reason
 
 
 def test_choose_provider_takes_only_the_token_and_no_staff_id():

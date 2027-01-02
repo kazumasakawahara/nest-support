@@ -32,6 +32,7 @@
   uv run python scripts/review_proposals.py list --code C-……
   uv run python scripts/review_proposals.py show --id REC-…
   uv run python scripts/review_proposals.py approve --staff STF-… --id REC-…
+  uv run python scripts/review_proposals.py approve --staff STF-… --id PER-… --code C-……   （人は、開いている本人の仮名を必ず渡す）
   uv run python scripts/review_proposals.py reject --staff STF-… --id REC-… [--reason "…"]
   uv run python scripts/review_proposals.py list --rejected
   uv run python scripts/review_proposals.py list --withdrawn
@@ -50,7 +51,9 @@ from nest.gate import approve as ap  # noqa: E402
 from nest.gate import review_window  # noqa: E402
 from nest.gate import write as gw  # noqa: E402
 
-PENDING = """MATCH (n) WHERE n.status = 'Pending' AND labels(n)[0] IN $labels
+# 有効な人に足した未確定の続柄も、人の行として出す（2027-01-02 河原さん。台帳 G-180）
+PENDING = """MATCH (n) WHERE (n.status = 'Pending' OR (n:Person AND EXISTS { (n)-[:RELATED_TO {status: 'Pending'}]->(:Client) }))
+  AND labels(n)[0] IN $labels
 OPTIONAL MATCH (n)--(c:Client)
 OPTIONAL MATCH (n)<-[:TOLD_BY]-(:Record)-[:ABOUT]->(t:Client)
 OPTIONAL MATCH (n)-[:HAS_INVOLVEMENT]-(:Involvement)-[:CONCERNS]->(v:Client)
@@ -106,6 +109,7 @@ def parse(argv):
         s = sub.add_parser(name)
         s.add_argument("--staff", required=True, help="決める職員の ID（STF-…）")
         s.add_argument("--id", required=True)
+        s.add_argument("--code", help="開いている本人の仮名（C-……）。人（PER-…）を決めるときは必ず渡す。その本人への続柄だけを変える")
         if name == "reject":
             s.add_argument("--reason", help="差し戻しの理由を一行（任意。名前を書かない）")
     s = sub.add_parser("withdraw", help="取り消しの案（CHP-…）を、理由を書いて承認する")
@@ -268,6 +272,8 @@ def _list(d, code=None, resource_driver=None, open_resource=None):
         line = "%s  %s  %s  %s  本人 %s" % (node_id, r["label"], r["origin"], when(r["at"]), "・".join(codes) or "―")
         if r["label"] == "Person":
             line += "  続柄 %s" % ("、".join("%s・%s" % (_relation_name(x["kind"]), x["status"]) for x in r.get("relations") or []) or "無い")
+            if r["node"].get("status") == "Active":
+                line += "  続柄だけが未確定（人は承認済み）"
         for o in r.get("providerOrgs") or []:  # 他の機関の書面の記録：職員が選んだ提供元
             line += "  提供元 %s" % ("%s・%s" % (_place(places, o), places[o]["detail"]) if o in places else "名前を引けない（%s）" % o)
         if r.get("providerOrgs"):  # 原文の名前と、職員が打った呼び名（正典 v0.15）。項目の無い古い線は「記録なし」
@@ -356,6 +362,7 @@ def _withdraw_lines(world, target_id):
     out += ["  一緒に取り消すもの：%s %s" % (i["label"], i["id"]) for i in plan["items"][1:]]
     out += ["  一緒に外す続柄：Person %s（%s）" % (r["personId"], _relation_name(r["kind"])) for r in plan["relations"]]
     out += ["  終わりの日を決め直す：%s %s（今 %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い") for v in plan["validTo"]]
+    out += ["  " + x for x in ap.handover_back_lines(world, plan, (world or {}).get("today") or semantics.today(), names=False)]   # 交代の取り消し（人の ID で出す）
     out += ["  有効に戻る：%s %s" % (r["label"], r["id"]) for r in plan["restored"]]
     out += ["  失効に変わる：%s %s（今日から、失効として出る）" % (r["label"], r["id"]) for r in plan["expired"]]
     if plan["kept"]["facts"]:
@@ -416,6 +423,13 @@ def _change_lines(row, node, quotes):
     return out
 
 
+def _handover_lines(world, quotes):
+    """交代の案（正典 v0.18。台帳 G-183）：承認の窓と同じ行（ap.handover_lines）。名前は出さず、人の ID で出す。"""
+    if not world or not world.get("prev"):
+        return ["  対象：読めない（管理者が確かめる）"]
+    return ["  %s" % line for line in ap.handover_lines(world, ap.handover_plan(world), quotes, semantics.today(), names=False)]
+
+
 def _show(d, label, target_id, resource_driver=None, open_resource=None):
     with d.session(database="neo4j") as s:
         rows = s.execute_read(lambda tx: [r.data() for r in tx.run(
@@ -434,6 +448,7 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
         providers = _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource)
         change = s.execute_read(ap.change_target, target_id) if label == "ChangeProposal" else None
         world = s.execute_read(ap.withdraw_world, target_id) if change and change.get("kind") == "Withdraw" else None
+        handed = s.execute_read(ap.handover_world, target_id) if change and change.get("kind") == "Handover" else None
         withdrawn = (s.execute_read(lambda tx: [r.data() for r in tx.run(WITHDRAWN_FOR, id=target_id)])
                      if dict(rows[0]["node"]).get("status") == "Inactive" else [])  # 取り消したものだけ、取り消しの日・人・理由を読む
     node = dict(rows[0]["node"])
@@ -446,7 +461,8 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
     for line in orgs:
         print(line)
     if label == "ChangeProposal":
-        for line in _withdraw_lines(world, target_id) if node.get("kind") == "Withdraw" else _change_lines(change, node, quotes):
+        for line in (_withdraw_lines(world, target_id) if node.get("kind") == "Withdraw" else
+                     _handover_lines(handed, quotes) if node.get("kind") == "Handover" else _change_lines(change, node, quotes)):
             print(line)
     _print_quotes(quotes, target_id, providers)
     for line in twins:
@@ -477,18 +493,37 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
     if a.cmd == "withdraw":  # 取り消しの案の承認（理由つき）。取り消しの案でなければ、ゲートが止める
         out = ap.approve_withdraw(d, a.staff, target, rid, a.reason)
     else:
-        out = ap.approve(d, a.staff, target, rid) if a.cmd == "approve" else ap.reject(d, a.staff, target, rid, reason=a.reason)
+        more = {"client_code": a.code} if label == "Person" else {}  # 人：開いている本人への続柄だけを変える（台帳 G-180）
+        out = (ap.approve(d, a.staff, target, rid, **more) if a.cmd == "approve"
+               else ap.reject(d, a.staff, target, rid, reason=a.reason, **more))
     if not out["ok"]:
         print("止めた：" + "；".join(out["errors"]))
         return 1
-    if a.cmd in ("approve", "withdraw"):
+    only_relations = out.get("decided") == "relations"  # 続柄だけを変えた（有効な人の未確定の続柄など）。人を承認したと言わない
+    if only_relations and a.cmd == "approve":
+        print("承認した：%s %s の続柄 %d 本（人の状態は変えていない）" % (label, a.id, len(out.get("relations") or [])))
+    elif only_relations:
+        print("差し戻した：%s %s の続柄 %d 本（人の状態は変えていない。理由：%s）" % (
+            label, a.id, len(out.get("relations") or []), a.reason or "―（書いていない）"))
+    elif a.cmd in ("approve", "withdraw"):
         print("承認した：%s %s → Active" % (label, a.id))
         if out.get("selfApproval"):
             print("自己承認（自分で登録したもの）として記録した（selfApproval）")
     else:
         print("差し戻した：%s %s → Inactive（理由：%s）" % (label, a.id, a.reason or "―（書いていない）"))
+    if out.get("remaining"):
+        print("ほかの本人への未確定の続柄が %d 件残っている（その本人の仮名を --code に渡して、もう一度決める）" % out["remaining"])
     for c in out.get("changes") or []:  # 失効の案を承認したとき：対象に書いた終わりの日
         print("終わりの日を書いた：%s %s の終わりの日（validTo）を %s に（前は %s）" % (c["label"], c["id"], c["validTo"], c.get("before") or "無い"))
+    h = out.get("handover")
+    if h:  # 交代の案を承認したとき：前の人の終わりの日と、次の人の始まりの日（人は ID で）
+        print("交代を当てた：前の人 %s の続柄（順位 %s）の終わりの日を %s に%s" % (
+            h["previousPersonId"], h["rank"], h["until"],
+            "、次の人 %s の続柄を %s から有効に" % (h["successorPersonId"], h["since"]) if h.get("successorPersonId") else "（次の人はいない）"))
+        if h.get("personActivated"):
+            print("次の人（新しい人）と、この本人への続柄も有効にした")
+        for r in h.get("otherRanks") or []:
+            print("次の人は、順位 %s のキーパーソンでもある（その続柄は残っている）" % r)
     gone = out.get("withdrawn")
     if gone:  # 取り消しの案を承認したとき：外したもの・決め直した終わりの日・残したもの（ID だけ）
         for i in gone["items"]:
@@ -497,6 +532,12 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             print("続柄を外した：Person %s（%s）" % (r["personId"], _relation_name(r["kind"])))
         for v in gone["validTo"]:
             print("終わりの日を決め直した：%s %s（前は %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い"))
+        for h in gone.get("handovers") or []:   # 交代の取り消し（人の ID だけ）
+            print("前の人 %s の終わりの日を空に戻した" % h["previousPersonId"] if h["previousRestored"] else ap.GONE_FOR_GOOD)
+            if h.get("sameRank"):
+                print("同じ順位（%s）の有効なキーパーソンが %d 人になった" % (h["rank"], h["sameRank"]))
+            if h.get("successorPersonId"):
+                print("次の人 %s のキーパーソン（順位 %s）の続柄を外した（人と、ほかの続柄は残っている）" % (h["successorPersonId"], h["rank"]))
         for r in gone["restored"]:
             print("有効に戻った：%s %s" % (r["label"], r["id"]))
         for r in gone.get("expired") or []:
@@ -554,6 +595,14 @@ def main(argv=None, driver=None, resource_driver=None):
     if a.cmd != "list" and label_of(a.id) is None:
         print("止めた：%r は承認の対象の ID の形でない" % (a.id,))
         return 1
+    if a.cmd in ("approve", "reject"):
+        if a.code is not None and not is_display_code(a.code):
+            print("止めた：%r は本人の仮名（C-と 6 字）の形でない" % (a.code,))
+            return 1
+        if label_of(a.id) == "Person" and a.code is None:
+            print("止めた：人（PER-…）の承認・差し戻しには、開いている本人の仮名が要る（--code C-……）。その本人への続柄だけを変える。"
+                  "何も変えていない")
+            return 1
     if driver is not None:
         return _run(driver, a, resource_driver)
     from nest import connections, resource_target

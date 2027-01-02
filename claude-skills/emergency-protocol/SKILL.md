@@ -82,7 +82,7 @@ OPTIONAL MATCH (p:Person)-[rt:RELATED_TO]->(c)
 WITH c, today, p, rt,
      CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 'NotStarted'
           WHEN rt.until IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS rstate
-ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 WHEN 'PrimaryDoctor' THEN 2 ELSE 1 END, rt.rank
+ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 WHEN 'PrimaryDoctor' THEN 2 ELSE 1 END, CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 1 ELSE 0 END, rt.rank
 WITH c, today, collect(CASE WHEN p IS NULL THEN NULL ELSE {personId: p.personId, kind: rt.kind, rank: rt.rank,
        status: rt.status, state: rstate, since: rt.since, until: rt.until} END) AS people
 OPTIONAL MATCH (i:Involvement)-[:CONCERNS]->(c)
@@ -106,7 +106,7 @@ RETURN people, collect(CASE WHEN i IS NULL THEN NULL ELSE {kind: i.kind, guardia
 |---|---|
 | `Continuing` | そのまま出す |
 | `ContinuingUntil` | 「終了予定あり（日付）」と添える（続柄は `until`、関わりは `endDate`） |
-| `NotStarted` | 「開始前（日付）」と添える（続柄は `since`、関わりは `startDate`）。今は頼れないかもしれない |
+| `NotStarted` | 「開始前（日付）」と添える（続柄は `since`、関わりは `startDate`）。今は頼れないかもしれない。開始前の人は、同じ種類の中で、今の人の後ろに並ぶ（先の日付の交代では、次の人が前の人と同じ順位にいる。2027-01-02 河原さん。台帳 G-179） |
 | `UnknownEnd` | 「終わったかどうか未確認」と添える（関わりだけ） |
 
 `orgId` も `personId` も無い関わりは「機関未確定」と出す。`personId` がある関わりは、個人が担っている（個人の後見人など）。

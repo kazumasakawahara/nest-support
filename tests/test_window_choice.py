@@ -227,7 +227,7 @@ def test_the_tools_do_not_take_the_chosen_organization():
     assert list(inspect.signature(mcp_gate.choose_provider).parameters) == ["code", "choice_token"]
     assert list(inspect.signature(mcp_gate.link_organization).parameters) == ["code", "involvement_id", "choice_token"]
     tools = [n for n, f in inspect.getmembers(mcp_gate, inspect.isfunction) if f.__module__ == mcp_gate.__name__ and not n.startswith("_")]
-    assert sorted(tools) == ["choose_provider", "link_organization", "organization_candidates", "provider_alias", "reject_reason",
+    assert sorted(tools) == ["choose_person", "choose_provider", "link_organization", "organization_candidates", "provider_alias", "reject_reason",
                              "review_item", "staff_id", "submit_proposal", "withdraw_reason"], \
         "choice_result は作らない。足したのは provider_alias（E-2。台帳 G-154）と、review_item・reject_reason（L-エ。台帳 G-163）と、" \
         "withdraw_reason（取り消し。台帳 G-170）"

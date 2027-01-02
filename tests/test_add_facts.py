@@ -171,10 +171,16 @@ def test_a_wrong_enum_value_and_a_missing_required_field_are_stopped_as_before()
 
 
 @pytest.mark.parametrize("fields, word", [
-    ({"involvements": [{"evidenceRecordId": REC, "quote": PART, "kind": "Service"}]}, "evidenceRecordId"),
+    ({"involvements": [{"evidenceRecordId": REC, "quote": "架空後見センターが後見人", "orgName": "架空後見センター", "kind": "Guardianship",
+                        "guardianshipType": "VoluntaryGuardianshipContracted"}]}, "後から足せない"),
+    ({"involvements": [{"evidenceRecordId": REC, "quote": "架空後見センターと任意代理の契約", "orgName": "架空後見センター",
+                        "kind": "AgencyContract"}]}, "後から足せない"),
     ({"supportLog": {"evidenceRecordId": REC, "quote": PART, "date": "2027-01-01", "situation": "自宅で"}}, "evidenceRecordId"),
-    ({"newPeople": [{"ref": "mother", "relation": {"kind": "Parent", "quote": PART, "evidenceRecordId": REC}}]}, "evidenceRecordId")])
-def test_relations_involvements_and_the_support_log_cannot_point_at_a_held_record(fields, word):
+    ({"newPeople": [{"ref": "mother", "relation": {"kind": "Parent", "quote": "母から聞いた", "evidenceRecordId": REC,
+                                                   "certainty": "Hearsay"}}]}, "certainty")])
+def test_guardianship_the_support_log_and_a_relation_with_its_own_certainty_cannot_be_added_on_a_held_record(fields, word):
+    """続柄と関わりは、既にある記録を根拠に足せるようになった（台帳 G-182）。今も足せない形：後見・任意代理の関わり、面接記録、
+    確度を案に書いた続柄（確度は記録から写す）。"""
     errors = _errors(_p(ngActions=[NG], **fields))
     assert any(word in e for e in errors), errors
 

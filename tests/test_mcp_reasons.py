@@ -128,6 +128,19 @@ def test_a_malformed_staff_id_is_told_without_its_value(world, monkeypatch):
     stopped(mcp_gate.server, "choose_provider", CHOOSE, "職員の ID（STF-…）でなければならない")
 
 
+# ---- choose_person（既にいる人を選ぶ。2027-01-02 河原さん。台帳 G-182）：止まる場面。引数の形は choose_provider と同じ ----
+
+def test_choose_person_tells_that_the_staff_id_is_not_set(world, monkeypatch):
+    monkeypatch.delenv("NEST_GATE_STAFF_ID")
+    stopped(mcp_gate.server, "choose_person", CHOOSE, "NEST_GATE_STAFF_ID が設定されていない", "管理者が設定する")
+
+
+def test_choose_person_tells_that_the_db_is_not_marked_fictional(world):
+    world["personal"] = Db(fictional=False)
+    error, text = call(mcp_gate.server, "choose_person", CHOOSE)
+    assert error and text != CRASH % "choose_person" and text.startswith(CRASH % "choose_person" + ": "), text
+
+
 # ---- provider_alias（E-2。2026-12-31 河原さん。台帳 G-154）：止まる場面。どれも、文字を打つ窓を出す前に止まる ----
 
 ALIAS = {"code": CODE, "alias_token": "x" * 32}
@@ -180,7 +193,7 @@ def test_the_review_tools_do_not_need_the_resource_db_before_the_window(world, n
 @pytest.mark.parametrize("name, args", [
     ("submit_proposal", {"code": CODE, "original": "架空", "proposal": {"documentKind": "OwnCaseRecord"}}),
     ("organization_candidates", {"code": CODE, "involvement_id": INV, "org_name_in_document": "つばさ"}),
-    ("link_organization", LINK), ("choose_provider", CHOOSE), ("provider_alias", ALIAS),
+    ("link_organization", LINK), ("choose_provider", CHOOSE), ("provider_alias", ALIAS), ("choose_person", CHOOSE),
     ("review_item", REVIEW), ("reject_reason", REJECT), ("withdraw_reason", WITHDRAW)])
 def test_every_gate_tool_tells_that_the_personal_db_is_down_without_opening_it(world, name, args):
     world["down"] = {"personal"}
@@ -304,7 +317,7 @@ def test_an_unknown_exception_in_the_resource_side_is_not_told(world):
 # ---- 全部の道具に場面がある・入口がそろっている ----
 
 SCENES = {"nest-gate": {"submit_proposal", "organization_candidates", "link_organization", "choose_provider", "provider_alias",
-                        "review_item", "reject_reason", "withdraw_reason"},
+                        "review_item", "reject_reason", "withdraw_reason", "choose_person"},
           "nest-personal": {"read_personal_cypher", "read_quote", "personal_schema"},
           "nest-resource": {"read_resource_cypher", "resource_version"}}
 

@@ -121,10 +121,10 @@ RETURN p.personId AS personId, rt.kind AS kind, rt.rank AS rank, rt.certainty AS
        CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 'NotStarted'
             WHEN rt.until IS NOT NULL THEN 'ContinuingUntil' ELSE 'Continuing' END AS state,
        rt.since AS since, rt.until AS until, rt.evidenceRecordIds AS evidenceRecordIds
-ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 ELSE 1 END, rt.rank
+ORDER BY CASE rt.kind WHEN 'KeyPerson' THEN 0 ELSE 1 END, CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 1 ELSE 0 END, rt.rank
 ```
 
-「今日」は日本の日付（`Asia/Tokyo`）。終わった続柄（`until` が昨日以前）は出さない。`state` が `ContinuingUntil` なら「終了予定あり（`until` の日付）」、`NotStarted` なら「開始前（`since` の日付）」と添える。
+「今日」は日本の日付（`Asia/Tokyo`）。終わった続柄（`until` が昨日以前）は出さない。開始前の人は、同じ種類の中で、今の人の後ろに並ぶ（先の日付の交代では、次の人が前の人と同じ順位にいる。2027-01-02 河原さん。台帳 G-179）。`state` が `ContinuingUntil` なら「終了予定あり（`until` の日付）」、`NotStarted` なら「開始前（`since` の日付）」と添える。
 
 ### 6. 関わっている機関・後見
 
@@ -278,6 +278,8 @@ ORDER BY registeredAt
 ```
 
 `ChangeProposal`（`CHP-…`）は変更の案（失効の案 `Expire` と、取り消しの案 `Withdraw`）。`targetId` が対象の ID（失効の案は禁忌・推奨ケア。取り消しの案は禁忌・推奨ケア・記録・承認済みの失効の案）。承認されるまで、対象は今までどおり有効。
+
+**人と続柄は、この一覧に出ない。** 未確定の続柄は、本人ごとに照会 5（支える人）で、`status` が `Pending` の行を見る（`personId` が、承認の窓に渡す ID）。有効な人に後から足した未確定の続柄（既にいる人をキーパーソンにする案など）も、そこに出る。全体の件数は、data-quality-agent の照会 12。
 
 承認は職員がゲートの承認の操作で一つずつ行う（正典 §7）。このスキルからは承認しない。
 

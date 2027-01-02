@@ -167,6 +167,8 @@ RECORD_OWN = {"kind", "text", "quote", "certainty", "informantKind", "aboutDate"
 DATES = (("aboutDate", "出来事の日"), ("heardOn", "聞いた日"), ("receivedOn", "書面を受けた日"))
 NO_RESOURCE = "資源の DB を読めなかった。窓は出していない。何も書いていない。管理者が確かめる"
 NO_NAME = "機関の名前を引けないものがある（%d 件）。窓は出していない。何も書いていない。管理者が資源の DB を確かめる"
+PERSON_NODE = "MATCH (p:Person {personId: $id}) RETURN p AS node"
+RELATIONS_HEAD = "続柄（人は承認済み）"   # 有効な人の未確定の続柄を確かめる窓の頭の行（2027-01-02 河原さん。台帳 G-180）
 TOLD_OTHER = """MATCH (t:Record)-[:TOLD_BY]->(:Person {personId: $id})
 WHERE t.status IN ['Pending', 'Active'] AND NOT t.recordId IN $skip
 RETURN count(DISTINCT t) AS n"""
@@ -247,7 +249,8 @@ def _name(node):
 
 def _relation(r):
     from nest import semantics
-    return "本人 %s の%s" % (r["code"], semantics.enum_names()["clientRelationKind"].get(r["kind"], r["kind"]))
+    rank = "・順位 %s" % r["rank"] if r.get("rank") is not None else ""   # キーパーソンの順位（台帳 G-180）
+    return "本人 %s の%s%s" % (r["code"], semantics.enum_names()["clientRelationKind"].get(r["kind"], r["kind"]), rank)
 
 
 def _as_record(raw):
@@ -284,9 +287,60 @@ def _compose_change(raw, places):
     return "\n".join(out)
 
 
+# ---- 交代の案の窓（正典 v0.18。SEM-HND-01。2027-01-02 河原さん。台帳 G-183） ----
+def _is_handover(raw):
+    return raw["label"] == "ChangeProposal" and raw["node"].get("kind") == "Handover"
+
+
+def _handover_plan(raw):
+    return ap.handover_plan(raw.get("handover") or {})
+
+
+def _handover_head(raw):
+    """交代の案の頭の行：「交代の案（キーパーソン・順位 1）」。次の人のいない案は「終わりの案」。"""
+    from nest import semantics
+    plan = _handover_plan(raw)
+    kind = semantics.enum_names()["clientRelationKind"].get(plan.get("kind"), "続柄")
+    rank = "・順位 %s" % plan["rank"] if plan.get("rank") is not None else ""
+    return "%sの案（%s%s）" % ("交代" if plan.get("next") or not plan.get("until") else "終わり", kind, rank)
+
+
+def _compose_handover(raw, places):
+    """交代の案：頭の行 → 前の人と今の続柄 → 終わりの日 → 次の人と今の続柄 → 始まりの日 → 今日の緊急時に出る人 → 根拠の記録（引用を全部）。
+    人の ID は出さない。名前が出るのは、この窓だけ。"""
+    import datetime
+    from nest import semantics
+    today = datetime.date.fromisoformat(raw["today"]) if raw.get("today") else semantics.today()
+    out = [_handover_head(raw)]
+    out += ap.handover_lines(raw.get("handover") or {}, _handover_plan(raw), raw.get("evidence") or [], today)
+    if not raw.get("evidence"):
+        out.append("根拠の記録：無い")
+    for e in raw.get("evidence") or []:
+        out.append("根拠の記録 %s%s" % (e["recordId"], _state(e)))
+        out += _record_lines(e, places)
+    return "\n".join(out)
+
+
+def _recap_handover(raw):
+    world, plan = raw.get("handover") or {}, _handover_plan(raw)
+    prev = ap.person_name(world.get("prevNode"))
+    if plan.get("next"):
+        return "確かめているもの：%s　%sから、%sへ　%s から" % (_handover_head(raw), prev, ap.person_name(world.get("nextNode")), plan.get("since"))
+    return "確かめているもの：%s　%s　%s まで" % (_handover_head(raw), prev, plan.get("until") or "読めない")
+
+
 # ---- 取り消しの案の窓（正典 v0.17。SEM-WDR-01。2027-01-01 河原さん。台帳 G-170。計画の 3 と 6 の (オ)） ----
 WITHDRAW_NOTE = ("  取り消しは、そもそも事実でなかったものに使う（取り違え・別人の書面・読み違い）。\n"
                  "  前は事実で、今は当てはまらなくなったものは、失効で扱う。")
+
+
+def _back_lines(world, plan):
+    """交代の取り消しの行（前の人が戻るか・次の人の線・今日の緊急時に出る人）。名前が出るのは、この窓だけ。"""
+    import datetime
+    from nest import semantics
+    today = world.get("today")
+    day = datetime.date.fromisoformat(today) if isinstance(today, str) else today or semantics.today()
+    return ap.handover_back_lines(world, plan, day)
 
 
 def _is_withdraw(raw):
@@ -363,15 +417,17 @@ def _stop_line(stop):
     if kind == "missing":
         return "取り消す対象が見つからない。管理者が確かめる"
     if kind == "notMine":
-        return "取り消す対象は、この本人の%sでない" % name
+        return "取り消す対象は、この本人の%sでない" % (ap.gv.withdraw_not_mine(stop.get("label")) if stop.get("label") in ap.gv.WITHDRAW_TARGETS else name)
     if kind == "notActive":
         return "取り消す対象は、有効でない（%s）。取り消せるのは、有効なものだけ" % STATE_WORDS.get(stop.get("status"), "状態を読めない")
     if kind == "notExpire":
-        return "取り消す対象は、失効の案でない。取り消せる変更の案は、承認済みの失効の案だけ"
+        return "取り消す対象は、失効の案でも交代の案でもない。取り消せる変更の案は、承認済みの失効の案と交代の案だけ"
     if kind == "subjectNotActive":
         return "失効の案の対象（禁忌・推奨ケア）が有効でない。この失効の案は取り消せない"
     if kind == "dayMismatch":
         return "%sの終わりの日が、承認済みの失効の案から決まる日と合わない。管理者が確かめる" % name
+    if kind == "laterHandover":   # 後の案の ID は出す（どれから取り消すかを、職員が読むため。2027-01-02 河原さん。台帳 G-184）
+        return "同じ順位に、後から承認された交代・終わりの案がある（%s）。新しいものから順に取り消す" % "・".join(stop.get("ids") or [])
     return "この案は承認できない。管理者が確かめる"
 
 
@@ -406,6 +462,10 @@ def _compose_withdraw(raw, places):
     if label == "Record":
         out = ["取り消しの案（記録）"]
         out += _record_lines(evidence[0], places) if evidence else ["  引用：「%s」" % (node.get("quote") or "")]
+    elif label == "ChangeProposal" and target.get("kind") == "Handover":
+        out = ["取り消しの案（承認済みの交代の案）"]
+        if not plan["errors"]:
+            out += ["  " + x for x in _back_lines(world, plan)]
     elif label == "ChangeProposal":
         subject = target.get("subject") or {}
         out = ["取り消しの案（承認済みの失効の案）", "  %s" % _fact_line(subject.get("label"), subject.get("node"))]
@@ -429,7 +489,11 @@ def _compose_withdraw(raw, places):
         for item in [i for i in plan["items"][1:] if i["label"] != "Review"]:
             n += 1
             d = by_id.get(item["id"]) or {}
-            if item["label"] == "ChangeProposal":
+            if item["label"] == "ChangeProposal" and d.get("kind") == "Handover":   # 承認済みの交代の案（前の人が戻る）
+                one = [h for h in plan["handovers"] if h["id"] == item["id"]]
+                lines.append("  %d 交代の案（キーパーソン・順位 %s）" % (n, one[0]["rank"] if one else "?"))
+                lines += ["    " + x for x in _back_lines(world, dict(plan, handovers=one))]
+            elif item["label"] == "ChangeProposal":
                 subject = d.get("subject") or {}
                 lines.append("  %d 失効の案　%s" % (n, _fact_line(subject.get("label"), subject.get("node"))))
                 lines += ["    対象ごと取り消す（終わりの日は決め直さない）"] if subject.get("id") in facts_out or subject.get("status") != "Active" \
@@ -457,16 +521,17 @@ def _compose_withdraw(raw, places):
             kept.append("  同じ書面から入った、ほかの有効・未確定の記録：%d 件。別人の書面なら、残りも一件ずつ取り消す（未確定は差し戻す）" % siblings)
         done = "承認すると：上の記録%sは、どの表示にも出なくなる。数だけ出る。" % ("と %d 件" % n if n else "")
     else:
-        what = "失効の案" if label == "ChangeProposal" else name
+        handed = label == "ChangeProposal" and target.get("kind") == "Handover"
+        what = "交代の案" if handed else "失効の案" if label == "ChangeProposal" else name
         for e in evidence:
-            out.append("%sの根拠の記録 %s%s" % ("失効の案" if label == "ChangeProposal" else "この" + name, e["recordId"], _state(e)))
+            out.append("%sの根拠の記録 %s%s" % (what if label == "ChangeProposal" else "この" + name, e["recordId"], _state(e)))
             out += _record_lines(e, places)
         staying = len([e for e in evidence if e.get("status") == "Active"])
         if label in ("NgAction", "CarePreference") and staying:  # 2027-01-01 河原さん。台帳 G-171
             kept.append("  根拠の記録：%d 件（有効のまま残る）。記録そのものが取り違えなら、記録のほうを取り消す" % staying)
         if plan["kept"]["pendingChanges"]:
             kept.append("  この%sの未確定の失効の案：%d 件（未確定のまま残る。取り消しの後、差し戻す）" % (name, len(plan["kept"]["pendingChanges"])))
-        done = "承認すると：この失効の案は、無かったことになる。" if label == "ChangeProposal" \
+        done = "承認すると：この交代の案は、無かったことになる。" if handed else "承認すると：この失効の案は、無かったことになる。" if label == "ChangeProposal" \
             else "承認すると：この%sは、どの表示にも出なくなる。「取り消した%sが 1 件」と数だけ出る。" % (what, what)
     if kept:
         out += ["残すもの"] + kept
@@ -483,6 +548,10 @@ def _recap_withdraw(raw):
     if label == "Record":
         n = max(len(plan["items"]) - 1, 0) + len(plan["relations"])
         text = "確かめているもの：取り消しの案（記録）　「%s」%s" % (_short(node.get("quote") or ""), "　一緒に取り消すもの %d 件" % n if n else "")
+    elif label == "ChangeProposal" and target.get("kind") == "Handover":
+        h = (world.get("handovers") or {}).get(target.get("id")) or {}
+        text = "確かめているもの：取り消しの案（承認済みの交代の案）　%s%s" % (
+            ap.person_name(h.get("prevNode")), "から、%sへ" % ap.person_name(h.get("nextNode")) if h.get("next") else "（終わりだけ）")
     elif label == "ChangeProposal":
         subject = target.get("subject") or {}
         main = SHAPES.get(subject.get("label"), (None, None))[1]
@@ -535,9 +604,11 @@ def compose(raw, places):
     label, node = raw["label"], raw["node"]
     if _is_withdraw(raw):
         return _compose_withdraw(raw, places)
+    if _is_handover(raw):
+        return _compose_handover(raw, places)
     if label == "ChangeProposal":
         return _compose_change(raw, places)
-    out = [_head(label, node)]
+    out = [_person_head(raw) if label == "Person" else _head(label, node)]
     if label == "Record":
         e = _as_record(raw)
         if node.get("text") and node.get("text") != node.get("quote"):
@@ -565,6 +636,7 @@ def compose(raw, places):
             for e in r.get("evidence") or []:
                 out.append("続柄の根拠の記録 %s%s" % (e["recordId"], _state(e)))
                 out += _record_lines(e, places)
+        out += _scope_lines(raw)
         out.append("この人が話した、ほかの記録：%d 件（ここには出さない。それぞれ別に確かめる）" % raw.get("toldOther", 0))
         return "\n".join(out)
     main = SHAPES.get(label, (None, None))[1]
@@ -584,6 +656,24 @@ def compose(raw, places):
     return "\n".join(out)
 
 
+def _person_head(raw):
+    scope = raw.get("scope") or {}
+    return RELATIONS_HEAD if scope.get("status") == "Active" else _head("Person", raw["node"])
+
+
+def _scope_lines(raw):
+    """人の窓の、何が変わるかの行（2027-01-02 河原さん。台帳 G-180）。ほかの本人のことは、件数だけ。"""
+    scope = raw.get("scope") or {}
+    out = []
+    if scope.get("status") == "Active":
+        out.append("承認・差し戻しで変わるのは、未確定の続柄（%d 本）だけ。人の状態は変えない" % scope.get("here", 0))
+    if scope.get("elsewhere"):
+        out.append("ほかの本人への未確定の続柄：%d 件（ここでは変えない。その本人を開いて確かめる）" % scope["elsewhere"])
+        if scope.get("status") == "Pending":
+            out.append("差し戻すと、この本人への続柄だけを差し戻す（人は未確定のまま残る）")
+    return out
+
+
 def _short(text):
     text = " ".join(str(text).split())
     return text if len(text) <= RECAP_CHARS else text[:RECAP_CHARS] + "…"
@@ -594,15 +684,19 @@ def recap(raw):
     label, node = raw["label"], raw["node"]
     if _is_withdraw(raw):
         return _recap_withdraw(raw)
+    if _is_handover(raw):
+        return _recap_handover(raw)
     if label == "ChangeProposal":
         found = ap.gv.payload_of(node.get("payload"))
         main = ap.change_subject((raw.get("change") or {}).get("label"), (raw.get("change") or {}).get("node"))[2]
         return "確かめているもの：%s　%s　終わりの日 %s" % (_change_head(raw), _short(main or ""), found["validTo"] if found else "読めない")
-    head = "確かめているもの：%s" % _head(label, node)
+    head = "確かめているもの：%s" % (_person_head(raw) if label == "Person" else _head(label, node))
     if label == "Record":
         return "%s　「%s」" % (head, _short(node.get("quote") or ""))
     if label == "Person":
         relations = raw.get("relations") or []
+        if (raw.get("scope") or {}).get("status") == "Active":   # 続柄だけを確かめる窓：未確定の続柄を先に
+            relations = [r for r in relations if r.get("status") == "Pending"] or relations
         return "%s　%s%s" % (head, _name(node), "／%s" % _relation(relations[0]) if relations else "")
     main = SHAPES.get(label, (None, None))[1]
     return "%s　%s" % (head, _short(node[main])) if main and node.get(main) not in (None, "") else head
@@ -617,6 +711,9 @@ def _found(raw, body):
     if _is_withdraw(raw):  # 窓が見た、外すものの指紋。書く直前に、ゲートが同じかを確かめる。止まる理由があれば、承認のボタンを出さない
         plan = ap.withdraw_plan(raw.get("withdraw") or {})
         found.update(expect={"withdraw": ap.withdraw_mark(plan)}, withdraw=True, blocked=bool(plan["errors"]))
+    elif _is_handover(raw):  # 窓が見た、前の人・次の人の続柄の印。書く直前に、ゲートが同じかを確かめる。止まる理由があれば、承認のボタンを出さない
+        plan = _handover_plan(raw)
+        found.update(expect={"handover": plan["mark"]}, blocked=bool(plan["errors"]))
     elif raw["label"] == "ChangeProposal":  # 窓が見た、対象の今の終わりの日。書く直前に、ゲートが同じかを確かめる
         found["expect"] = {"validTo": (raw.get("change") or {}).get("validTo")}
     return found
@@ -651,15 +748,31 @@ def _read(driver, code, label, target_id):
     with driver.session(database="neo4j") as s:
         rows = s.execute_read(lambda tx: [r.data() for r in tx.run(term.PENDING, labels=sorted(ap.DECIDABLE))])
         mine = [r for r in rows if r["label"] == label and r["node"].get(key) == target_id]
+        scope = s.execute_read(ap.person_scope, target_id, code) if label == "Person" else None
+        if not mine and scope and scope["status"] == "Active" and scope["here"]:
+            # 有効な人に足した、この本人への未確定の続柄（2027-01-02 河原さん。台帳 G-180）。人は未確定の一覧に出ない
+            found = s.execute_read(lambda tx: [r.data() for r in tx.run(PERSON_NODE, id=target_id)])
+            mine = [{"node": found[0]["node"], "codes": [code]}] if found else []
+        if scope and scope["status"] == "Active" and not scope["here"]:   # 有効な人で、この本人への未確定の続柄が無い
+            mine = []
         if not mine:
             return {"errors": ["%s %s は未確定でない（承認済み・差し戻し済み・無い）。何も書いていない" % (label, target_id)]}
         if code not in mine[0]["codes"]:
             return {"errors": ["%s %s は、本人 %s の未確定に無い。何も書いていない" % (label, target_id, code)]}
         raw = {"code": code, "label": label, "id": target_id, "node": {k: _plain(v) for k, v in dict(mine[0]["node"]).items()},
                "evidence": [], "record": None, "relations": [], "toldOther": 0, "orgs": [], "twins": [], "others": 0,
-               "state": s.execute_read(ap.evidence_state, label, key, target_id)}
+               "state": s.execute_read(ap.evidence_state, label, key, target_id, *([code] if label == "Person" else []))}
         if label == "Person":
-            relations = s.execute_read(ap.relations, target_id)
+            held = s.execute_read(ap.handover_hold, target_id, code)
+            if held:   # 交代の一組に入っている未確定の続柄：人の窓は出さない（台帳 G-183）
+                return {"errors": [held + "。窓は出していない"]}
+            if scope:   # 何が変わるか（人と続柄か、続柄だけか）と、ほかの本人への未確定の続柄の件数
+                stop = ap.person_mode(scope, "Approve")[0]
+                if stop == ap.NOT_HERE:   # 続柄が、ほかの本人へのものだけ：窓を出さない（台帳 G-181）
+                    return {"errors": [stop % target_id]}
+                raw["scope"] = {"mode": ap.person_mode(scope, "Approve")[1], "here": scope["here"], "elsewhere": scope["elsewhere"],
+                                "status": scope["status"]}
+            relations = s.execute_read(ap.relations, target_id, code)
             raw["relations"] = [dict(r, evidence=[_with_providers(s, e) for e in r.get("evidence") or []]) for r in relations]
             skip = sorted({e["recordId"] for r in relations for e in r.get("evidence") or []})
             told = s.execute_read(lambda tx: [r["n"] for r in tx.run(TOLD_OTHER, id=target_id, skip=skip)])
@@ -676,6 +789,15 @@ def _read(driver, code, label, target_id):
             if target["label"] == "Record":
                 found = [q for q in found if q["recordId"] == target["id"]]
             raw["evidence"] = [_with_providers(s, q) for q in found]
+            return raw
+        if _is_handover(raw):  # 交代の案：前の人・次の人の今の様子と、日本の日付の「今日」を読む
+            from nest import semantics
+            world = s.execute_read(ap.handover_world, target_id)
+            if not world or not world.get("prev") or not world.get("client"):
+                return {"errors": ["ChangeProposal %s の対象を読めない。窓は出していない。何も書いていない。管理者が確かめる" % target_id]}
+            raw["handover"] = world
+            raw["today"] = semantics.today().isoformat()
+            raw["evidence"] = [_with_providers(s, q) for q in quotes]
             return raw
         if label == "ChangeProposal":  # 失効の案：対象の今の様子と、日本の日付の「今日」も読む
             from nest import semantics
@@ -812,18 +934,31 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
     if now.get("errors") or mark_of(now) != mark:
         return dict(base, errors=[CHANGED], restart=True)
     saw = {"expect": found["expect"]} if "expect" in found else {}  # 失効の案：窓が見た終わりの日を渡す
+    if label == "Person":   # 人：開いている本人を必ず渡す（その本人への続柄だけを変える。2027-01-02 河原さん。台帳 G-180）
+        saw["client_code"] = code
     done = _within(lambda: ap.approve(driver, staff, base["target"], "req-window-" + uuid.uuid4().hex, **saw))
     if done is None:
         return dict(base, errors=[UNKNOWN], unknown=True)
     if not done["ok"]:
         return dict(base, errors=done["errors"])
     out = dict(base, ok=True, decision="approved", selfApproval=bool(done.get("selfApproval")),
-               relations=len(done.get("relations") or []))
+               relations=len(done.get("relations") or []), **_decided(label, done))
     if done.get("changes"):  # 失効の案を当てた対象（ラベルと ID だけ。日付・事実の文は返さない）
         out["applied"] = [{"label": c["label"], "id": c["id"]} for c in done["changes"]]
+    if done.get("handover"):  # 交代を当てた（人の ID と、次の人に残る順位だけ。名前・日付は返さない）
+        h = done["handover"]
+        out["handover"] = {"previousPersonId": h["previousPersonId"], "successorPersonId": h.get("successorPersonId"),
+                           "personActivated": bool(h.get("personActivated")), "otherRanks": list(h.get("otherRanks") or [])}
     if found.get("older"):  # 危険度の違う古い禁忌（ラベル・ID・状態・危険度の向き）
         out["older"] = found["older"]
     return out
+
+
+def _decided(label, done):
+    """人を対象にしたときの、変えた種類（person・relations）と、ほかの本人への未確定の続柄の件数。ほかの本人の仮名・ID は入れない。"""
+    if label != "Person" or "decided" not in done:
+        return {}
+    return {"decided": done["decided"], "remaining": int(done.get("remaining") or 0)}
 
 
 def _with_note(text, evidence):
@@ -883,13 +1018,14 @@ def reason(driver, staff, code, token, open_resource=None):
     if now.get("errors") or mark_of(now) != mark:
         return dict(base, errors=[CHANGED], restart=True)
     kept = out["text"].strip()
-    done = _within(lambda: ap.reject(driver, staff, base["target"], "req-window-" + uuid.uuid4().hex, reason=kept))
+    more = {"client_code": code} if label == "Person" else {}
+    done = _within(lambda: ap.reject(driver, staff, base["target"], "req-window-" + uuid.uuid4().hex, reason=kept, **more))
     if done is None:
         return dict(base, errors=[UNKNOWN], unknown=True)
     if not done["ok"]:
         return dict(base, errors=["差し戻しをゲートが止めた。何も書いていない。管理者が確かめる"])
     return dict(base, ok=True, decision="rejected", dependents=done.get("dependents") or [],
-                relations=len(done.get("relations") or []))
+                relations=len(done.get("relations") or []), **_decided(label, done))
 
 
 def withdraw(driver, staff, code, token, open_resource=None):
@@ -937,6 +1073,7 @@ def withdraw(driver, staff, code, token, open_resource=None):
                 withdrawn=[{"label": i["label"], "id": i["id"]} for i in found.get("items") or []],
                 relations=[{"label": "Person", "id": r["personId"]} for r in found.get("relations") or []],
                 restored=[{"label": r["label"], "id": r["id"]} for r in found.get("restored") or []],
+                handovers=list(found.get("handovers") or []),
                 expired=[{"label": r["label"], "id": r["id"]} for r in found.get("expired") or []],
                 kept={"facts": (found.get("kept") or {}).get("facts", 0), "pending": (found.get("kept") or {}).get("pending") or [],
                       "pendingChanges": (found.get("kept") or {}).get("pendingChanges") or [],
