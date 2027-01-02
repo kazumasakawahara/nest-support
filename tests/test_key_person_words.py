@@ -47,14 +47,14 @@ def test_the_handover_rule_no_longer_says_a_key_person_cannot_be_written():
     s = _section("### SEM-HND-01")
     assert "キーパーソンを案に書けないこと（SEM-REC-06）も、それまで変わらない" not in s
     assert "新しい人をキーパーソンにする案は受け付ける（SEM-REC-06。台帳 G-180）" in s
-    assert "交代の案（`Handover`）は、まだ受け付けない" in s
+    assert "交代の案（`Handover`）は、まだ受け付けない" not in s, "交代の案は、台帳 G-183 で受けるようになった"
 
 
 def test_the_skill_says_how_to_write_a_key_person():
     (rule,) = [l for l in SKILL.splitlines() if l.startswith("13. **続柄**")]
     for words in ("SEM-REC-06", "`KeyPerson`", "`Helper`", "`OtherSupporter`", "キーパーソン：〈呼び方〉（順位 n）", '"rank"',
                   "順位が書かれていなければ、職員に尋ね", "自分で番号を決めない", "補足メモの一行があるときだけ", "原文にキーパーソンだと書いてあっても",
-                  "自分で補足メモを足さない", "語ちょうど一つ", "同じ語", "一つだけ読める引用", "他の機関の書面", "一覧", "既にいる人", "まだ出せない"):
+                  "自分で補足メモを足さない", "語ちょうど一つ", "同じ語", "一つだけ読める引用", "他の機関の書面", "一覧", "既にいる人", "`relations`"):
         assert words in rule, words
     assert "原文の事実があるとき、または" not in rule
     assert "`KeyPerson`・`Helper`・`OtherSupporter` は書かない" not in rule

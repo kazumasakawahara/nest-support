@@ -422,6 +422,13 @@ def _change_lines(row, node, quotes):
     return out
 
 
+def _handover_lines(world, quotes):
+    """交代の案（正典 v0.18。台帳 G-183）：承認の窓と同じ行（ap.handover_lines）。名前は出さず、人の ID で出す。"""
+    if not world or not world.get("prev"):
+        return ["  対象：読めない（管理者が確かめる）"]
+    return ["  %s" % line for line in ap.handover_lines(world, ap.handover_plan(world), quotes, semantics.today(), names=False)]
+
+
 def _show(d, label, target_id, resource_driver=None, open_resource=None):
     with d.session(database="neo4j") as s:
         rows = s.execute_read(lambda tx: [r.data() for r in tx.run(
@@ -440,6 +447,7 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
         providers = _evidence_provider_lines(s, quotes, target_id, resource_driver, open_resource)
         change = s.execute_read(ap.change_target, target_id) if label == "ChangeProposal" else None
         world = s.execute_read(ap.withdraw_world, target_id) if change and change.get("kind") == "Withdraw" else None
+        handed = s.execute_read(ap.handover_world, target_id) if change and change.get("kind") == "Handover" else None
         withdrawn = (s.execute_read(lambda tx: [r.data() for r in tx.run(WITHDRAWN_FOR, id=target_id)])
                      if dict(rows[0]["node"]).get("status") == "Inactive" else [])  # 取り消したものだけ、取り消しの日・人・理由を読む
     node = dict(rows[0]["node"])
@@ -452,7 +460,8 @@ def _show(d, label, target_id, resource_driver=None, open_resource=None):
     for line in orgs:
         print(line)
     if label == "ChangeProposal":
-        for line in _withdraw_lines(world, target_id) if node.get("kind") == "Withdraw" else _change_lines(change, node, quotes):
+        for line in (_withdraw_lines(world, target_id) if node.get("kind") == "Withdraw" else
+                     _handover_lines(handed, quotes) if node.get("kind") == "Handover" else _change_lines(change, node, quotes)):
             print(line)
     _print_quotes(quotes, target_id, providers)
     for line in twins:
@@ -505,6 +514,15 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
         print("ほかの本人への未確定の続柄が %d 件残っている（その本人の仮名を --code に渡して、もう一度決める）" % out["remaining"])
     for c in out.get("changes") or []:  # 失効の案を承認したとき：対象に書いた終わりの日
         print("終わりの日を書いた：%s %s の終わりの日（validTo）を %s に（前は %s）" % (c["label"], c["id"], c["validTo"], c.get("before") or "無い"))
+    h = out.get("handover")
+    if h:  # 交代の案を承認したとき：前の人の終わりの日と、次の人の始まりの日（人は ID で）
+        print("交代を当てた：前の人 %s の続柄（順位 %s）の終わりの日を %s に%s" % (
+            h["previousPersonId"], h["rank"], h["until"],
+            "、次の人 %s の続柄を %s から有効に" % (h["successorPersonId"], h["since"]) if h.get("successorPersonId") else "（次の人はいない）"))
+        if h.get("personActivated"):
+            print("次の人（新しい人）と、この本人への続柄も有効にした")
+        for r in h.get("otherRanks") or []:
+            print("次の人は、順位 %s のキーパーソンでもある（その続柄は残っている）" % r)
     gone = out.get("withdrawn")
     if gone:  # 取り消しの案を承認したとき：外したもの・決め直した終わりの日・残したもの（ID だけ）
         for i in gone["items"]:

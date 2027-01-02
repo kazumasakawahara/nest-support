@@ -83,6 +83,7 @@ import calendar
 import copy
 import datetime as dt
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -102,7 +103,21 @@ CHANGE_TARGET_BY_PREFIX = {"NGA": "NgAction", "CPF": "CarePreference"}
 # 取り消しの案（正典 v0.17。台帳 G-170。SEM-WDR-01）。入れてよい欄は kind と targetId だけ。理由は案に書かせない
 WITHDRAW_KEYS = {"kind", "targetId"}
 WITHDRAW_TARGET_BY_PREFIX = {"NGA": "NgAction", "CPF": "CarePreference", "REC": "Record", "CHP": "ChangeProposal"}
-CHANGE_KINDS = ("Expire", "Withdraw")
+CHANGE_KINDS = ("Expire", "Withdraw", "Handover")
+# 交代の案（正典 v0.18。2027-01-02 河原さん 10:47。台帳 G-183。SEMANTICS SEM-HND-01）。案に書けるのは、職員が原文に足した補足メモの
+# 決まった一行だけ。前の人は、受付が順位で読む（案に人の ID・名前を書かない）。次の人は、新しい人（successor に名札）か、職員が窓で選ぶ
+HANDOVER_KEYS = {"kind", "quote", "successor"}
+HANDOVER_ALONG = {"documentKind", "clientId", "facts", "newPeople", "changes"}
+HANDOVER_FORM = "キーパーソンの交代：〈前の人〉から〈次の人〉へ（順位 n、YYYY年M月D日から）"
+END_FORM = "キーパーソンの終わり：〈前の人〉（順位 n、YYYY年M月D日まで）"
+HANDOVER_HEADS = ("キーパーソンの交代", "キーパーソンの終わり")
+_SEP = r"[、,，。.．・]"
+HANDOVER_LINE = re.compile(r"^キーパーソンの交代[：:](?P<prev>[^（）()]+?)から(?P<next>[^（）()]+?)へ[（(]順位(?P<rank>[0-9０-９]+)"
+                           + _SEP + r"(?P<day>[^（）()]+?)から[）)]$")
+END_LINE = re.compile(r"^キーパーソンの終わり[：:](?P<prev>[^（）()]+?)[（(]順位(?P<rank>[0-9０-９]+)" + _SEP + r"(?P<day>[^（）()]+?)まで[）)]$")
+HANDOVER_DAY = re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日$")
+HANDOVER_ERA_DAY = re.compile(r"^(令和|平成|昭和)(元|\d{1,2})年(\d{1,2})月(\d{1,2})日$")
+NO_PREVIOUS = "前の人（その順位の今のキーパーソン）を、受付が読めていない（受付が DB を読んでから渡す）"
 # 面接記録の欄（確認点 L-0。正典 v0.13）。effectiveness は案に書かせない（決めごと 5）
 SUPPORT_LOG_KEYS = {"quote", "date", "contactKind", "situation", "action", "nextAction", "note"}
 SUPPORT_LOG_TEXTS = ("situation", "action", "nextAction", "note")
@@ -346,6 +361,7 @@ def doubtful_words(quote, words=None):
     return sorted({w for w, _, rest in _relation_spans(quote) if (words is None or w in words) and AFTER_WORD.match(rest)})
 
 
+
 def _relation_spans(quote):
     """[(語, 値, その語のすぐ後ろの文字), …]"""
     text = _norm(quote)
@@ -379,6 +395,39 @@ def memo_of(quote):
     """補足メモの決まった一行（キーパーソン：〈呼び方〉（順位 n））なら (呼び方, 順位の数字 | None)、違えば None。空白は除いて読む。"""
     found = MEMO_LINE.match(_norm(quote)) if isinstance(quote, str) else None
     return (found.group("who"), int(found.group("rank").translate(WIDE)) if found.group("rank") else None) if found else None
+
+
+def handover_of(quote):
+    """補足メモの交代の一行なら {"form": Handover か End, "prev", "next"（終わりだけなら None）, "rank", "day"（YYYY-MM-DD。年・月・日が
+    そろっていない・実在しない日なら None）, "until"（前の人の終わりの日）, "since"（次の人の始まりの日）}、違えば None。
+    空白は除き、全角の数字も読む。交代は「その日から次の人」なので、前の人の終わりの日は、その前の日。"""
+    text = _norm(quote) if isinstance(quote, str) else ""
+    found, form = HANDOVER_LINE.match(text), "Handover"
+    if not found:
+        found, form = END_LINE.match(text), "End"
+    if not found:
+        return None
+    written, day = found.group("day").translate(WIDE), None
+    plain, era = HANDOVER_DAY.match(written), HANDOVER_ERA_DAY.match(written)
+    try:
+        if plain:
+            day = dt.date(*(int(x) for x in plain.groups()))
+        elif era:
+            day = _era_day(era.group(1), 1 if era.group(2) == "元" else int(era.group(2)), int(era.group(3)), int(era.group(4)))
+    except ValueError:
+        day = None
+    out = {"form": form, "prev": found.group("prev"), "next": found.group("next") if form == "Handover" else None,
+           "rank": int(found.group("rank").translate(WIDE)), "day": day.isoformat() if day else None, "until": None, "since": None}
+    if day:
+        out["until"] = (day - dt.timedelta(days=1)).isoformat() if form == "Handover" else day.isoformat()
+        out["since"] = day.isoformat() if form == "Handover" else None
+    return out
+
+
+def is_handover(p):
+    """交代の案か（changes に Handover が一つでもある）"""
+    changes = p.get("changes") if isinstance(p, dict) else None
+    return isinstance(changes, list) and any(isinstance(c, dict) and c.get("kind") == "Handover" for c in changes)
 
 
 def _same_words(word):
@@ -443,6 +492,11 @@ def _key_person_problem(p, rel, others, facts_by_quote, original, person):
         return problem
     if not others:
         return "キーパーソンにする新しい人には、続柄（姉・母など）も一緒に書く（relation を二つの一覧にする。その人がだれかを照らすため）"
+    return _name_problem(p, who, others, person)
+
+
+def _name_problem(p, who, others, person):
+    """補足メモの呼び方（who）と、新しい人の続柄の引用（others[0]）が、同じ人を指すと読めない理由（読めれば None）"""
     same = _same_words(who)
     words = {w for w, _ in relation_words_in(others[0].get("quote"))}
     if not words & same:
@@ -1090,11 +1144,103 @@ def _check_support_log(p, original, errors):
         errors.append("supportLog: 原文に無い数字 %s がある（補わない）" % "・".join(extra))
 
 
+def _check_handover(p, original, errors, warnings, person_id, previous):
+    """交代の案（一件だけ）。返り値は、人を選ぶ窓が要るときの {kind, rank, name, handover}（要らなければ None）。
+    通れば、changes[0] に読んだ中身（_handover）と、次の人（_successor。名札か ID か None）を置く。"""
+    changes = p["changes"]
+    where = "changes 1"
+    if len(changes) != 1 or not isinstance(changes[0], dict):
+        errors.append("changes: 交代の案（Handover）は一件だけで出す（失効の案と一緒にしない。一回に一つの交代）")
+        return None
+    others = sorted(k for k in set(p) & TOP_KEYS - HANDOVER_ALONG if _filled(p[k]) or k in ("involvements", "supportLog", "relations"))
+    if others:
+        errors.append("changes: 交代の案は、それだけで出す（一緒に書けるのは facts と、次の人が新しい人のときの newPeople だけ。%s は別の案で出す）"
+                      % "・".join(others))
+    c = changes[0]
+    for k in sorted(set(c) - HANDOVER_KEYS):
+        errors.append("%s: %s という項目は無い（交代の案に書くのは kind・quote と、次の人が新しい人のときの successor だけ。"
+                      "人の ID・日付・順位は書かない。補足メモの一行から受付が読む）" % (where, k))
+    if p.get("documentKind") != "OwnCaseRecord":
+        errors.append("%s: 交代の案は、自分の記録（OwnCaseRecord）の案にだけ書ける。キーパーソンを決めるのは自分の事業所" % where)
+    quote = c.get("quote")
+    facts = {_norm(f.get("quote")): f for f in p.get("facts") or [] if isinstance(f, dict) and isinstance(f.get("quote"), str)}
+    fact = facts.get(_norm(quote)) if isinstance(quote, str) else None
+    if fact is None:
+        errors.append("%s: quote は案の事実の引用のどれか（補足メモの一行を事実にして、その記録を根拠に結ぶ）" % where)
+        return None
+    if fact.get("certainty") == "Inference":
+        errors.append("%s: 根拠が推測（見立て）だけ。交代は、希望や推測では書かない" % where)
+    forms = "「%s」か「%s」" % (HANDOVER_FORM, END_FORM)
+    h = handover_of(quote)
+    if h is None:
+        if _norm(quote).startswith(HANDOVER_HEADS):
+            errors.append("%s: 補足メモの書き方が違う。職員に、一行を %s の形で書き直してもらう（Claude が書き直さない）" % (where, forms))
+        else:
+            errors.append("%s: 交代を案に書けるのは、職員が原文に足した補足メモの一行（%s）があるときだけ。原文の事実からは書かない。"
+                          "職員に、補足メモの一行を足してもらう（Claude が足さない）" % (where, forms))
+        return None
+    if h["day"] is None:
+        errors.append("%s: 日付の年・月・日がそろっていない（または、実在しない日）。職員に日を尋ね、補足メモに書いてもらう"
+                      "（Claude が日を決めない）" % where)
+    if h["rank"] < 1:
+        errors.append("%s: 順位は 1 以上の数" % where)
+    if not _is_own_line(quote, original):
+        errors.append("%s: 補足メモは、原文の一行がそれだけであること（前後にほかの文があると、打ち消しや昔の話のことがある）。"
+                      "職員に、一行をそれだけにして書き直してもらう" % where)
+    names = {w for ws in semantics.relation_words().values() for w in ws}
+    for side, who in (("前の人", h["prev"]), ("次の人", h["next"])):
+        if who is not None and who not in names and who != EXISTING_NAME:
+            errors.append("%s: 補足メモの%sの呼び方は、続柄の語の一覧（SEMANTICS SEM-REC-06）にある語ちょうど一つだけか、「%s」"
+                          "（ほかの字を足さない）。職員に書き直してもらう" % (where, side, EXISTING_NAME))
+    people = [x for x in p.get("newPeople") or [] if isinstance(x, dict)]
+    successor, needs = c.get("successor"), None
+    if h["form"] == "End":
+        if successor is not None or people:
+            errors.append("%s: 終わりだけの案（キーパーソンの終わり）には、次の人を書かない（successor も newPeople も書かない）" % where)
+    elif successor is not None:
+        person = next((x for x in people if x.get("ref") == successor), None)
+        if person is None or len(people) != 1:
+            errors.append("%s: successor は、newPeople の名札（次の人が新しい人のとき。newPeople に書けるのは、その一人だけ）" % where)
+        elif h["next"] == EXISTING_NAME:
+            errors.append("%s: 補足メモの次の人が「%s」なのに、新しい人（newPeople）を書いている。既にいる人は、職員が窓で選ぶ"
+                          "（successor と newPeople を書かない）" % (where, EXISTING_NAME))
+        else:
+            rels = _relations_of(person) or []
+            if any(r.get("kind") == "KeyPerson" for r in rels):
+                errors.append("%s: 次の人の relation に KeyPerson を書かない（キーパーソンの続柄は、交代の案が作る）" % where)
+            kin = [r for r in rels if r.get("kind") != "KeyPerson"]
+            if not kin:
+                errors.append("%s: 次の人にする新しい人には、続柄（姉・母など）を書く（その人がだれかを照らすため）" % where)
+            elif h["next"] in names:
+                problem = _name_problem(p, h["next"], kin, person)
+                if problem:
+                    errors.append("%s: %s" % (where, problem))
+    else:
+        if people:
+            errors.append("%s: 新しい人（newPeople）を次の人にするときは、successor にその名札を書く。"
+                          "次の人が既にいる人なら、newPeople を書かない（職員が窓で選ぶ）" % where)
+        elif person_id is None:
+            needs = {"kind": "KeyPerson", "rank": h["rank"], "name": h["next"], "handover": True}
+            errors.append("%s。交代の次の人は、受付が Mac に出す窓で職員が選ぶ（choose_person）" % PERSON_CHOICE_ERROR)
+        elif not ids.is_valid_id(person_id, "PER"):
+            errors.append("%s: 職員が選んだ人は、人の ID（PER-…）でなければならない" % where)
+        else:
+            successor = person_id
+    if previous is None or not ids.is_valid_id(previous.get("personId"), "PER"):
+        if needs is None:
+            errors.append("%s: %s" % (where, NO_PREVIOUS))
+    elif successor == previous["personId"]:
+        errors.append("%s: 前の人と次の人が同じ人。交代にならない。何も書いていない" % where)
+    c["_handover"], c["_successor"] = h, successor
+    return needs
+
+
 def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, estimate=None, searched_name=None,
-          existing_person_id=None, held_certainty=None):
+          existing_person_id=None, held_certainty=None, previous=None):
     """返り値 {"ok", "errors", "warnings", "request"}。止めるときは request が None。
     provider_org_id は、職員が候補から選んだ提供元の機関 ID（情報提供の書面のとき）。選んでいなければ needsProviderChoice を返す。
-    existing_person_id は、職員が窓で選んだ既にいる人の ID（relations の案のとき）。選んでいなければ needsPersonChoice を返す。
+    existing_person_id は、職員が窓で選んだ既にいる人の ID（relations の案と、交代の次の人）。選んでいなければ needsPersonChoice を返す。
+    previous は、交代の案の前の人（{"personId"}。受付が、順位で決まる一本を DB から読んで渡す）。
     held_certainty は、既にある記録を根拠にする続柄のとき、受付が読んだ記録の確度（{REC-…: 確度}）。
     searched_name は、職員が受付の窓に打って候補を引いた呼び名（あるときだけ。受付が渡す。案には書けない）。提供元の線
     （PROVIDED_BY）に、原文の名前（nameInDocument。案の providerName のまま）と並べて残す（正典 v0.15。SEM-REC-07）。"""
@@ -1109,7 +1255,9 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
         errors = ["案はオブジェクト、原文は空でない文字列"]
         changes = p.get("changes") if isinstance(p, dict) else None
         for n, c in enumerate(changes if isinstance(changes, list) else [], start=1):  # 種類の書き間違いは、ここで名指しする
-            if isinstance(c, dict) and c.get("kind") not in CHANGE_KINDS:
+            if isinstance(c, dict) and c.get("kind") == "Handover":
+                errors.append("changes %d: kind が Handover（交代）の案には、原文（職員の補足メモの一行）と、それを引用した事実が要る" % n)
+            elif isinstance(c, dict) and c.get("kind") not in CHANGE_KINDS:
                 errors.append("changes %d: kind は Expire（失効）か Withdraw（取り消し）（%r）" % (n, c.get("kind")))
         return {"ok": False, "errors": errors, "warnings": [], "request": None}
     for k in sorted(set(p) - TOP_KEYS):
@@ -1215,8 +1363,13 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
     _check_support_log(p, original, errors)
     held_new = []
     _check_relations(p, errors, original, warnings, held_certainty, held_new)
-    needs_person, held_relations = _check_existing_relations(p, original, errors, warnings, existing_person_id, held_certainty)
-    held = _check_changes(p, original, errors, warnings)
+    handover = is_handover(p)
+    needs_person, held_relations = _check_existing_relations(p, original, errors, warnings, None if handover else existing_person_id,
+                                                             held_certainty)
+    if handover:
+        needs_person, held = _check_handover(p, original, errors, warnings, existing_person_id, previous), []
+    else:
+        held = _check_changes(p, original, errors, warnings)
     used = {f.get("toldBy") for f in facts} | {inv.get("concerns") for inv in p.get("involvements") or [] if isinstance(inv, dict)}
     used |= {x.get("ref") for x in p.get("newPeople") or [] if isinstance(x, dict) and "relation" in x}  # SEM-REC-04：続柄でも結ばれる
     for ref in sorted(r for r in refs if isinstance(r, str) and r not in used):  # N-46 #10。確認点 L-0 の決めごと 10 で止める形に
@@ -1227,12 +1380,18 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
         out = {"ok": False, "errors": errors, "warnings": warnings, "request": None, "notes": notes}
         if needs_choice is not None:
             out["needsProviderChoice"] = needs_choice
+        if handover and needs_person is not None and previous is None:   # 前の人も読めていない：窓の前に、受付が読む
+            out["errors"] = errors = [e for e in errors if e.startswith(PERSON_CHOICE_ERROR)] or errors
         if needs_person is not None and existing_person_id is None and all(e.startswith(PERSON_CHOICE_ERROR) for e in errors):
             out["needsPersonChoice"] = needs_person
         return out
     out = {"ok": True, "errors": [], "warnings": warnings, "notes": notes,
            "request": _request(p, original, actor_staff_id, request_id, provider_org_id, estimate, searched_name,
-                               existing_person_id, held_certainty)}
+                               existing_person_id, held_certainty, previous)}
+    if handover:
+        h = p["changes"][0]["_handover"]
+        out["handover"] = {"form": h["form"], "rank": h["rank"], "until": h["until"], "since": h["since"]}
+        return out
     if held_new or held_relations:
         out["heldRelations"] = held_new + held_relations
     if held_involvements:
@@ -1257,7 +1416,7 @@ def _evidence_end(item, fact_refs):
 
 
 def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=None, searched_name=None,
-             existing_person_id=None, held_certainty=None):
+             existing_person_id=None, held_certainty=None, previous=None):
     doc_hash = document_hash(original)
     client = {"label": "Client", "id": p["clientId"]}
     staff = {"label": "Staff", "id": actor_staff_id}
@@ -1376,6 +1535,28 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
         rels.append({"type": "ABOUT", "from": "support-log", "to": client})
         rels.append({"type": "AUTHORED_BY", "from": "support-log", "to": staff})
         rels.append({"type": "EVIDENCED_BY", "from": "support-log", "to": fact_refs[_norm(log["quote"])]})
+    if is_handover(p):  # 交代の案（正典 v0.18）。前の人の続柄は変えず、変更の案と、次の人の未確定の続柄を作る（承認で一組に当てる）
+        c = p["changes"][0]
+        h, successor = c["_handover"], c["_successor"]
+        evidence = fact_refs[_norm(c["quote"])]
+        payload = {"kind": "KeyPerson", "rank": h["rank"], "until": h["until"]}
+        if successor is not None:
+            payload["successorPersonId"] = successor
+        nodes.append({"ref": "change-1", "label": "ChangeProposal", "origin": "AiExtracted",
+                      "properties": {"kind": "Handover", "targetLabel": "Person", "targetId": previous["personId"],
+                                     "payload": json.dumps(payload, separators=(",", ":"))}})
+        rels.append({"type": "ABOUT", "from": "change-1", "to": client})
+        rels.append({"type": "TARGETS", "from": "change-1", "to": {"label": "Person", "id": previous["personId"]}})
+        rels.append({"type": "EVIDENCED_BY", "from": "change-1", "to": evidence})
+        if successor is not None:
+            certainty = next(n for n in nodes if n["ref"] == evidence)["properties"]["certainty"]
+            line = {"type": "RELATED_TO", "from": {"label": "Person", "id": successor} if successor.startswith("PER-") else successor,
+                    "to": client, "properties": {"kind": "KeyPerson", "rank": h["rank"], "since": h["since"], "certainty": certainty,
+                                                 "evidenceRecordIds": [evidence]}}
+            if successor.startswith("PER-"):
+                line["origin"] = "AiExtracted"
+            rels.append(line)
+        return {"requestId": request_id, "actorStaffId": actor_staff_id, "nodes": nodes, "relationships": rels}
     for n, c in enumerate(p.get("changes") or [], start=1):  # 失効の案（正典 v0.16）。対象は変えず、変更の案だけを作る
         ref = "change-%d" % n
         nodes.append({"ref": ref, "label": "ChangeProposal", "origin": "AiExtracted",

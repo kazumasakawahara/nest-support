@@ -54,7 +54,8 @@ def relation_name(kind, rank=None, ended=False):
 
 
 def shown(rows):
-    """窓に出す候補と、一覧に出さない未確定の人の数。返り値 {"candidates": [{personId, name, location, detail, selectable, kinds}], "pending"}。
+    """窓に出す候補と、一覧に出さない未確定の人の数。返り値 {"candidates": [{personId, name, location, detail, selectable, kinds, now}], "pending"}。
+    now は、終わっていない続柄の値（キーパーソンを除く。同じ値の人がほかにいるかを数えるのに使う）。
     location は今の続柄、detail は登録の日（機関を選ぶ窓と同じ部品 choice.row・choice.pick を使うので、鍵の名前をそろえている）。"""
     found, pending = [], 0
     for row in rows:
@@ -68,7 +69,8 @@ def shown(rows):
         found.append({"personId": row["id"], "name": (name + ("（%s）" % kana if kana else "")) if name else NO_NAME,
                       "location": "・".join(dict.fromkeys(relation_name(r["kind"], r["rank"], r["ended"]) for r in live)),
                       "detail": "登録 %s" % (row["registeredOn"] or "日付の記録なし"), "selectable": True,
-                      "kinds": sorted({r["kind"] for r in live})})
+                      "kinds": sorted({r["kind"] for r in live}),
+                      "now": sorted({r["kind"] for r in live if not r["ended"] and r["kind"] != "KeyPerson"})})
     found.sort(key=lambda c: (c["name"] == NO_NAME, c["name"], c["detail"], c["personId"]))
     seen = Counter((c["name"], c["location"], c["detail"]) for c in found)
     for c in found:
@@ -93,8 +95,8 @@ def _client(driver, code, proposal_):
 def offer(driver, staff_id, code, original, proposal_, now=time.time, store=STORE):
     """一段目。返り値はいつも ok が偽（何も書いていない）。選べる人がいれば stage は choice で、personChoice
     （candidateCount・pendingPeople・choiceToken・validSeconds）が付く。人の名前・続柄は返さない。"""
-    if not isinstance(proposal_, dict) or "relations" not in proposal_:
-        return _stop("input", ["人を選ぶ手順は、既にいる人に続柄を足す案（relations）だけ"])
+    if not isinstance(proposal_, dict) or not ("relations" in proposal_ or proposal.handover_needs_choice(proposal_)):
+        return _stop("input", ["人を選ぶ手順は、既にいる人に続柄を足す案（relations）と、次の人が既にいる人の交代の案だけ"])
     client_id, stopped = _client(driver, code, proposal_)
     if stopped:
         return _stop("input", stopped)
@@ -102,7 +104,10 @@ def offer(driver, staff_id, code, original, proposal_, now=time.time, store=STOR
     certainty, stopped = proposal.held_relation_state(driver, client_id, proposal_)
     if stopped:
         return _stop("intake", stopped)
-    checked = intake.check(proposal_, original, staff_id, "req-person-offer-" + uuid.uuid4().hex, held_certainty=certainty)
+    previous, stopped = proposal.handover_previous(driver, client_id, proposal_)   # 交代の案：前の人を順位で読む（台帳 G-183）
+    if stopped:
+        return _stop("intake", stopped)
+    checked = intake.check(proposal_, original, staff_id, "req-person-offer-" + uuid.uuid4().hex, held_certainty=certainty, previous=previous)
     errors = [e for e in checked["errors"] if not e.startswith(intake.PERSON_CHOICE_ERROR)]
     if errors or "needsPersonChoice" not in checked:  # 選ぶ前に、ほかの理由で止まる案は、人の一覧を読まない
         return _stop("intake", errors or checked["errors"], checked["warnings"])
@@ -128,6 +133,10 @@ def offer(driver, staff_id, code, original, proposal_, now=time.time, store=STOR
 def _prompt(code, need, pending):
     memo = "\n補足メモの呼び方：%s" % need["name"] if need.get("name") else ""
     waiting = "\n未確定の人が %d 人います（一覧に出ません。その人に足すときは、先にその人を承認してください）。" % pending if pending else ""
+    if need.get("handover"):   # 交代の次の人（2027-01-02 河原さん。台帳 G-183）
+        return ("本人 %s の、交代の次の人（%s）を選びます。%s\n\n一覧に出るのは、この本人に続柄のある有効な人だけです（名前・今の続柄・登録の日）。%s\n"
+                "一人選んで「%s」を押してください。分からないとき・一覧にいないときは「%s」を押してください。"
+                % (code, relation_name(need["kind"], need.get("rank")), memo, waiting, window.NEXT, window.NONE))
     return ("本人 %s に、続柄「%s」を足す人を選びます。%s\n\n一覧に出るのは、この本人に続柄のある有効な人だけです（名前・今の続柄・登録の日）。%s\n"
             "一人選んで「%s」を押してください。分からないとき・一覧にいないときは「%s」を押してください。"
             % (code, relation_name(need["kind"], need.get("rank")), memo, waiting, window.NEXT, window.NONE))
@@ -139,11 +148,30 @@ def fits(name, kinds):
     return not values or bool(values & set(kinds))
 
 
-def _confirm_text(code, need, candidate):
+def same_value_lines(candidate, candidates):
+    """選んだ人と同じ続柄の値の人が、一覧にほかにもいるときの行（父と母、姉と兄は、値では分けられない。台帳 G-183）。ほかの人の名前は入れない。"""
+    lines = []
+    for kind in candidate.get("now") or []:
+        n = sum(1 for c in candidates if c["personId"] != candidate["personId"] and kind in (c.get("now") or []))
+        if n:
+            lines.append("同じ「%s」の人が、ほかに %d 人います。名前で確かめてください。" % (relation_name(kind), n))
+    return lines
+
+
+def _confirm_text(code, need, candidate, candidates=()):
     memo = "\n補足メモの呼び方：%s" % need["name"] if need.get("name") else ""
     notice = ""
     if need.get("name") and not fits(need["name"], candidate["kinds"]):
         notice = "\n\n【確かめてください】選んだ人の今の続柄は、補足メモの呼び方「%s」と合いません。" % need["name"]
+    same = same_value_lines(candidate, candidates)
+    if same:
+        notice += ("\n" if notice else "\n\n【確かめてください】") + "\n".join(same)
+    if need.get("handover"):
+        return ("本人：%s\n交代の次の人にする：%s%s\n\n選んだ人：%s\n今の続柄：%s\n%s%s\n\n"
+                "この人を次の人にして、交代の案を未確定で書き込みます（前の人・日付は、この後の承認の窓で確かめます）。"
+                "違っていれば「%s」を押してください。"
+                % (code, relation_name(need["kind"], need.get("rank")), memo, candidate["name"], candidate["location"], candidate["detail"],
+                   notice, window.CANCEL))
     return ("本人：%s\n足す続柄：%s%s\n\n選んだ人：%s\n今の続柄：%s\n%s%s\n\n"
             "この人に、続柄を未確定で書き込みます。違っていれば「%s」を押してください。"
             % (code, relation_name(need["kind"], need.get("rank")), memo, candidate["name"], candidate["location"], candidate["detail"],
@@ -168,7 +196,7 @@ def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
         return _stop("choice", ["候補の印は、別の本人か別の職員の案のもの"])
     need = entry["need"]
     chosen, stopped = choice.pick(_prompt(code, need, entry["pending"]), entry["candidates"],
-                                  lambda c: _confirm_text(code, need, c), WRITE_BUTTON, deadline)
+                                  lambda c: _confirm_text(code, need, c, entry["candidates"]), WRITE_BUTTON, deadline)
     if stopped:
         if stopped["kind"] == "busy":  # ほぼ同時に始まった別の道具が、先に窓を出した。印を戻す（期限は延ばさない）
             store[token] = entry
@@ -177,8 +205,11 @@ def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
     certainty, held = proposal.held_relation_state(driver, client_id, entry["proposal"])  # 窓の間に、記録が変わっていないか
     if held:
         return _stop("intake", held)
+    previous, stopped = proposal.handover_previous(driver, client_id, entry["proposal"])   # 窓の間に、前の人が変わっていないか
+    if stopped:
+        return _stop("intake", stopped)
     checked = intake.check(entry["proposal"], entry["original"], staff_id, "req-person-" + uuid.uuid4().hex,
-                           existing_person_id=chosen["personId"], held_certainty=certainty)
+                           existing_person_id=chosen["personId"], held_certainty=certainty, previous=previous)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
@@ -192,4 +223,4 @@ def confirm(driver, staff_id, code, token, now=time.time, store=STORE):
     made = Counter(n["label"] for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted")
     made["RELATED_TO"] += 1
     return {"ok": True, "pending": sum(made.values()), "counts": dict(made), "ids": out.get("ids", {}), "warnings": warnings,
-            "relation": {"kind": need["kind"], "rank": need.get("rank")}}
+            "relation": {"kind": need["kind"], "rank": need.get("rank")}, "handover": bool(need.get("handover"))}

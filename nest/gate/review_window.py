@@ -287,6 +287,48 @@ def _compose_change(raw, places):
     return "\n".join(out)
 
 
+# ---- 交代の案の窓（正典 v0.18。SEM-HND-01。2027-01-02 河原さん。台帳 G-183） ----
+def _is_handover(raw):
+    return raw["label"] == "ChangeProposal" and raw["node"].get("kind") == "Handover"
+
+
+def _handover_plan(raw):
+    return ap.handover_plan(raw.get("handover") or {})
+
+
+def _handover_head(raw):
+    """交代の案の頭の行：「交代の案（キーパーソン・順位 1）」。次の人のいない案は「終わりの案」。"""
+    from nest import semantics
+    plan = _handover_plan(raw)
+    kind = semantics.enum_names()["clientRelationKind"].get(plan.get("kind"), "続柄")
+    rank = "・順位 %s" % plan["rank"] if plan.get("rank") is not None else ""
+    return "%sの案（%s%s）" % ("交代" if plan.get("next") or not plan.get("until") else "終わり", kind, rank)
+
+
+def _compose_handover(raw, places):
+    """交代の案：頭の行 → 前の人と今の続柄 → 終わりの日 → 次の人と今の続柄 → 始まりの日 → 今日の緊急時に出る人 → 根拠の記録（引用を全部）。
+    人の ID は出さない。名前が出るのは、この窓だけ。"""
+    import datetime
+    from nest import semantics
+    today = datetime.date.fromisoformat(raw["today"]) if raw.get("today") else semantics.today()
+    out = [_handover_head(raw)]
+    out += ap.handover_lines(raw.get("handover") or {}, _handover_plan(raw), raw.get("evidence") or [], today)
+    if not raw.get("evidence"):
+        out.append("根拠の記録：無い")
+    for e in raw.get("evidence") or []:
+        out.append("根拠の記録 %s%s" % (e["recordId"], _state(e)))
+        out += _record_lines(e, places)
+    return "\n".join(out)
+
+
+def _recap_handover(raw):
+    world, plan = raw.get("handover") or {}, _handover_plan(raw)
+    prev = ap.person_name(world.get("prevNode"))
+    if plan.get("next"):
+        return "確かめているもの：%s　%sから、%sへ　%s から" % (_handover_head(raw), prev, ap.person_name(world.get("nextNode")), plan.get("since"))
+    return "確かめているもの：%s　%s　%s まで" % (_handover_head(raw), prev, plan.get("until") or "読めない")
+
+
 # ---- 取り消しの案の窓（正典 v0.17。SEM-WDR-01。2027-01-01 河原さん。台帳 G-170。計画の 3 と 6 の (オ)） ----
 WITHDRAW_NOTE = ("  取り消しは、そもそも事実でなかったものに使う（取り違え・別人の書面・読み違い）。\n"
                  "  前は事実で、今は当てはまらなくなったものは、失効で扱う。")
@@ -375,6 +417,8 @@ def _stop_line(stop):
         return "失効の案の対象（禁忌・推奨ケア）が有効でない。この失効の案は取り消せない"
     if kind == "dayMismatch":
         return "%sの終わりの日が、承認済みの失効の案から決まる日と合わない。管理者が確かめる" % name
+    if kind == "handover":
+        return "取り消す記録は、承認済みの交代の案の根拠の記録。まだ取り消せない（前の人が戻らないため）。管理者が確かめる"
     return "この案は承認できない。管理者が確かめる"
 
 
@@ -538,6 +582,8 @@ def compose(raw, places):
     label, node = raw["label"], raw["node"]
     if _is_withdraw(raw):
         return _compose_withdraw(raw, places)
+    if _is_handover(raw):
+        return _compose_handover(raw, places)
     if label == "ChangeProposal":
         return _compose_change(raw, places)
     out = [_person_head(raw) if label == "Person" else _head(label, node)]
@@ -616,6 +662,8 @@ def recap(raw):
     label, node = raw["label"], raw["node"]
     if _is_withdraw(raw):
         return _recap_withdraw(raw)
+    if _is_handover(raw):
+        return _recap_handover(raw)
     if label == "ChangeProposal":
         found = ap.gv.payload_of(node.get("payload"))
         main = ap.change_subject((raw.get("change") or {}).get("label"), (raw.get("change") or {}).get("node"))[2]
@@ -641,6 +689,9 @@ def _found(raw, body):
     if _is_withdraw(raw):  # 窓が見た、外すものの指紋。書く直前に、ゲートが同じかを確かめる。止まる理由があれば、承認のボタンを出さない
         plan = ap.withdraw_plan(raw.get("withdraw") or {})
         found.update(expect={"withdraw": ap.withdraw_mark(plan)}, withdraw=True, blocked=bool(plan["errors"]))
+    elif _is_handover(raw):  # 窓が見た、前の人・次の人の続柄の印。書く直前に、ゲートが同じかを確かめる。止まる理由があれば、承認のボタンを出さない
+        plan = _handover_plan(raw)
+        found.update(expect={"handover": plan["mark"]}, blocked=bool(plan["errors"]))
     elif raw["label"] == "ChangeProposal":  # 窓が見た、対象の今の終わりの日。書く直前に、ゲートが同じかを確かめる
         found["expect"] = {"validTo": (raw.get("change") or {}).get("validTo")}
     return found
@@ -690,6 +741,9 @@ def _read(driver, code, label, target_id):
                "evidence": [], "record": None, "relations": [], "toldOther": 0, "orgs": [], "twins": [], "others": 0,
                "state": s.execute_read(ap.evidence_state, label, key, target_id, *([code] if label == "Person" else []))}
         if label == "Person":
+            held = s.execute_read(ap.handover_hold, target_id, code)
+            if held:   # 交代の一組に入っている未確定の続柄：人の窓は出さない（台帳 G-183）
+                return {"errors": [held + "。窓は出していない"]}
             if scope:   # 何が変わるか（人と続柄か、続柄だけか）と、ほかの本人への未確定の続柄の件数
                 stop = ap.person_mode(scope, "Approve")[0]
                 if stop == ap.NOT_HERE:   # 続柄が、ほかの本人へのものだけ：窓を出さない（台帳 G-181）
@@ -713,6 +767,15 @@ def _read(driver, code, label, target_id):
             if target["label"] == "Record":
                 found = [q for q in found if q["recordId"] == target["id"]]
             raw["evidence"] = [_with_providers(s, q) for q in found]
+            return raw
+        if _is_handover(raw):  # 交代の案：前の人・次の人の今の様子と、日本の日付の「今日」を読む
+            from nest import semantics
+            world = s.execute_read(ap.handover_world, target_id)
+            if not world or not world.get("prev") or not world.get("client"):
+                return {"errors": ["ChangeProposal %s の対象を読めない。窓は出していない。何も書いていない。管理者が確かめる" % target_id]}
+            raw["handover"] = world
+            raw["today"] = semantics.today().isoformat()
+            raw["evidence"] = [_with_providers(s, q) for q in quotes]
             return raw
         if label == "ChangeProposal":  # 失効の案：対象の今の様子と、日本の日付の「今日」も読む
             from nest import semantics
@@ -860,6 +923,10 @@ def review(driver, staff, code, target_id, token=None, open_resource=None):
                relations=len(done.get("relations") or []), **_decided(label, done))
     if done.get("changes"):  # 失効の案を当てた対象（ラベルと ID だけ。日付・事実の文は返さない）
         out["applied"] = [{"label": c["label"], "id": c["id"]} for c in done["changes"]]
+    if done.get("handover"):  # 交代を当てた（人の ID と、次の人に残る順位だけ。名前・日付は返さない）
+        h = done["handover"]
+        out["handover"] = {"previousPersonId": h["previousPersonId"], "successorPersonId": h.get("successorPersonId"),
+                           "personActivated": bool(h.get("personActivated")), "otherRanks": list(h.get("otherRanks") or [])}
     if found.get("older"):  # 危険度の違う古い禁忌（ラベル・ID・状態・危険度の向き）
         out["older"] = found["older"]
     return out

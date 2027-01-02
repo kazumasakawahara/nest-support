@@ -61,10 +61,12 @@ def test_an_ended_relation_keeps_its_status_in_the_canon():
     assert "`Inactivate` は、取り消しだけが使う" in SCHEMA, "監査の記録の種類は分けない（交代では書かない）"
 
 
-def test_the_gate_still_stops_a_handover_until_it_is_built():
+def test_the_gate_stops_a_handover_that_points_at_a_fact_or_has_an_expire_payload():
+    """交代の案は受けるようになった（台帳 G-183）。禁忌を指す・失効の payload を書いた交代の案は、形が違うので止まる"""
     rep = gv.validate(_req([_change(kind="Handover")]))
     assert not rep["ok"]
-    assert any("changeKind" in e and "Handover" in e and "まだ受け付けない" in e for e in rep["errors"]), rep["errors"]
+    assert any("交代の案の targetLabel は Person" in e for e in rep["errors"]), rep["errors"]
+    assert any("交代の案の payload" in e for e in rep["errors"]), rep["errors"]
 
 
 # ---- 終わりの日の数え方 ----

@@ -84,7 +84,7 @@ def test_a_free_rank_passes_and_asks_from_today_when_no_start_is_written():
     plan, errors, tx = _plan(_request()), [], Tx(0)
     gw._check_ranks(tx, plan, errors)
     assert errors == []
-    assert tx.asked == [{"client": CLIENT, "rank": 1, "from": "2027-01-02", "until": None}], "始まりの日が無ければ、今日（日本の日付）から"
+    assert tx.asked == [{"client": CLIENT, "rank": 1, "skip": None, "from": "2027-01-02", "until": None}], "始まりの日が無ければ、今日（日本の日付）から"
 
 
 def test_a_taken_rank_stops_before_anything_is_written():

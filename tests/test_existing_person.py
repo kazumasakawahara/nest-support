@@ -304,7 +304,7 @@ def test_the_list_shows_the_name_the_kana_the_relations_and_the_day():
     found = person_choice.shown([person(1, given="春香", kana=("かくう", "はるか"), rels=(("Sibling", "Active", None, False), ("KeyPerson", "Active", 1, False)))])
     (c,) = found["candidates"]
     assert c == {"personId": "PER-%026d" % 1, "name": "架空 春香（かくう はるか）", "location": "キーパーソン（順位 1）・きょうだい",
-                 "detail": "登録 2026-12-01", "selectable": True, "kinds": ["KeyPerson", "Sibling"]}
+                 "detail": "登録 2026-12-01", "selectable": True, "kinds": ["KeyPerson", "Sibling"], "now": ["Sibling"]}
     assert found["pending"] == 0
 
 
@@ -670,3 +670,39 @@ def test_the_submit_tool_says_how_to_add_a_relation_to_a_person_already_there():
     doc = mcp_gate.submit_proposal.__doc__
     for word in ("relations", "choose_person", "既にいる人", "キーパーソン：既にいる人（順位 n）"):
         assert word in doc, word
+
+
+# ---- 同じ続柄の値の人がほかにもいるとき（父と母、姉と兄は値では分けられない。2027-01-02 河原さん。台帳 G-183） ----
+
+FATHER = person(4, given="秋夫", kana=("かくう", "あきお"), rels=(("Parent", "Active", None, False),))
+BROTHER = person(5, given="夏男", kana=("かくう", "なつお"))
+
+
+def test_the_window_tells_when_others_have_the_same_relation_value(monkeypatch):
+    memo = "キーパーソン：母（順位 1）"
+    kw = dict(memo=memo, relation={"kind": "KeyPerson", "quote": memo, "rank": 1})
+    out, screen, _ = _confirm(monkeypatch, World(people=(HARUKA, MOTHER, FATHER)), row=FATHER, **kw)
+    assert out["ok"], "止めない。決めるのは職員"
+    text = screen.calls[1][4]
+    assert "同じ「親」の人が、ほかに 1 人います。名前で確かめてください" in text and "合いません" not in text
+    assert "冬子" not in text, "ほかの人の名前は、確かめの窓に出さない（一覧で見る）"
+    assert "秋夫" not in json.dumps(out, ensure_ascii=False) and "ほかに" not in json.dumps(out, ensure_ascii=False)
+    out, screen, _ = _confirm(monkeypatch, World(people=(HARUKA, MOTHER, FATHER, BROTHER)), row=HARUKA)
+    assert "同じ「きょうだい」の人が、ほかに 1 人います。名前で確かめてください" in screen.calls[1][4]
+
+
+def test_the_window_says_nothing_when_no_one_else_has_the_same_value(monkeypatch):
+    out, screen, _ = _confirm(monkeypatch, World(), row=HARUKA)
+    assert out["ok"] and "ほかに" not in screen.calls[1][4]
+    key = person(6, given="次郎", rels=(("KeyPerson", "Active", 2, False), ("Helper", "Active", None, False)))
+    other = person(7, given="三郎", rels=(("KeyPerson", "Active", 3, False), ("Neighbor", "Active", None, False)))
+    memo = "キーパーソン：既にいる人（順位 1）"
+    out, screen, _ = _confirm(monkeypatch, World(people=(key, other)), row=key, memo=memo, relation={"kind": "KeyPerson", "quote": memo, "rank": 1})
+    assert "ほかに" not in screen.calls[1][4], "キーパーソンどうしは数えない（役割で、続柄ではない）"
+
+
+def test_ended_relations_are_not_counted_as_the_same_value(monkeypatch):
+    gone = person(8, given="昔子", rels=(("Parent", "Active", None, True),))
+    memo = "キーパーソン：母（順位 1）"
+    out, screen, _ = _confirm(monkeypatch, World(people=(MOTHER, gone)), row=MOTHER, memo=memo, relation={"kind": "KeyPerson", "quote": memo, "rank": 1})
+    assert out["ok"] and "ほかに" not in screen.calls[1][4]

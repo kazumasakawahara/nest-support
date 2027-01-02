@@ -71,3 +71,12 @@ def test_the_operations_and_the_tool_texts_name_the_new_tool():
     for word in ("続柄と関わりも", "面接記録は、この形では足せない", "後見（任意後見を含む）・任意代理"):
         assert word in mcp_gate.submit_proposal.__doc__, word
     assert "照会 5" in mcp_gate.PERSON_DONE
+
+
+def test_the_skill_reads_whether_the_quote_says_the_present_relation_of_that_person():
+    """文の意味の読み分けは、語の一覧で止めず、スキルの決まりと承認の窓で守る（2027-01-02 河原さん 10:53。台帳 G-183）"""
+    s = (REPO / "claude-skills/narrative-extractor/SKILL.md").read_text(encoding="utf-8")
+    for word in ("その人自身の今の続柄をはっきり言っている", "元夫", "亡くなった母", "母代わりの人", "姉と名乗る人", "案にせず、職員に尋ねる"):
+        assert word in s, word
+    from nest.gate import intake
+    assert not hasattr(intake, "BEFORE_WORD") and not hasattr(intake, "not_now_words"), "語の一覧を足して止めない"

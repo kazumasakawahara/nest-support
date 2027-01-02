@@ -119,3 +119,101 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
   4. data-quality-agent の照会 12（有効な人の、未確定の続柄の件数）
 - 正典の版は変えていません（v0.18 のまま）。SEMANTICS の文を直しました。`scripts/apply_schema.py --write` は要りません
 - 手で試すとき：直し 1・2 の文は `tests/test_key_person_memo_only.py` の終わりに並べました。止まるべき文が通ったら、その文を教えてください
+
+## 10. 四つ目の区切りの前半（交代の承認まで。台帳 G-183。計画の 53〜58）を確かめる
+
+0〜1 と同じ命令で流します（`git pull` の後）。クラウドでは 3766 合格・345 省略・ずれ 0 でした。合流はしません。
+
+### 10-1. 自動の確かめ
+
+- 足した DB を使う試験は 17 本（`tests/test_handover_live.py`）。窓は偽物で、本物の窓は出ません
+  - 先の日付の交代：前日・当日・翌日に、緊急時の照会に出るキーパーソンが 0 人にならない（本人を三人作る）
+  - 一組の未確定の続柄を、人を対象にして承認・差し戻ししようとすると止まる
+  - 同じ続柄に、二つ目の未確定の交代・終わりの案は止まる
+  - 2 番目の人が 1 番目になる交代、一度終わった人が戻る交代
+  - 次の人が新しい人（根拠の記録が未確定なら止まる。承認で人と続柄も有効になる。監査の記録は一件）
+  - 差し戻し（既にいる人・新しい人）、終わりだけの案（二通り）
+  - 承認の直前に、前の線が変わっていた・順位が期間で重なった：何も書かない
+  - 承認済みの交代の根拠の記録は、まだ取り消せない
+  - 端末の show、名前のある架空の人 20 人
+- **本物の DB で初めて流す照会の文**（落ちたら、試験の名前と例外の一行目を教えてください）
+  1. `nest/gate/proposal.py` の `HANDOVER_PREVIOUS`（前の人を順位で読む）
+  2. `nest/gate/write.py` の `PREVIOUS_LINES`・`PENDING_HANDOVERS`・`SUCCESSOR_NOW`、`RANK_TAKEN`（`$skip` を足した）
+  3. `nest/gate/approve.py` の `HANDOVER`・`HANDOVER_PERSON`・`HANDOVER_LINES`・`HANDOVER_TAKEN`・`HANDOVER_HOLDS`（`payload CONTAINS`）
+  4. `nest/gate/approve.py` の `SET_LINE_UNTIL`・`SET_NEXT_LINE`・`SET_NEXT_PERSON`・`SET_NEXT_OTHER_LINES`（書き込み）
+- 正典の版は v0.18 のままですが、**`TARGETS` の終点に `Person` を足しました。** 練習用の DB に当て直すものがあるかは、`uv run python scripts/apply_schema.py`（`--write` なし）で見てください。変わる文が 0 なら、当て直しは要りません
+- 試験は日本の日付の「今日」を使います。0 時ごろに流すと、境目の試験が落ちることがあります
+
+### 10-2. 人が窓で見る（一つの通しで 2 回）
+
+使うのは練習用の DB（試走。37687）と、名前のある架空の人だけです。
+
+**準備**（窓は出しません。河原さんの側の Claude が流せます）
+
+```bash
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-personal neo4j-resource
+uv run python scripts/load_fictional_people.py --staff STF-…     # 職員の ID は、いつも使っているもの
+```
+
+- 出るもの：本人の仮名（C-……）、「記録 1 件、続柄のある人 20 人」、補足メモの例の一行（日付は今日）
+- 架空の印の無い DB・実データの印のある DB では、何も書かずに止まります
+- 流すたびに新しい架空の本人ができます。消す処理はありません
+- Claude Desktop を開き直します（受付の道具の説明が新しくなるため）。claude.ai のスキルは入れ直しません（合流の後にまとめて）
+
+**窓 1：人を選ぶ窓（20 人。同じ「親」が二人）**
+
+1. Claude Desktop で、次のように頼みます（〈 〉は置き換える）。スキルは古いままなので、案の形をそのまま渡します
+
+   ```text
+   C-〈仮名〉 に、次の案を submit_proposal で出してください。original は下の四行です。返事に人を選ぶ印が返ったら、続けて choose_person を呼んでください。
+
+   original:
+   架空の補足メモ（例）
+   〈今日の日付。2027-01-02 の形〉
+   キーパーソンの交代：母から父へ（順位 1、〈今日。2027年1月2日 の形〉から）【確認済み】
+
+   proposal:
+   {"documentKind": "OwnCaseRecord",
+    "facts": [{"quote": "キーパーソンの交代：母から父へ（順位 1、〈同じ日付〉から）", "recordKind": "Observation", "certainty": "Confirmed", "informantKind": "Agency"}],
+    "changes": [{"kind": "Handover", "quote": "キーパーソンの交代：母から父へ（順位 1、〈同じ日付〉から）"}]}
+   ```
+
+2. **窓を読みます。** 見ること：
+   - 一覧に 20 人が出て、名前・かな・続柄・登録の日で見分けられるか。長さは読めるか
+   - 窓の上に、補足メモの呼び方（父）と「交代の次の人」と分かる文が出ているか
+   - 「架空 秋夫（かくう あきお）」（親）を選ぶと、確かめの窓に「同じ「親」の人が、ほかに 1 人います。名前で確かめてください。」が出るか。読めるか
+3. 「書き込む」を押します。返事に、名前が出ていないこと、交代の案の ID（CHP-…）が返ることを見ます
+
+**間の準備**（窓を使わないため、端末で）
+
+```bash
+uv run python scripts/review_proposals.py list --code C-〈仮名〉          # 補足メモの記録（REC-…）と交代の案（CHP-…）が未確定で出る
+uv run python scripts/review_proposals.py approve --staff STF-… --id REC-…   # 補足メモの記録を先に承認する
+uv run python scripts/review_proposals.py show --id CHP-…                    # 端末では、前の人・次の人が ID で出る（名前は出ない）
+```
+
+**窓 2：交代の窓**
+
+4. Claude に「C-〈仮名〉 の CHP-… を確かめる」と頼みます。**窓を読みます。** 見ること：
+   - 頭の行「交代の案（キーパーソン・順位 1）」
+   - 前の人（架空 冬子）・次の人（架空 秋夫）が名前で出ているか
+   - 「前の人の終わりの日：〈昨日〉（この日までは続く。翌日から終了）」「次の人の始まりの日：〈今日〉」
+   - 「承認すると、今日（〈今日〉）の緊急時には：次の人が出る（前の人は終了し、出ない）」
+   - 補足メモの一行（根拠の引用）が読めるか
+5. 「承認する」を押します。返事に、名前と日付が出ていないことを見ます
+6. 緊急時の照会（`emergency-protocol` の照会 1）で、C-〈仮名〉 のキーパーソンが、順位 1 は次の人、順位 2 は前からの人（姉）で、0 人になっていないことを見ます
+
+**試してもよいこと**（窓は出ません）
+
+- 交代の案が未確定の間に、端末で次の人を承認しようとする：`review_proposals.py approve --staff STF-… --id PER-… --code C-〈仮名〉` が止まり、交代の案から決めるよう案内が出る
+- 同じ順位にもう一度、交代の案を出す：未確定の案があると止まる
+
+**終わったら**
+
+```bash
+docker compose --env-file ~/.config/nest/neo4j-redesign.env down
+```
+
+窓で見ないこと（自動の試験で確かめます）：新しい人が次の人になる交代、終わりだけの案、先の日付の交代の行、2 番目の人が 1 番目になるときの一行、呼び方と合わないときの一行、差し戻し。
+
+知らせていただきたいこと：全試験の結果（件数）、初めて流す照会の文で落ちたもの、窓 1・窓 2 で見たこと（読みにくい所を含む）、計画の 55（違えた所）と 56（Claude が決めた所 (a)〜(m)）の可否。

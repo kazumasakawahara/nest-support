@@ -162,6 +162,12 @@ def build_plan(rep, req, now, new_id, new_code):
             props["evidenceRecordIds"] = [ref_ids[r] if labels.get(r) == "Record" else r for r in props["evidenceRecordIds"]]
         rels.append({"type": rel["type"], "from": a, "to": b, "props": props, "origin": origin})
 
+    for n in nodes:  # 交代の案の次の人が、同じ依頼で作る人のとき：案の中身の名札を、発番した ID に置き換える（正典 v0.18 §7）
+        if n["label"] == "ChangeProposal" and n["props"].get("kind") == "Handover":
+            found = gv.handover_payload_of(n["props"].get("payload"), set(ref_ids))
+            if found and found.get("successorPersonId") in ref_ids:
+                n["props"]["payload"] = gv.handover_payload_text(dict(found, successorPersonId=ref_ids[found["successorPersonId"]]))
+
     hashes = {}
     for n in nodes:
         if n["label"] != "Record":
@@ -204,25 +210,41 @@ def exists(tx, label, oid):
 
 # 順位の重なり（2027-01-02 河原さん。計画の 14 の直し 7。台帳 G-180）：同じ本人・同じ順位で、期間の重なる有効か未確定のキーパーソン。
 # 期間で見る（終わりの日が、新しい線の始まりより前の人とは重ならない。始まりの日の無い新しい線は、今日から）
-RANK_TAKEN = """MATCH (:Person)-[r:RELATED_TO {kind: 'KeyPerson'}]->(:Client {clientId: $client})
-WHERE r.rank = $rank AND r.status IN ['Active', 'Pending']
+RANK_TAKEN = """MATCH (p:Person)-[r:RELATED_TO {kind: 'KeyPerson'}]->(:Client {clientId: $client})
+WHERE r.rank = $rank AND r.status IN ['Active', 'Pending'] AND ($skip IS NULL OR p.personId <> $skip)
   AND (r.until IS NULL OR r.until >= date($from))
   AND ($until IS NULL OR r.since IS NULL OR r.since <= date($until))
 RETURN count(r) AS n"""
+
+
+def handovers(plan):
+    """依頼の中の交代の案：{(次の人の ID, 本人の ID, 順位): 前の人の ID}"""
+    out = {}
+    for node in plan["nodes"]:
+        if node["label"] != "ChangeProposal" or node["props"].get("kind") != "Handover":
+            continue
+        found = gv.handover_payload_of(node["props"].get("payload"))
+        cid = node["props"][node["key"]]
+        client = next((r["to"][2] for r in plan["relationships"] if r["type"] == "ABOUT" and r["from"][2] == cid), None)
+        if found and found.get("successorPersonId"):
+            out[(found["successorPersonId"], client, found["rank"])] = node["props"]["targetId"]
+    return out
 
 
 def _check_ranks(tx, plan, errors):
     """未確定で入るキーパーソン（AI が出した案）の順位が、期間の重なる人と重ならないか。職員が直接書く有効な線は見ない
     （重なりは data-quality-agent の照会 7 が知らせる）。"""
     seen = set()
+    ending = handovers(plan)   # 交代の次の人：前の人の線（終わる線）は、重なりに数えない
     for r in plan["relationships"]:
         props = r["props"]
         if r["type"] != "RELATED_TO" or props.get("kind") != "KeyPerson" or props.get("status") != "Pending":
             continue
         client, rank = r["to"][2], props.get("rank")
+        skip = ending.get((r["from"][2], client, rank))
         start = semantics.iso_day(props.get("since")) or plan["today"].isoformat()
         until = semantics.iso_day(props.get("until"))
-        found = list(tx.run(RANK_TAKEN, client=client, rank=rank, **{"from": start, "until": until}))
+        found = list(tx.run(RANK_TAKEN, client=client, rank=rank, skip=skip, **{"from": start, "until": until}))
         taken = found[0]["n"] if found else 0
         if taken or (client, rank) in seen:
             errors.append("キーパーソンの順位 %s は、期間の重なる人が既にいる（有効か未確定。%d 人）。何も書いていない。職員に確かめる："
@@ -272,8 +294,8 @@ def _check_relation_records(tx, plan, errors):
                 errors.append("キーパーソンの根拠の記録 %s が推測（見立て）。キーパーソンは、希望や推測では書かない。何も書いていない" % rid)
             elif row["provided"]:
                 errors.append("キーパーソンの根拠の記録 %s が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所。何も書いていない" % rid)
-        if person in new_people:
-            continue
+        if person in new_people or (person, client, props.get("rank")) in handovers(plan):
+            continue   # 交代の次の人には当てない（2 番目の人が 1 番目になる、一度終わった人が戻る。台帳 G-183）
         found = list(tx.run(SAME_RELATION, person=person, client=client, kind=kind, today=plan["today"].isoformat()))
         if found and found[0]["n"]:
             errors.append("選んだ人には、この本人への同じ種類の続柄が既にある（有効か未確定。%d 本）。何も書いていない。"
@@ -404,6 +426,46 @@ RETURN r.status AS status, r.certainty AS certainty, r.quote AS quote, toString(
        toString(r.aboutDate) AS aboutDate, c IS NOT NULL AS mine"""
 
 
+# ---- 交代の案の前提（正典 v0.18 §7。SEM-HND-01。2027-01-02 河原さん。台帳 G-183） ----
+# 前の人の、終える線。順位で決まる一本（有効・until が空・この本人）。0 本・2 本以上は止める
+PREVIOUS_LINES = """MATCH (:Person {personId: $person})-[r:RELATED_TO {kind: $kind, status: 'Active'}]->(:Client {clientId: $client})
+WHERE r.rank = $rank AND r.until IS NULL
+RETURN toString(r.since) AS since"""
+# 同じ人・同じ本人を指す、未確定の交代・終わりの案（順位は中身を読んで比べる）
+PENDING_HANDOVERS = """MATCH (p:ChangeProposal {kind: 'Handover', status: 'Pending'})-[:TARGETS]->(:Person {personId: $person})
+MATCH (p)-[:ABOUT]->(:Client {clientId: $client})
+RETURN p.changeProposalId AS id, p.payload AS payload ORDER BY id"""
+SUCCESSOR_NOW = "MATCH (p:Person {personId: $id}) RETURN p.status AS status"
+
+
+def _check_handover(tx, plan, node, client, errors):
+    """交代の案の、書く前の前提。理由の文に、人の名前・続柄・引用を入れない（ID・順位・日付だけ）。"""
+    props = node["props"]
+    where = "交代の案 %s" % node["ref"]
+    found = gv.handover_payload_of(props.get("payload"))
+    prev, rank, until = props["targetId"], found["rank"], found["until"]
+    lines = list(tx.run(PREVIOUS_LINES, person=prev, client=client, kind=found["kind"], rank=rank))
+    if len(lines) != 1:
+        errors.append("%s: 前の人 %s の、終える続柄（順位 %d のキーパーソン。有効で、終わりの日が空）が一本に決まらない（%d 本）。"
+                      "何も書いていない。今のキーパーソンを照会で確かめる" % (where, prev, rank, len(lines)))
+    else:
+        start = semantics.iso_day(lines[0]["since"])
+        if start and until < start:
+            errors.append("%s: 終わりの日 %s が、前の人の続柄の始まりの日（%s）より前。何も書いていない" % (where, until, start))
+    older = [r["id"] for r in tx.run(PENDING_HANDOVERS, person=prev, client=client)
+             if (gv.handover_payload_of(r["payload"]) or {}).get("rank") == rank]
+    if older:
+        errors.append("%s: 同じ続柄（前の人 %s・順位 %d）に、未確定の交代・終わりの案が既にある（%s）。何も書いていない。"
+                      "先にある案を承認するか差し戻してから、出し直す" % (where, prev, rank, "・".join(older)))
+    successor = found.get("successorPersonId")
+    made = {n["props"][n["key"]] for n in plan["nodes"] if n["label"] == "Person"}
+    if successor is not None and successor not in made:
+        rows = list(tx.run(SUCCESSOR_NOW, id=successor))
+        if not rows or rows[0]["status"] != "Active":
+            errors.append("%s: 次の人 %s は、有効な人でない（無い・未確定・差し戻し済み）。何も書いていない。未確定なら、先にその人を承認する"
+                          % (where, successor))
+
+
 def _check_changes(tx, plan, errors, warnings):
     """変更の案ごとに、書く前の前提を確かめる。理由の文に、記録の文・事実の文を入れない（ID と日付だけ）。"""
     made = {n["props"][n["key"]]: n for n in plan["nodes"] if n["label"] == "Record"}
@@ -416,6 +478,9 @@ def _check_changes(tx, plan, errors, warnings):
         client = next(r["to"][2] for r in plan["relationships"] if r["type"] == "ABOUT" and r["from"][2] == cid)
         if props["kind"] == "Withdraw":
             _check_withdraw(tx, "取り消しの案 %s" % node["ref"], label, target, client, errors)
+            continue
+        if props["kind"] == "Handover":
+            _check_handover(tx, plan, node, client, errors)
             continue
         what = gv.CHANGE_TARGETS[label]
         day = gv.payload_of(props["payload"])["validTo"]

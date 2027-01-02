@@ -83,6 +83,10 @@ PERSON_AGAIN = ("何も書いていない。印は使い切った。職員に理
                 "submit_proposal からやり直す")
 PERSON_DONE = ("続柄を未確定（Pending）で入れた。だれに足したかは、Claude には返らない。承認・差し戻しは、職員が受付の窓で、名前と根拠を読んでから行う"
                "（照会口で、この本人の支える人の照会（neo4j-support-db の照会 5）から、続柄が未確定の人の ID を引き、review_item を呼ぶ）。人が違っていれば、その続柄を差し戻す")
+HANDOVER_DONE = ("交代の案を未確定（Pending）で入れた。まだ何も変わっていない（前の人は今のまま）。承認・差し戻しは、職員が受付の窓で、前の人・次の人の名前と"
+                 "日付、「今日の緊急時には」の行を読んでから行う。ids の変更の案（CHP-…）を review_item に渡す。根拠の記録（REC-…）が未確定なら、"
+                 "先にその記録を review_item で確かめる。次の人の未確定の続柄は、交代の案と一組で、人の窓（PER-… の review_item）・端末からは"
+                 "承認も差し戻しもできない（交代の案の窓から決める）。だれが前の人・次の人かは、Claude には返らない（尋ねない・言い当てない）")
 BUSY = "何も書いていない。別の窓が開いている。職員にその窓を先に済ませてもらい、閉じてから同じ印でもう一度呼ぶ"
 NO_WINDOW = "何も書いていない。この Mac では窓を出せない。会話で選ぶ形に戻さない。職員に理由（errors）を伝え、管理者に確かめてもらう"
 UNKNOWN = ("書かれたかどうかは分からない。出し直さない。職員に伝え、未確定の一覧で、入っているかを確かめる"
@@ -132,6 +136,10 @@ REVIEW_NEXT = {
 }
 
 
+HANDED = ("。handover は、交代を当てた印（前の人と次の人の ID だけ。名前・日付は返らない）。職員に、交代の案を承認したことと二人の ID を伝える。"
+          "今日の緊急時にだれが出るかは、窓で職員が読んだとおり（Claude は言い当てない。照会口で確かめる）")
+OTHER_RANKS = ("。otherRanks があれば、次の人は、その順位（順位 %s）のキーパーソンでもあり、その続柄は残っている。職員に伝え、"
+               "その順位を終えるなら、終わりの案（補足メモの一行）を出すかを尋ねる（自分で決めて出さない）")
 REMAINING = ("。remaining は、この人の、ほかの本人への未確定の続柄の件数。件数だけを職員に伝え、その本人を開いて review_item で確かめて"
              "もらう（どの本人かは返らない。尋ねない・言い当てない）")
 
@@ -140,7 +148,9 @@ def _review_next(out):
     if out.get("unknown"):
         return UNKNOWN
     if out.get("decision") in ("approved", "reject", "more", "rejected", "withdraw", "withdrawn"):
-        return REVIEW_NEXT[out["decision"]] + (REMAINING if out.get("remaining") else "")
+        hand = out.get("handover") or {}
+        ranks = OTHER_RANKS % "・".join(str(r) for r in hand["otherRanks"]) if hand.get("otherRanks") else ""
+        return REVIEW_NEXT[out["decision"]] + (HANDED if hand else "") + ranks + (REMAINING if out.get("remaining") else "")
     if out.get("first"):
         return REVIEW_NEXT["first"]
     if out.get("window") in ("busy", "unavailable"):
@@ -167,6 +177,11 @@ def _review_summary(out, no_target="本人の仮名か対象の ID を確かめ�
             "。一緒に取り消したものは %d 件" % extra if extra > 0 else "",
             "".join("（%s %s は有効に戻った）" % (r["label"], r["id"]) for r in out.get("restored") or [])
             + "".join("（%s %s は失効に変わった）" % (r["label"], r["id"]) for r in out.get("expired") or []))
+    if out.get("handover"):  # 交代。人の ID だけ（名前・日付は入れない）
+        h = out["handover"]
+        applied += "（交代を当てた：前の人 %s%s%s）" % (
+            h["previousPersonId"], "、次の人 %s" % h["successorPersonId"] if h.get("successorPersonId") else "（終わりだけ）",
+            "。次の人も有効にした" if h.get("personActivated") else "")
     did = {"approved": "承認した", "rejected": "差し戻した"}.get(out.get("decision"))
     rest = "。ほかの本人への未確定の続柄が %d 件残っている" % out["remaining"] if did and out.get("remaining") else ""
     if did and out.get("decided") == "relations":  # 有効な人などの、続柄だけ（2027-01-02 河原さん。台帳 G-180）。人を承認したと言わない
@@ -214,7 +229,8 @@ def staff_id():
 
 def _submit(driver, code, original, proposal_, resource_driver=None):
     mcp_guard.require_personal_allowed(driver)
-    if isinstance(proposal_, dict) and "relations" in proposal_:  # 既にいる人に続柄を足す案：候補の数と印を返すだけ（台帳 G-182）
+    if isinstance(proposal_, dict) and ("relations" in proposal_ or proposal.handover_needs_choice(proposal_)):
+        # 既にいる人に続柄を足す案（台帳 G-182）と、次の人が既にいる人の交代の案（台帳 G-183）：候補の数と印を返すだけ
         out = person_choice.offer(driver, staff_id(), code, original, proposal_)
         found = out.get("personChoice")
         nxt = CHOOSE_PERSON if found and found["choiceToken"] else NO_PERSON if out["stage"] == "choice" else AGAIN
@@ -233,6 +249,8 @@ def _submit(driver, code, original, proposal_, resource_driver=None):
         out = dict(out, pending=0, counts={})
         summary = "%s には何も入れていない（0 件）" % code
     nxt = (DONE + "。" + CHOOSE if out.get("orgChoices") else DONE) if out["ok"] else AGAIN
+    if out["ok"] and out.get("handover"):
+        nxt = HANDOVER_DONE
     return dict(out, code=code, summary=summary, next=nxt)
 
 
@@ -315,7 +333,9 @@ def _choose_person(driver, code, token):
         parts = "・".join("%s %d" % (k, v) for k, v in sorted(out["counts"].items()))
         summary = "%s に未確定（Pending）で %d 件入れた（%s）。職員が窓で選んだ人に、続柄「%s」を足した" % (
             code, out["pending"], parts, person_choice.relation_name(out["relation"]["kind"], out["relation"]["rank"]))
-        return dict(out, code=code, summary=summary, next=PERSON_DONE)
+        if out.get("handover"):
+            summary = "%s に未確定（Pending）で %d 件入れた（%s）。職員が窓で選んだ人を次の人にして、交代の案を入れた" % (code, out["pending"], parts)
+        return dict(out, code=code, summary=summary, next=HANDOVER_DONE if out.get("handover") else PERSON_DONE)
     summary = "%s に書かれたかどうかは分からない" % code if out.get("unknown") else "%s には何も入れていない（0 件）" % code
     return dict(out, pending=0, counts={}, code=code, summary=summary, next=_after_window(out, PERSON_AGAIN))
 
@@ -370,6 +390,14 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     quote を補足メモの一行、rank をその順位にする。続柄の語が無い人（支援者など）は、職員に「キーパーソン：既にいる人（順位 n）」と
     書いてもらう（新しい人には使えない）。既にある有効な記録を根拠にするときは evidenceRecordId を書く（facts と original は要らない）。
     キーパーソンの根拠にできるのは、補足メモの一行だけの記録。
+    キーパーソンの交代・終わりの案（changes の Handover）も、ここから出す。形は {"documentKind": "OwnCaseRecord", "facts": [補足メモの一行の事実],
+    "changes": [{"kind": "Handover", "quote": 補足メモの一行}]}。書けるのは、職員が原文に足した補足メモの決まった一行があるときだけ
+    （「キーパーソンの交代：〈前の人〉から〈次の人〉へ（順位 n、YYYY年M月D日から）」か「キーパーソンの終わり：〈前の人〉（順位 n、YYYY年M月D日まで）」。
+    原文の一行がそれだけ。年・月・日がそろっていなければ職員に尋ねる）。人の ID・日付・順位は書かない（受付が補足メモから読み、前の人は
+    その順位の今のキーパーソンを DB から読む。一本に決まらなければ止まる）。次の人が新しい人なら、newPeople にその一人（続柄つき。KeyPerson は
+    書かない）を書き、changes の successor にその名札を書く。次の人が既にいる人なら、successor も newPeople も書かない：personChoice が返るので、
+    窓が出ることを職員に伝えてから choose_person を呼ぶ（職員が窓で選ぶ）。一回に一つの交代。一緒に書けるのは facts と newPeople だけ。
+    入った交代の案（CHP-…）は、review_item の窓で職員が承認する（承認で、前の人の終わりの日と次の人の続柄が一度に入る）。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")
@@ -449,6 +477,7 @@ def choose_person(code: str, choice_token: str) -> dict:
     呼ぶ前に、職員に「Mac の画面に、続柄を足す人を選ぶ窓が出ます」と伝える。窓は、人の一覧（名前・今の続柄・登録の日）と、
     選んだ人を確かめる窓の二つ。両方を通ったときだけ書く。「選ばない」「やめる」・時間切れ・窓を出せないときは、何も書かない。
     一覧に出るのは、その本人に続柄のある有効な人だけ。未確定の人は出ない（先にその人を承認してから、出し直す）。
+    交代の次の人（既にいる人）も、この窓で職員が選ぶ。前の人と同じ人を選ぶと止まる。入るのは未確定の交代の案で、承認は review_item の窓で行う。
     並べても見分けられない人は選べない。窓は、二つを合わせて 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない。
     choice_token は submit_proposal が返した候補の印（personChoice の choiceToken。一度だけ、短い時間だけ有効）。
     返り値の summary（仮名・件数・足した続柄）を職員にそのまま伝える。ok が偽なら errors をそのまま示し、next のとおりにする。

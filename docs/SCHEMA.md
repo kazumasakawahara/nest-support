@@ -160,7 +160,7 @@
 | `AUDIT_FOR` | AuditLog → （任意のノード） | — |
 | `ACTED_BY` | AuditLog → Staff | — |
 | `DECIDES_ON` | RetentionDecision → Client | — |
-| `TARGETS` | ChangeProposal → NgAction / CarePreference / Record / ChangeProposal | — |
+| `TARGETS` | ChangeProposal → NgAction / CarePreference / Record / ChangeProposal / Person | — |
 
 - 始点・終点の「（…ノード）」は、個人の側の任意のラベル（JSON の `"*"`）
 - `RELATED_TO` の向きは「始点の人が、本人の〈kind〉である」。例：`(母)-[:RELATED_TO {kind: Parent}]->(本人)`。同じ人が家族でキーパーソンでもあるときは、`kind` ごとに一本ずつ張る（同じ `Person` のまま。D8）
@@ -170,7 +170,7 @@
 - `EVIDENCED_BY.linkedBy` は `Gate`（取り込みで新しい事実と一緒に作った）か `Human`（人が既にある事実に結んだ）。既にある事実に結ぶのは人だけ（D5）
 - 資源 DB に無い個人の主治医は `Person` と `RELATED_TO {kind: PrimaryDoctor}`。医療機関は `(Organization)-[:HAS_INVOLVEMENT]->(Involvement {kind: Medical})`。医師をその関わりにつなぐときは `(Person)-[:HAS_INVOLVEMENT]->`
 - `PROVIDED_BY.nameInDocument` は、書面に書かれた提供元の名前（受付が、原文にあることを確かめた文字のまま）。`PROVIDED_BY.searchedName` は、原文の名前では候補を示せず、職員が受付の窓に打った呼び名で候補を引いたときの、その呼び名。どちらも任意で、書くのは受付だけ。作った後は変えない。項目の無い線（v0.15 より前に入ったもの）は、そのまま読む。照会口では返さない（SEMANTICS SEM-REC-07。v0.15）
-- 変更の案（v0.16）：`(ChangeProposal)-[:TARGETS]->(対象)` は一本だけで、（終点の `Record` と `ChangeProposal` は、取り消しの案だけ。v0.17）`targetLabel`・`targetId` と同じものを指す。どの本人の話かを `(ChangeProposal)-[:ABOUT]->(Client)` で必ず一本持つ。根拠は `(ChangeProposal)-[:EVIDENCED_BY]->(Record)` が一本以上（同じ依頼の新しい記録か、既にある有効な記録。既にある記録に結べるのは、変更の案からだけ）。ゲートは、対象がその本人の有効な禁忌・推奨ケアであることを、書く前と当てる前に確かめる。取り消しの案（v0.17）は、根拠の線（`EVIDENCED_BY`）を結ばない（そもそも事実でなかったことに、根拠の記録は求めない。理由は承認のときに職員が書く）。対象は、その本人の有効な禁忌・推奨ケア・記録か、承認済みの失効の案（その対象が有効なもの）
+- 変更の案（v0.16）：`(ChangeProposal)-[:TARGETS]->(対象)` は一本だけで、（終点の `Record` と `ChangeProposal` は、取り消しの案だけ。v0.17。終点の `Person` は、交代の案だけ。v0.18。§7）`targetLabel`・`targetId` と同じものを指す。どの本人の話かを `(ChangeProposal)-[:ABOUT]->(Client)` で必ず一本持つ。根拠は `(ChangeProposal)-[:EVIDENCED_BY]->(Record)` が一本以上（同じ依頼の新しい記録か、既にある有効な記録。既にある記録に結べるのは、変更の案からだけ）。ゲートは、対象がその本人の有効な禁忌・推奨ケアであることを、書く前と当てる前に確かめる。取り消しの案（v0.17）は、根拠の線（`EVIDENCED_BY`）を結ばない（そもそも事実でなかったことに、根拠の記録は求めない。理由は承認のときに職員が書く）。対象は、その本人の有効な禁忌・推奨ケア・記録か、承認済みの失効の案（その対象が有効なもの）
 - `PROVIDED_BY` は、その記録をどの機関から受け取ったか（書面・連絡）。`providerCertainty`（二段の確度の提供元の側）と、第三者から受けた情報の管理を辺で辿るため
 
 ### 4.4 制約と索引
@@ -226,7 +226,7 @@
 - `inferenceBasis`（推定の根拠。2026-11-05 河原さん。台帳 G-57）：機関を推定した関わり（`certainty: Inference`）にだけ持つ。住所そのものと区のコードは持たない。値はゲートが推定の結果から付け、案には書かせない。作った後は変えない
   - `ResidenceAreaAtTheTime`：言及の当時の住所の区から推定した
   - `CurrentResidenceArea`：今の住所の区から推定した（当時の住所が記録に無い、または言及の時期が分からない）
-- `changeKind`（変更の案の種類。2027-01-01 河原さん。台帳 G-167）：v0.16 の値は `Expire`（失効。前は事実だったが、今は当てはまらない）だけ。v0.17 で `Withdraw`（取り消し。そもそも事実でなかった。台帳 G-170）を足した。交代（`Handover`）は v0.18 で足した（台帳 G-176。当てる処理ができるまで、ゲートは交代の案を止める）。記録の種類（`auditAction`）に `Expire`・`Withdraw` は足さない。承認して当てたときの記録は、変更の案の `Approve` 一件。取り消しで外したものには、`Inactivate` を一件ずつ足す。`Inactivate` は、取り消しだけが使う（交代で終えた続柄には書かない。状態を変えないため。v0.18）
+- `changeKind`（変更の案の種類。2027-01-01 河原さん。台帳 G-167）：v0.16 の値は `Expire`（失効。前は事実だったが、今は当てはまらない）だけ。v0.17 で `Withdraw`（取り消し。そもそも事実でなかった。台帳 G-170）を足した。交代（`Handover`）は v0.18 で足した（台帳 G-176。当てる処理は、台帳 G-183 で作った）。記録の種類（`auditAction`）に `Expire`・`Withdraw` は足さない。承認して当てたときの記録は、変更の案の `Approve` 一件。取り消しで外したものには、`Inactivate` を一件ずつ足す。`Inactivate` は、取り消しだけが使う（交代で終えた続柄には書かない。状態を変えないため。v0.18）
 - `certificateType`・`publicAssistanceType` の値は制度の名前から付けた英語で固定する（2026-11-05 河原さん。台帳 G-39）。日本語の表示名と根拠の条番号は `docs/SEMANTICS.md`（N-27）で持ち、この正典には書かない。条番号は e-Gov で照合するまで SEMANTICS の側に【未照合】を付ける
 
 ## 5. 資源の側
@@ -398,7 +398,7 @@
       "AUDIT_FOR":           {"from": ["AuditLog"], "to": ["*"], "required": [], "optional": []},
       "ACTED_BY":            {"from": ["AuditLog"], "to": ["Staff"], "required": [], "optional": []},
       "DECIDES_ON":          {"from": ["RetentionDecision"], "to": ["Client"], "required": [], "optional": []},
-      "TARGETS":             {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal"], "required": [], "optional": []}
+      "TARGETS":             {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal", "Person"], "required": [], "optional": []}
     }
   },
   "idPrefixes": {
@@ -470,7 +470,7 @@
 
 ## 変更履歴
 
-- v0.18（2027-01-02）：河原さんの決定（台帳 G-175・G-176。計画 `docs/proposals/2027-01-02-handover-plan.md`）。交代。列挙 `changeKind` に `Handover`（§4.5）、交代の案の中身と終える続柄の決め方（§7）、終えた続柄の状態は変えず `until` だけを書く（§3.2 の後の決まり。前は「`Inactive` を書く」）、終わりの日の数え方（`until`・`endDate` の日までは続き、翌日から終了。前は、続柄・関わりは「今日以前なら終了」）。新しいラベル・関係・項目・制約は無い。当てる処理は次の段で作る（それまで、ゲートは交代の案を止める）
+- v0.18（2027-01-02）：河原さんの決定（台帳 G-175・G-176。計画 `docs/proposals/2027-01-02-handover-plan.md`）。交代。列挙 `changeKind` に `Handover`（§4.5）、交代の案の中身と終える続柄の決め方（§7）、終えた続柄の状態は変えず `until` だけを書く（§3.2 の後の決まり。前は「`Inactive` を書く」）、終わりの日の数え方（`until`・`endDate` の日までは続き、翌日から終了。前は、続柄・関わりは「今日以前なら終了」）。新しいラベル・関係・項目・制約は無い。当てる処理は次の段で作る（それまで、ゲートは交代の案を止める）。2027-01-02 の追記（台帳 G-183）：当てる処理を作り、ゲートは交代の案を受ける。§4.3 の表と末尾の JSON の `TARGETS` の終点に `Person` を足した（§7 の文に合わせた。表の直し忘れ）
 - v0.17（2027-01-01）：河原さんの決定（台帳 G-162・G-169・G-170。計画 `docs/proposals/2027-01-01-withdraw-plan.md`）。取り消し。列挙 `changeKind` に `Withdraw`（§4.5）、関係 `TARGETS` の終点に `Record`・`ChangeProposal`（§4.3）。取り消しの案は `payload` が `{}`、根拠の線を結ばない（§4.2・§4.3）。承認で、対象と一緒に外れるもの（事実・続柄・`CONFIRMS` で結ばれた確認の記録・承認済みの失効の案）を `Inactive` にし、外したもの一つずつに `Inactivate` の記録、理由（`reason`）は取り消しの案の `Approve` の記録一件にだけ書く。失効の案が外れたら対象の `validTo` を決め直す。禁忌・推奨ケアを作るときの `validTo` はゲートが止める（§7）。ラベル・項目・記録の種類は足していない。読み方は SEMANTICS SEM-WDR-01。機械検証ブロックの version は 0.5 のまま
 - v0.16（2027-01-01）：河原さんの決定（台帳 G-160〜G-162・G-167。変更案 `docs/proposals/2026-12-31-canon-v016-change-proposal.md`、計画 `docs/proposals/2027-01-01-expire-plan.md`）。ノード `ChangeProposal`（接頭辞 `CHP`。§3・§4.2）、関係 `TARGETS`（§4.3）、`ABOUT`・`EVIDENCED_BY` の始点に `ChangeProposal`、列挙 `changeKind`（値は `Expire` だけ。§4.5）、承認で対象の `validTo` を同じトランザクションで書く決まり（§7）。`validTo` は v0.15 までに既にあり、項目は足していない。取り消し（`Withdraw`）は v0.17、交代（`Handover`）は v0.18 で足す（前の決定「v0.16 で値は三つ」は「三つを、作る順に一つずつ足す」と読み替えた）。失効の読み方は SEMANTICS SEM-EXP-01。機械検証ブロックの version は 0.5 のまま
 - v0.15（2026-12-31）：河原さんの決定（台帳 G-155・G-156。変更案 `docs/proposals/2026-12-31-l-canon-provider-name.md`）。関係 `PROVIDED_BY` に任意の項目 `nameInDocument`・`searchedName` を足した（作った後に変えない。§4.3、§10、JSON の `immutableByRelationship`）。ノード・列挙値・`Record` の項目は変えていない。書面の事実の情報源を `DocumentOnly` にそろえる決まりと、二つの項目を照会口で返さない決まりは SEMANTICS SEM-REC-07。機械検証ブロックの version は 0.5 のまま。`ChangeProposal` は v0.16 にずれる

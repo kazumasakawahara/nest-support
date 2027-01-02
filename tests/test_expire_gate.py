@@ -62,7 +62,7 @@ def test_the_change_proposal_has_its_shape_and_only_expire():
     assert C["idPrefixes"]["ChangeProposal"] == "CHP" and ids.LABEL_PREFIX["ChangeProposal"] == "CHP"
     assert C["personal"]["immutableByLabel"]["ChangeProposal"] == ["kind", "targetLabel", "targetId", "payload"]
     rels = C["personal"]["relationships"]
-    assert rels["TARGETS"] == {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal"],
+    assert rels["TARGETS"] == {"from": ["ChangeProposal"], "to": ["NgAction", "CarePreference", "Record", "ChangeProposal", "Person"],
                                "required": [], "optional": []}  # v0.17：終点の Record・ChangeProposal は、取り消しの案だけ
     assert "ChangeProposal" in rels["ABOUT"]["from"] and "ChangeProposal" in rels["EVIDENCED_BY"]["from"]
     assert "Expire" not in C["enums"]["auditAction"], "記録の種類に Expire は足さない（2026-12-30 の決定）"
@@ -143,7 +143,7 @@ def test_a_change_request_of_the_right_shape_passes_and_is_pending():
 @pytest.mark.parametrize("nodes, rels, word", [
     ([_change(origin="Human")], None, "未確定"),                                   # 人が直接作ると、承認を通らずに有効になる
     ([_change(kind="Withdraw")], None, "payload"),                                  # v0.17：取り消しの案に、終わりの日と根拠は書けない
-    ([_change(kind="Handover")], None, "changeKind"),
+    ([_change(kind="Handover")], None, "交代の案の targetLabel は Person"),   # 交代の案は、人を指す（台帳 G-183）
     ([_change(label="Record", target=REC)], _rels("Record", REC), "禁忌"),
     ([_change(target="NGA-bad")], None, "targetId"),
     ([_change(label="CarePreference")], None, "targetId"),                          # ラベルと ID の頭が合わない

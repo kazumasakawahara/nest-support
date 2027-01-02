@@ -187,6 +187,38 @@ def held_relation_state(driver, client_id, proposal):
     return certainty, errors
 
 
+# 交代の案の前の人：順位で決まる一本（有効・終わりの日が空・この本人・その種類。2027-01-02 河原さん。台帳 G-183）
+HANDOVER_PREVIOUS = """MATCH (p:Person)-[r:RELATED_TO {kind: $kind, status: 'Active'}]->(:Client {clientId: $clientId})
+WHERE r.rank = $rank AND r.until IS NULL
+RETURN p.personId AS id ORDER BY id"""
+
+
+def _handover_memo(proposal):
+    changes = proposal.get("changes") if isinstance(proposal, dict) else None
+    if not intake.is_handover(proposal) or len(changes) != 1 or not isinstance(changes[0].get("quote"), str):
+        return None
+    return intake.handover_of(changes[0]["quote"])
+
+
+def handover_needs_choice(proposal):
+    """交代の案で、次の人が既にいる人（職員が窓で選ぶ）か。新しい人（successor・newPeople）と、終わりだけの案は、選ばない。"""
+    h = _handover_memo(proposal)
+    return bool(h and h["form"] != "End" and proposal["changes"][0].get("successor") is None and not proposal.get("newPeople"))
+
+
+def handover_previous(driver, client_id, proposal):
+    """交代の案の前の人を、補足メモの順位で読む。返り値 (previous, 止める理由)。交代の案でない・補足メモを読めないときは (None, None)
+    （書き方の誤りは、入口の点検が言う）。0 本・2 本以上なら止める。理由の文に、人の ID・名前・続柄の語を入れない。"""
+    h = _handover_memo(proposal)
+    if not h or h["rank"] < 1:
+        return None, None
+    records, _, _ = driver.execute_query(HANDOVER_PREVIOUS, {"clientId": client_id, "kind": "KeyPerson", "rank": h["rank"]}, database_="neo4j")
+    if len(records) != 1:
+        return None, ["changes 1: 順位 %d の今のキーパーソン（有効で、終わりの日が空の続柄）が一本に決まらない（%d 本）。何も書いていない。"
+                      "職員に、今のキーパーソンと順位を照会口で確かめてもらう（順位が違えば、補足メモを書き直してもらう）" % (h["rank"], len(records))]
+    return {"personId": records[0]["id"]}, None
+
+
 def _choices(resource_driver, proposal, made_ids, staff_id, code, now, store):
     """orgName のある関わりごとに、候補の数と候補の印を返す。候補の中身は返さない（職員が、受付の出す窓で見て選ぶ）。"""
     out = []
@@ -228,7 +260,12 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     certainty, stopped = held_relation_state(driver, client_id, proposal)  # 続柄・関わりを、既にある記録を根拠に足す形（台帳 G-182）
     if stopped:
         return _stop("intake", stopped)
-    checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex, held_certainty=certainty)
+    if handover_needs_choice(proposal):   # 交代の次の人が既にいる人：職員が窓で選ぶ（nest/gate/person_choice.py。台帳 G-183）
+        return _stop("input", ["交代の次の人が既にいる人の案は、書き込み受付（submit_proposal → choose_person）で、職員が窓で人を選んで出す"])
+    previous, stopped = handover_previous(driver, client_id, proposal)
+    if stopped:
+        return _stop("intake", stopped)
+    checked = intake.check(proposal, original, staff_id, "req-proposal-" + uuid.uuid4().hex, held_certainty=certainty, previous=previous)
     if not checked["ok"]:
         return _stop("intake", checked["errors"], checked["warnings"])
     warnings = list(checked["warnings"])
@@ -245,6 +282,6 @@ def submit(driver, staff_id, code, original, proposal, resource_driver=None, now
     warnings += out.get("warnings") or []  # ゲートの注意（差し戻した記録と同じ内容など。台帳 G-145）
     made = [n for n in checked["request"]["nodes"] if n["origin"] == "AiExtracted"]
     return {"ok": True, "pending": len(made), "counts": dict(Counter(n["label"] for n in made)),
-            "ids": out.get("ids", {}), "warnings": warnings,
+            "ids": out.get("ids", {}), "warnings": warnings, "handover": intake.is_handover(proposal),
             "orgChoices": _choices(resource_driver, proposal, out.get("ids", {}), staff_id, code, now,
                                    org_link.STORE if store is None else store)}
