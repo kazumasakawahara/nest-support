@@ -83,7 +83,8 @@ def test_a_handover_on_the_next_day_is_not_a_rank_overlap_but_a_shared_day_is(dr
     q = _query("data-quality-agent", "keyPersons", "guardianship")
     head = "MATCH (c:Client) WHERE c.status = 'Active'\n"
     [row] = _run(driver, q.replace(head, "MATCH (c:Client) WHERE c.status = 'Active' AND c.displayCode = $code\n"), code=lastday["code"])
-    assert (row["keyPersons"], row["kpEnded"]) == (2, 1)
+    # 2027-01-02 河原さん（台帳 G-179）：今のキーパーソンの数に、明日から始まる人（b）を数えない（前は 2）。開始前の人は kpLater
+    assert (row["keyPersons"], row["kpLater"], row["kpEnded"]) == (1, 1, 1)
 
 
 def test_the_withdraw_window_does_not_count_those_who_ended(driver, lastday):

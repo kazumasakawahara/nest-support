@@ -65,3 +65,16 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 - 練習用の DB を通すとき（3 と同じ）、「確認の状況」の照会が返す列に `endedUndated` が、data-quality-agent の照会 2 に `gdEnded`・`gdUndated` が増えています。見るのは、例外なく流れることです
 - 正典の版は変えていません（v0.18 のまま。`apply_schema.py --write` は、流し直さなくてよい見立てです）
 
+## 6. （二）の一つ目の区切り（台帳 G-179。計画の 29〜34）を確かめる
+
+0〜1 と同じ命令で流します（`git pull` の後）。クラウドでは 3329 合格・311 省略・ずれ 0 でした。**人が本物の窓で見るものは、この区切りにはありません**（人を選ぶ窓と交代の窓は、（二）の終わりに、一つの通しで 2 回にまとめます）。
+
+- 足した DB を使う試験は `tests/test_handover_two_live.py`（3 本。まだ一度も流していない）。期待値を直したのは `tests/test_end_day_live.py` の 86〜87 行
+- **本物の DB で初めて流す書き方が四つあります。** 落ちたら、試験の名前と、`E` で始まる行を教えてください
+  - 残りの数の、禁忌・推奨ケアの条件（`nest/gate/approve.py` の `W_COUNTS`）：`COUNT { (c)-[:MUST_AVOID]->(n:NgAction {status: 'Active'}) WHERE n.validTo IS NULL OR n.validTo >= today }`
+  - 続柄を一本だけ外す条件（`SET_RELATION_INACTIVE`）：`WHERE r.kind = $kind AND $record IN r.evidenceRecordIds AND coalesce(r.rank, -1) = coalesce($rank, -1)`
+  - 並び順に足した条件（emergency-protocol・visit-prep・neo4j-support-db）：`ORDER BY CASE rt.kind … END, CASE WHEN rt.since IS NOT NULL AND rt.since > today THEN 1 ELSE 0 END, rt.rank`（neo4j-support-db は `RETURN` の後ろ）
+  - 今のキーパーソンの数（data-quality-agent の照会 2）：`sum(CASE WHEN p IS NULL OR rt.since > today THEN 0 ELSE 1 END) AS keyPersons`
+- 正典の版は変えていません（v0.18 のまま）
+- 合流したら、claude.ai に入れ直すスキルは 4 本：emergency-protocol・visit-prep・neo4j-support-db・data-quality-agent。（二）の残りでもスキルを変えるので、（二）の終わりにまとめて入れ直してもかまいません
+
