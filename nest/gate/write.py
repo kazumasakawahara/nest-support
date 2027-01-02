@@ -407,7 +407,7 @@ def _check_withdraw(tx, where, label, target, client, errors):
     rows = list(tx.run(WITHDRAW_TARGET_NOW % (label, key_of(label), WITHDRAW_MINE[label]), id=target, client=client))
     now = rows[0] if rows else None
     if not now or not now["mine"]:
-        errors.append("%s: 対象 %s は、この本人の%sでない（無いか、ほかの本人のもの）" % (where, target, what))
+        errors.append("%s: 対象 %s は、この本人の%sでない（無いか、ほかの本人のもの）" % (where, target, gv.withdraw_not_mine(label)))
     elif label == "ChangeProposal" and now["kind"] not in ("Expire", "Handover"):
         errors.append("%s: 対象 %s は失効の案でも交代の案でもない。取り消せる変更の案は、承認済みの失効の案と交代の案だけ" % (where, target))
     elif now["status"] == "Pending":

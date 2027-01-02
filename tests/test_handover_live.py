@@ -328,7 +328,8 @@ def test_a_new_person_becomes_the_next_and_is_approved_with_the_handover(driver,
     audits = _one(driver, "MATCH (a:AuditLog {action: 'Approve'}) WHERE a.targetId IN [$chp, $p] AND a.targetLabel IN ['ChangeProposal', 'Person', 'RELATED_TO'] "
                           "RETURN a.targetLabel AS label, a.requestId AS request, a.selfApproval AS self ORDER BY label", chp=chp, p=new)
     assert [a["label"] for a in audits] == ["ChangeProposal", "Person"], "監査の記録は、案の承認と、有効になった人の承認（続柄の分は無い）"
-    assert audits[0]["request"] == audits[1]["request"] and audits[1]["self"] is False
+    # 2027-01-02 河原さん 13:29（台帳 G-185）：この試験は同じ職員が案を出して承認するので、案の分も人の分も True
+    assert audits[0]["request"] == audits[1]["request"] and audits[0]["self"] is True and audits[1]["self"] is True
 
 
 # ---- 差し戻し ----
@@ -499,6 +500,24 @@ def test_an_end_alone_is_withdrawn_and_the_person_continues(driver, admin):  # n
     assert "次の人" not in found["text"] and "承認すると、今日（%s）の緊急時には：前の人が出る" % TODAY in found["text"]
     assert done["ok"] and done["withdrawn"]["handovers"][0]["successorPersonId"] is None, done
     assert _now(driver, s) == [s["mother"]]
+
+
+def test_withdrawing_an_end_while_another_holds_the_rank_says_two_and_does_not_stop(driver, admin):  # noqa: F811
+    """2027-01-02 河原さん 13:29（台帳 G-185）：母の終わりの案を承認 → 姉が順位 1 になる → 終わりの案を取り消す。
+    姉の順位 1 は、試験用の DB に直接書く（準備だけ。順位 2 の線の順位を 1 に書き換える）"""
+    s = _scene(driver, admin, family(sister=({"kind": "Sibling"}, {"kind": "KeyPerson", "rank": 2})))
+    out, _ = _give(driver, admin, s, end_memo(day(-1)))
+    _approve_records(driver, admin, s)
+    assert _approve(driver, admin, s, out["ids"]["change-1"])["ok"]
+    driver.execute_query("MATCH (:Person {personId: $p})-[r:RELATED_TO {kind: 'KeyPerson', rank: 2}]->(:Client {clientId: $c}) SET r.rank = 1",
+                         {"p": s["sister"], "c": s["client"]}, database_="neo4j")
+    assert [r["rank"] for r in _lines(driver, s, s["sister"])] == [1]
+    _, found, done = _withdraw(driver, admin, s, out["ids"]["change-1"])
+    assert not found.get("blocked") and "戻すと、順位 1 のキーパーソンが二人になる" in found["text"], found["text"]
+    assert done["ok"] and done["withdrawn"]["handovers"][0]["previousRestored"] is True, done
+    assert done["withdrawn"]["handovers"][0]["sameRank"] == 2, done
+    assert sorted(_now(driver, s)) == sorted([s["mother"], s["sister"]])
+    _no_names(done)
 
 
 # ---- 次の人を選び間違えたときの出し直し（直し 1。台帳 G-184） ----

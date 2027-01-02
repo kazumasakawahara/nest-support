@@ -171,3 +171,18 @@ def test_the_withdraw_replies_the_live_helpers_read_have_those_keys():
         assert key in body, key
     from nest.gate import review_window as rw
     assert "blocked=bool(plan[\"errors\"])" in inspect.getsource(rw) and 'expect={"withdraw": ap.withdraw_mark(plan)}' in inspect.getsource(rw)
+
+
+def test_the_two_at_one_rank_the_live_test_looks_for(live):
+    """DB を使う試験が見る期待値（窓の一行、返事の sameRank、同じ職員の承認は selfApproval が真）を、DB なしでも確かめる（台帳 G-185）"""
+    import inspect
+    from nest.gate import review_window as rw
+    from tests import test_handover_double as hd
+    from tests import test_handover_withdraw as hw
+    w = hd.with_others(hw.by_proposal(successor=None), hd.other())
+    raw = {"code": "C-7K3M9Q", "label": "ChangeProposal", "id": hw.WDR, "node": {"kind": "Withdraw"}, "withdraw": w, "evidence": []}
+    assert "戻すと、順位 1 のキーパーソンが二人になる" in rw.compose(raw, {})
+    assert '"sameRank"' in inspect.getsource(ap._run)
+    body = inspect.getsource(live.test_withdrawing_an_end_while_another_holds_the_rank_says_two_and_does_not_stop)
+    assert "戻すと、順位 1 のキーパーソンが二人になる" in body and '["sameRank"] == 2' in body
+    assert "selfApproval" in inspect.getsource(ap._person_audit)

@@ -443,6 +443,11 @@ CHANGE_TARGETS = {"NgAction": "禁忌", "CarePreference": "推奨ケア"}  # 失
 WITHDRAW_TARGETS = {"NgAction": "禁忌", "CarePreference": "推奨ケア", "Record": "記録", "ChangeProposal": "承認済みの失効の案"}
 
 
+def withdraw_not_mine(label):
+    """「この本人の○でない」の○。変更の案は、失効の案か交代の案か分からないので、両方を言う（2027-01-02 河原さん。台帳 G-185）。"""
+    return "承認済みの失効の案か交代の案" if label == "ChangeProposal" else WITHDRAW_TARGETS.get(label, "対象")
+
+
 def payload_of(text):
     """変更の案の payload（JSON の文字列）を読む。{"validTo": "YYYY-MM-DD"（実在する日）} だけを受け、ほかは None。"""
     try:

@@ -291,3 +291,19 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 窓で見ないこと（自動の試験で確かめます）：新しい人が次の人になる交代と、その引用の行、後の案があって止まる取り消し、前の人が戻らない取り消し、記録の取り消しで交代の案が一緒に外れる窓。
 
 知らせていただきたいこと：全試験の結果（件数）、初めて流す照会の文で落ちたもの、窓 1〜3 で見たこと（読みにくい所を含む）、計画の 61（違えた所）と 62（Claude が決めた所 (a)〜(j) と、足したい所の四行）の可否。
+
+## 12. a605112 への直し三つ（台帳 G-185。計画の 65）を確かめる
+
+```bash
+git pull
+uv run python scripts/check_drift.py        # ずれ 0 件
+uv run pytest -q                            # クラウドでは 3859 合格・351 省略
+docker compose --env-file ~/.config/nest/neo4j-redesign.env up -d neo4j-test
+NEST_DB_TARGET=test NEST_LIVE_DB=1 uv run pytest -q
+docker compose --env-file ~/.config/nest/neo4j-redesign.env stop neo4j-test
+```
+
+- 前に落ちた 1 本（`test_a_new_person_becomes_the_next_and_is_approved_with_the_handover`）は、期待を直しました
+- 足した DB を使う試験は 1 本：`test_withdrawing_an_end_while_another_holds_the_rank_says_two_and_does_not_stop`（母の終わりの案を承認 → 姉を順位 1 に → 終わりの案を取り消す。止まらず、窓に「戻すと、順位 1 のキーパーソンが二人になる」、返事に人数 2）
+- **本物の DB で初めて流す照会の文**：`nest/gate/approve.py` の `W_HANDOVER_OTHERS`（同じ順位の、ほかの人の有効な続柄を読む。取り消しの窓を開くたびに流れます）
+- 窓の通し（11-2）は変わりません。窓 3 に「戻すと、…二人になる」の行が出るのは、同じ順位にほかの有効な人がいるときだけです（11-2 の通しでは出ません）

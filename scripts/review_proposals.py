@@ -534,6 +534,8 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
             print("終わりの日を決め直した：%s %s（前は %s → %s）" % (v["label"], v["id"], v["before"] or "無い", v["after"] or "無い"))
         for h in gone.get("handovers") or []:   # 交代の取り消し（人の ID だけ）
             print("前の人 %s の終わりの日を空に戻した" % h["previousPersonId"] if h["previousRestored"] else ap.GONE_FOR_GOOD)
+            if h.get("sameRank"):
+                print("同じ順位（%s）の有効なキーパーソンが %d 人になった" % (h["rank"], h["sameRank"]))
             if h.get("successorPersonId"):
                 print("次の人 %s のキーパーソン（順位 %s）の続柄を外した（人と、ほかの続柄は残っている）" % (h["successorPersonId"], h["rank"]))
         for r in gone["restored"]:

@@ -417,7 +417,7 @@ def _stop_line(stop):
     if kind == "missing":
         return "取り消す対象が見つからない。管理者が確かめる"
     if kind == "notMine":
-        return "取り消す対象は、この本人の%sでない" % name
+        return "取り消す対象は、この本人の%sでない" % (ap.gv.withdraw_not_mine(stop.get("label")) if stop.get("label") in ap.gv.WITHDRAW_TARGETS else name)
     if kind == "notActive":
         return "取り消す対象は、有効でない（%s）。取り消せるのは、有効なものだけ" % STATE_WORDS.get(stop.get("status"), "状態を読めない")
     if kind == "notExpire":
