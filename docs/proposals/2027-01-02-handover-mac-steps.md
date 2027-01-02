@@ -92,3 +92,11 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
   - 順位の重なり（`nest/gate/write.py` の `RANK_TAKEN`）：`(r.until IS NULL OR r.until >= date($from)) AND ($until IS NULL OR r.since IS NULL OR r.since <= date($until))`
 - 正典の版は変えていません（v0.18 のまま）。`scripts/apply_schema.py --write` は要りません
 - スキルは narrative-extractor を変えました（守ること 13）。入れ直しは、四つ目の後の合流のときにまとめて
+
+## 8. 二つ目の区切りの直し（台帳 G-181。計画の 42〜46）を確かめる
+
+0〜1 と同じ命令で流します（`git pull` の後）。クラウドでは 3484 合格・322 省略・ずれ 0 でした。人が本物の窓で見るものはありません。合流もしません。
+
+- 足した DB を使う試験は 2 本（`tests/test_person_open_client_live.py` の終わり）。本物の DB で初めて流す書き方はありません
+- 入口の点検を手で試すときの文は、`tests/test_key_person_memo_only.py` に並べました（止まる文と、通る文）。ほかに止まるべき文が通ったら、その文を教えてください
+- 正典の版は変えていません（v0.18 のまま）。SEMANTICS に表を一つ足しました（同じ人を指すとみなす語の組）。`scripts/apply_schema.py --write` は要りません

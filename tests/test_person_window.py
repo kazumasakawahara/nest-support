@@ -193,3 +193,13 @@ def test_other_labels_are_called_as_before(world):  # noqa: F811
         gate.approve = plain
     assert out["ok"] and seen == [{}], "人でない対象には、本人の仮名を渡さない"
     assert "decided" not in out and "remaining" not in out
+
+
+def test_a_pending_person_with_relations_only_for_other_clients_opens_no_window():
+    """話した人としてこの本人の未確定に出ていても、続柄がほかの本人へのものだけなら、窓を出さない（2027-01-02 河原さん 09:49。台帳 G-181）"""
+    term = rw._terminal()
+    db = _Db([(term.PENDING[:40], [{"label": "Person", "node": {"personId": PER, "familyName": "架空", "status": "Pending"}, "codes": [CODE]}]),
+              (ap.PERSON_SCOPE[:60], _scope_rows("Pending", 0, 2))])
+    found = rw._read(db, CODE, "Person", PER)
+    assert found["errors"] == [ap.NOT_HERE % PER]
+    assert OTHER not in found["errors"][0]

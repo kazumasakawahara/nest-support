@@ -164,15 +164,13 @@ FACT_KEYS = {"quote", "text", "recordKind", "certainty", "providerCertainty", "i
 PERSON_KEYS = {"ref", "familyName", "givenName", "familyNameKana", "givenNameKana", "relation"}
 # 新しい人と本人との続柄（2026-11-12 河原さん。SEMANTICS SEM-REC-06。台帳 G-102）。案に書けるのは親族の 8 つと主治医・近隣だけ
 RELATION_KEYS = {"kind", "quote"}
-# 新しい人をキーパーソンにする（2027-01-02 河原さん。台帳 G-180。SEMANTICS SEM-REC-06）。書けるのは、自分の記録の案で、原文に事実として
-# 書いてあるときか、補足メモに決まった一行があるときだけ。順位は引用に書かれた数字（Claude が番号を決めない）
+# 新しい人をキーパーソンにする（2027-01-02 河原さん。台帳 G-180・G-181。SEMANTICS SEM-REC-06）。書けるのは、自分の記録の案で、
+# 職員が原文に足した補足メモの決まった一行があるときだけ（原文の事実からは書かない）。順位はその一行に書かれた数字（Claude が番号を決めない）
 KEY_PERSON_KEYS = RELATION_KEYS | {"rank"}
 MEMO_HEAD = "キーパーソン"
 MEMO_FORM = "キーパーソン：〈呼び方〉（順位 n）"
 MEMO_LINE = re.compile(r"^キーパーソン[：:](?P<who>(?:(?!順位)[^（）()0-9０-９])+?)(?:[（(]順位(?P<rank>[0-9]+)[）)])?$")   # 空白を除いた後の形
-RANK_IN_QUOTE = re.compile(r"順位([0-9]+)")
-# 希望・推測の言い方（原文の事実として読めない）。補足メモの一行には当てない（職員が決めて書いた一行）
-NOT_A_FACT_WORDS = ("ほしい", "欲しい", "希望", "したい", "つもり", "かもしれ", "だろう", "と思う", "らしい", "予定", "検討")
+MARKS_AT_ENDS = re.compile(r"^(?:【[^】]*】)+|(?:【[^】]*】)+$")   # 行の初めと終わりの確度の印
 PROPOSABLE_RELATIONS = ("Parent", "Child", "Spouse", "Partner", "Sibling", "Grandparent", "Grandchild", "OtherRelative",
                         "PrimaryDoctor", "Neighbor")
 RELATION_REDO = "続柄を書かない案で出し直せる。その人は本人と結ばれないので、後で結ぶ必要がある"
@@ -350,8 +348,30 @@ def _relations_of(person):
     return None
 
 
-def _key_person_problem(p, rel, others, facts_by_quote):
-    """キーパーソンの一件を書けない理由（書ければ None）。others は、同じ人のほかの続柄（姉など）。"""
+def memo_of(quote):
+    """補足メモの決まった一行（キーパーソン：〈呼び方〉（順位 n））なら (呼び方, 順位の数字 | None)、違えば None。空白は除いて読む。"""
+    found = MEMO_LINE.match(_norm(quote)) if isinstance(quote, str) else None
+    return (found.group("who"), int(found.group("rank")) if found.group("rank") else None) if found else None
+
+
+def _same_words(word):
+    """その語と同じ人を指すとみなす語（SEM-REC-06 の組の表。組に無い語は、その語だけ）"""
+    for group in semantics.same_relation_words():
+        if word in group:
+            return set(group)
+    return {word}
+
+
+def _is_own_line(quote, original):
+    """補足メモの一行が、原文で一行それだけか（確度の印【…】は除く）。前後にほかの文があれば、打ち消しや昔の話のことがある"""
+    want = _norm(quote)
+    return any(MARKS_AT_ENDS.sub("", _norm(line)) == want for line in (original or "").splitlines())
+
+
+def _key_person_problem(p, rel, others, facts_by_quote, original, person):
+    """キーパーソンの一件を書けない理由（書ければ None）。others は、同じ人のほかの続柄（姉など）。
+    書けるのは、職員が原文に足した補足メモの決まった一行だけ（2027-01-02 河原さん 09:49。台帳 G-181）。原文の事実からは書かない
+    （打ち消し・昔の話・だれのことかを、語の一覧では読み分けられない）。"""
     if p.get("documentKind") != "OwnCaseRecord":
         return "他の機関の書面だけを根拠に、キーパーソンは書けない。キーパーソンを決めるのは自分の事業所。自分の記録（補足メモ）で出す"
     quote, rank = rel.get("quote"), rel.get("rank")
@@ -361,32 +381,45 @@ def _key_person_problem(p, rel, others, facts_by_quote):
     if fact.get("certainty") == "Inference":
         return "根拠が推測（見立て）だけ。キーパーソンは、希望や推測では書かない"
     text = _norm(quote)
-    memo = text.startswith(MEMO_HEAD)
-    found = MEMO_LINE.match(text) if memo else None
-    if memo and not found:
+    if not text.startswith(MEMO_HEAD):
+        return ("キーパーソンを案に書けるのは、職員が原文に足した補足メモの一行（%s）があるときだけ。原文の事実からは書かない"
+                "（打ち消し・昔の話・だれのことかを読み違えるため）。職員に、補足メモの一行を足してもらう（Claude が足さない）" % MEMO_FORM)
+    memo = memo_of(quote)
+    if memo is None:
         return "補足メモの書き方が違う。職員に、一行を「%s」の形で書き直してもらう（Claude が書き直さない）" % MEMO_FORM
-    if not memo and any(w in text for w in NOT_A_FACT_WORDS):
-        return ("引用が、希望・推測の言い方（%s）。原文に事実として書いてあるときだけ書ける。職員が決めたことなら、補足メモに「%s」の"
-                "一行を足してもらう" % ("・".join(w for w in NOT_A_FACT_WORDS if w in text), MEMO_FORM))
+    who, written = memo
     ask = "職員に順位を尋ね、補足メモに「%s」の一行を書いてもらう（Claude が番号を決めない）" % MEMO_FORM
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
         return "順位（rank）が無いか、1 以上の整数でない。%s" % ask
-    written = found.group("rank") if memo else (RANK_IN_QUOTE.search(text) or [None, None])[1]
     if written is None:
         return "順位が引用に書かれていない。%s" % ask
-    if int(written) != rank:
-        return "順位 %d が、引用に書かれた順位（%s）と違う。引用のとおりに書く" % (rank, written)
+    if written != rank:
+        return "順位 %d が、引用に書かれた順位（%d）と違う。引用のとおりに書く" % (rank, written)
+    if not _is_own_line(quote, original):
+        return ("補足メモは、原文の一行がそれだけであること（前後にほかの文があると、打ち消しや昔の話のことがある）。職員に、"
+                "一行を「%s」だけにして書き直してもらう" % MEMO_FORM)
+    if who not in {w for ws in semantics.relation_words().values() for w in ws}:
+        return ("補足メモの呼び方は、続柄の語の一覧（SEMANTICS SEM-REC-06）にある語ちょうど一つだけ（「姉」「母」など。ほかの字を足さない）。"
+                "職員に書き直してもらう")
     if not others:
         return "キーパーソンにする新しい人には、続柄（姉・母など）も一緒に書く（relation を二つの一覧にする。その人がだれかを照らすため）"
-    who = found.group("who") if memo else text
-    words = {v for _, v in relation_words_in(who)}
-    if not any(o.get("kind") in words for o in others):
-        return ("%sと、この人の続柄（%s）が合わない。別の人のことなら、その人の名札に書く" % (
-            "補足メモの呼び方" if memo else "引用の続柄の語", "・".join(str(o.get("kind")) for o in others)))
+    same = _same_words(who)
+    words = {w for w, _ in relation_words_in(others[0].get("quote"))}
+    if not words & same:
+        return "補足メモの呼び方（%s）と同じ語が、この人の続柄の引用に無い（続柄の値が同じでも、語が違えば別の人）。別の人のことなら、その人の名札に書く" % who
+    if words - same:
+        return ("この人の続柄の引用に、続柄の語が二つ以上ある（%s）。どの人のことかが決まらない。続柄が一つだけ読める引用で出し直す"
+                % "・".join(sorted(words)))
+    for other in p.get("newPeople") or []:
+        if not isinstance(other, dict) or other is person:
+            continue
+        for r in _relations_of(other) or []:
+            if r.get("kind") != "KeyPerson" and {w for w, _ in relation_words_in(r.get("quote"))} & same:
+                return "同じ案に、補足メモの呼び方（%s）に当たる新しい人が二人いる。どの人のことかが決まらない。職員に確かめる" % who
     return None
 
 
-def _check_relations(p, errors):
+def _check_relations(p, errors, original=None):
     """newPeople の relation（続柄）の点検（SEM-REC-06）。止めるときは理由に止まった語と、出し直し方を出す。
     relation は、一つのオブジェクトか、二つまでの一覧（姉などの続柄一つ＋KeyPerson 一つ。2027-01-02 河原さん。台帳 G-180）。"""
     quotes = {_norm(f.get("quote")) for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
@@ -414,7 +447,7 @@ def _check_relations(p, errors):
                 errors.append("%s の kind %r は案に書ける続柄の値（%s）のどれか。%s" % (where, kind, "・".join(PROPOSABLE_RELATIONS), RELATION_REDO))
                 continue
             if kind == "KeyPerson":
-                problem = _key_person_problem(p, rel, others, facts_by_quote)
+                problem = _key_person_problem(p, rel, others, facts_by_quote, original, person)
                 if problem:
                     errors.append("%s の kind KeyPerson は、このままでは案に書けない：%s。%s" % (where, problem, RELATION_REDO))
                 continue
@@ -1010,7 +1043,7 @@ def check(proposal, original, actor_staff_id, request_id, provider_org_id=None, 
     _check_new_fields(p, refs, errors, warnings, original, held_facts)
     _check_candidates(p, errors, warnings, held_facts)
     _check_support_log(p, original, errors)
-    _check_relations(p, errors)
+    _check_relations(p, errors, original)
     held = _check_changes(p, original, errors, warnings)
     used = {f.get("toldBy") for f in facts} | {inv.get("concerns") for inv in p.get("involvements") or [] if isinstance(inv, dict)}
     used |= {x.get("ref") for x in p.get("newPeople") or [] if isinstance(x, dict) and "relation" in x}  # SEM-REC-04：続柄でも結ばれる

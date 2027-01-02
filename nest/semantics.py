@@ -82,6 +82,23 @@ def relation_words():
     return {k: list(v) for k, v in _relation_words()[0].items()}
 
 
+SAME_HEAD = "同じ人を指すとみなす語の組"
+SAME_ROW = re.compile(r"^\|\s*[^`|\s][^`|]*?\s*\|\s*(.+?)\s*\|\s*$")
+
+
+@functools.cache
+def _same_relation_words():
+    text = _section("SEM-REC-06")
+    rows = text[text.index("\n" + SAME_HEAD + "（"):].lstrip("\n").split("\n\n")[1].splitlines()[2:]   # 見出しの行と区切りの行を除く
+    return tuple(tuple(w for w in m.group(1).split("・") if w) for m in map(SAME_ROW.match, rows) if m)
+
+
+def same_relation_words():
+    """同じ人を指すとみなす語の組（SEM-REC-06。2027-01-02 河原さん。台帳 G-181）。補足メモの呼び方と、人の続柄の引用を照らすのに使う。
+    組に無い語は、その語だけを同じとみなす（父と母、姉と弟、祖父と祖母は別）。"""
+    return [list(g) for g in _same_relation_words()]
+
+
 def neutral_relation_words():
     """続柄の語を含むが続柄にしない語（「大丈夫」の「夫」、「母方」の「母」など）。"""
     return list(_relation_words()[1])

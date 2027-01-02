@@ -268,3 +268,33 @@ def test_the_scope_the_live_test_expects_is_what_the_reader_builds():
     scope = ga.person_scope(Tx(status="Active", rels=[rel(A, status="Active"), rel(B, record=REC_B)]), PER, B)
     assert scope == {"status": "Active", "code": B, "here": 1, "elsewhere": 0, "many": False}
     assert ga.person_mode(scope, "Approve") == (None, "relations")
+
+
+# ---- 開いている本人への未確定の続柄が無いとき（2027-01-02 河原さん 09:49。台帳 G-181）----
+
+def test_approving_for_a_client_with_no_pending_relation_stops_when_others_wait():
+    """未確定の人を、その人に続柄が一本も無い本人を開いて承認しても、人だけが有効にならない"""
+    tx = Tx(rels=[rel(B, record=REC_B), rel(B, "KeyPerson", record=REC_B)])
+    out = approve(tx, client_code=A)
+    assert not out["ok"] and "この本人への未確定の続柄が無い" in out["errors"][0] and "何も変えていない" in out["errors"][0]
+    assert B not in out["errors"][0], "ほかの本人の仮名は出さない"
+    assert tx.status == "Pending" and [r["status"] for r in tx.rels] == ["Pending", "Pending"] and tx.audits() == []
+    scope = ga.person_scope(Tx(rels=[rel(B, record=REC_B)]), PER, A)
+    assert ga.person_mode(scope, "Approve") == (ga.NOT_HERE, None) and ga.person_mode(scope, "Reject") == (ga.NOT_HERE, None)
+
+
+@pytest.mark.parametrize("act, status, action", [(approve, "Active", "Approve"), (reject, "Inactive", "Reject")])
+def test_a_person_with_no_relation_at_all_is_decided_as_before(act, status, action):
+    """続柄が一本も無い未確定の人（話した人など）は、今までどおり"""
+    tx = Tx(rels=[])
+    out = act(tx, client_code=A)
+    assert out["ok"], out["errors"]
+    assert tx.status == status and tx.audits() == [(action, "Person")] and out["decided"] == "person" and out["remaining"] == 0
+
+
+def test_the_teller_the_live_test_puts_in_passes_the_gate_check():
+    from nest.gate import validate as gv
+    from tests import test_person_open_client_live as live
+    out = gv.validate(live.teller_request(STAFF, "CLI-" + "1" * 26))
+    assert out["ok"], out["errors"]
+    assert not [r for r in out["relationships"] if r["type"] == "RELATED_TO"]

@@ -101,8 +101,10 @@ def person_mode(scope, action):
         return (None, "relations") if scope["here"] else ("%s %s は Pending でない（Active）", None)
     if scope["status"] != "Pending":
         return "%%s %%s は Pending でない（%s）" % scope["status"], None
+    if scope["elsewhere"] and not scope["here"]:   # 続柄は、ほかの本人へのものだけ：承認でも止める（人だけを有効にしない。台帳 G-181）
+        return NOT_HERE, None
     if action == "Reject" and scope["elsewhere"]:   # ほかの本人への続柄が残る：人は未確定のまま
-        return (None, "relations") if scope["here"] else (NOT_HERE, None)
+        return None, "relations"
     return None, "person"
 PENDING_AROUND = """MATCH (c:Client {clientId: $c})
 CALL (c) {

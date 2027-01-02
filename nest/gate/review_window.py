@@ -691,6 +691,9 @@ def _read(driver, code, label, target_id):
                "state": s.execute_read(ap.evidence_state, label, key, target_id, *([code] if label == "Person" else []))}
         if label == "Person":
             if scope:   # 何が変わるか（人と続柄か、続柄だけか）と、ほかの本人への未確定の続柄の件数
+                stop = ap.person_mode(scope, "Approve")[0]
+                if stop == ap.NOT_HERE:   # 続柄が、ほかの本人へのものだけ：窓を出さない（台帳 G-181）
+                    return {"errors": [stop % target_id]}
                 raw["scope"] = {"mode": ap.person_mode(scope, "Approve")[1], "here": scope["here"], "elsewhere": scope["elsewhere"],
                                 "status": scope["status"]}
             relations = s.execute_read(ap.relations, target_id, code)

@@ -1,8 +1,8 @@
 """新しい人をキーパーソンにする案（2027-01-02 河原さん。台帳 G-180。計画の 4 の (1)、36 の 4）。入口の点検。DB を使わない。
 
 - newPeople の relation は、一つ（今のまま）か、二つの一覧（姉などの続柄一つ＋KeyPerson 一つ）
-- KeyPerson を書けるのは、自分の記録の案で、(1) 原文に事実として書いてある、(2) 補足メモに決まった一行
-  `キーパーソン：〈呼び方〉（順位 n）` がある、のどちらか
+- KeyPerson を書けるのは、自分の記録の案で、補足メモに決まった一行 `キーパーソン：〈呼び方〉（順位 n）` があるときだけ
+  （2027-01-02 河原さん 09:49。台帳 G-181 で、「原文に事実として書いてある」場合を外した。抜けの文は tests/test_key_person_memo_only.py）
 - 止める場面：希望だけ、推測だけ、他の機関の書面だけ、順位が書かれていない、補足メモの書き方が違う、
   補足メモの呼び方と newPeople の人が合わない（同じ順位で期間が重なる人がいる、はゲートが止める）
 - 順位は、引用に書かれた数字と同じ（Claude が番号を決めない）
@@ -52,8 +52,8 @@ def _related(rep):
 
 # ---- 書ける二つの場合 ----
 
-@pytest.mark.parametrize("quote", [MEMO, "キーパーソン:姉(順位1)", AGREED])
-def test_a_memo_line_or_a_fact_of_the_original_passes(quote):
+@pytest.mark.parametrize("quote", [MEMO, "キーパーソン:姉(順位1)"])
+def test_a_memo_line_or_a_fact_of_the_original_passes(quote):   # 台帳 G-181：原文の事実（AGREED）は通さなくなった（下の試験で止まる）
     rep = _check(key_quote=quote)
     assert rep["ok"], rep["errors"]
     kin, key = _related(rep)
@@ -80,12 +80,12 @@ def test_the_rank_of_the_memo_is_the_rank_of_the_line():
 
 def test_a_wish_alone_stops():
     _stops(_check(key_quote="緊急時は姉に対応してほしいと、母は希望している（順位 1）。", key_mark="【伝聞】", key_certainty="Hearsay"),
-           "希望", "事実として")
+           "補足メモの一行", "職員に")   # 台帳 G-181：語の一覧ではなく、補足メモでないことで止める
 
 
 @pytest.mark.parametrize("quote", ["緊急時は姉が対応するつもりらしい（順位 1）。", "緊急時は姉が対応するかもしれない（順位 1）。"])
 def test_words_of_a_wish_or_a_guess_stop(quote):
-    _stops(_check(key_quote=quote, key_mark="【伝聞】", key_certainty="Hearsay"), "事実として")
+    _stops(_check(key_quote=quote, key_mark="【伝聞】", key_certainty="Hearsay"), "補足メモの一行")
 
 
 def test_a_guess_alone_stops():
@@ -109,7 +109,7 @@ def test_no_rank_or_a_rank_that_is_not_a_number_stops(rank):
     _stops(_check(rank=rank), "順位", "職員に")
 
 
-@pytest.mark.parametrize("quote", ["キーパーソン：姉", AGREED.replace("（順位 1）", "")])
+@pytest.mark.parametrize("quote", ["キーパーソン：姉"])
 def test_a_rank_that_is_not_in_the_quote_stops(quote):
     """順位は、補足メモでは書かなくてもよい。書かれていなければ、Claude は番号を決めず、職員に尋ねる"""
     _stops(_check(key_quote=quote), "順位", "引用に書かれていない", "職員に")
@@ -126,12 +126,13 @@ def test_a_memo_written_in_another_way_stops(quote):
 
 
 def test_a_memo_whose_word_does_not_fit_the_person_stops():
-    _stops(_check(key_quote="キーパーソン：母（順位 1）"), "呼び方", "合わない")
-    _stops(_check(key_quote="キーパーソン：あの人（順位 1）"), "呼び方", "合わない")
+    _stops(_check(key_quote="キーパーソン：母（順位 1）"), "呼び方", "引用に無い")
+    _stops(_check(key_quote="キーパーソン：あの人（順位 1）"), "呼び方", "ちょうど一つ")
 
 
 def test_a_fact_whose_word_does_not_fit_the_person_stops():
-    _stops(_check(key_quote=AGREED.replace("姉", "母")), "合わない")
+    _stops(_check(key_quote=AGREED.replace("姉", "母")), "補足メモの一行")
+    _stops(_check(key_quote=AGREED), "補足メモの一行")
 
 
 def test_a_key_person_without_the_other_relation_stops():

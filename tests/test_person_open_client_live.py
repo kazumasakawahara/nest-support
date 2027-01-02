@@ -138,3 +138,45 @@ def test_the_terminal_list_finds_the_active_person_whose_relation_waits(driver, 
     assert term.main(["list", "--code", _code(driver, other)], driver=driver) == 0
     (line,) = [l for l in capsys.readouterr().out.split("\n") if l.startswith(person)]
     assert "続柄だけが未確定（人は承認済み）" in line
+
+
+def teller_request(admin, client_id):  # noqa: F811
+    """話した人（未確定。続柄は一本も無い）と、その人が話した記録（DB を使わない試験も、この形をゲートの検査に通す）"""
+    word = uuid.uuid4().hex[:8]
+    text = "架空の話 %s：親戚が、本人は元気だと話した" % word
+    return {"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
+            "nodes": [{"ref": "r", "label": "Record", "origin": "AiExtracted",
+                       "properties": {"kind": "Interview", "text": text, "quote": text, "certainty": "Hearsay", "informantKind": "Family"}},
+                      {"ref": "p", "label": "Person", "origin": "AiExtracted", "properties": {}}],
+            "relationships": [{"type": "ABOUT", "from": "r", "to": {"label": "Client", "id": client_id}},
+                              {"type": "AUTHORED_BY", "from": "r", "to": {"label": "Staff", "id": admin}},
+                              {"type": "TOLD_BY", "from": "r", "to": "p"}]}
+
+
+def test_a_person_is_not_approved_with_a_client_open_who_has_no_relation_of_theirs(driver, admin, client):  # noqa: F811
+    """2027-01-02 河原さん 09:49（台帳 G-181）：続柄が一本も無い本人を開いて承認しても、人だけが有効にならない"""
+    from nest.gate import approve as ga
+    from nest.gate import review_window as rw
+    other, person, ra, rb = _two(driver, admin, client)
+    third = _code(driver, _second_client(driver, admin))
+    target = {"label": "Person", "id": person}
+    for act in (lambda: ga.approve(driver, admin, target, _rid(), client_code=third),
+                lambda: ga.reject(driver, admin, target, _rid(), reason="別の人だった（架空）", client_code=third)):
+        out = act()
+        assert not out["ok"] and "この本人への未確定の続柄が無い" in out["errors"][0], out
+        assert _code(driver, client) not in out["errors"][0] and _code(driver, other) not in out["errors"][0]
+        assert _state(driver, person) == ("Pending", {client: "Pending", other: "Pending"})
+    assert _audits(driver, person, "Approve", "Person") + _audits(driver, person, "Reject", "Person") == 0
+    assert rw._read(driver, third, "Person", person)["errors"], "窓も出さない"
+
+
+def test_a_teller_with_no_relation_is_approved_as_before(driver, admin, client):  # noqa: F811
+    from nest.gate import approve as ga
+    from nest.gate import write as gw
+    out = gw.submit(teller_request(admin, client), driver)
+    assert out["ok"], out["errors"]
+    person = out["ids"]["p"]
+    done = ga.approve(driver, admin, {"label": "Person", "id": person}, _rid(), client_code=_code(driver, client))
+    assert done["ok"], done["errors"]
+    assert (done["decided"], done["remaining"]) == ("person", 0)
+    assert _count(driver, "MATCH (p:Person {personId: $p, status: 'Active'}) RETURN count(p) AS n", p=person) == 1

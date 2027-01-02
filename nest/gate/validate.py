@@ -336,6 +336,12 @@ def _check_key_person(ck, nodes, rels):
         if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
             ck.errors.append("%s: KeyPerson の順位（rank）が無いか、1 以上の整数でない。職員に順位を尋ねる" % where)
         evidence = [by_ref[e] for e in props.get("evidenceRecordIds") or [] if e in by_ref]
+        from nest.gate import intake   # 補足メモの一行の形は、入口の点検と同じものを読む
+        memos = [m for m in (intake.memo_of(e["properties"].get("quote")) for e in evidence) if m]
+        names = {w for ws in semantics.relation_words().values() for w in ws}
+        if evidence and not any(m[1] == rank and m[0] in names for m in memos):
+            ck.errors.append("%s: KeyPerson の根拠が、補足メモの決まった一行（%s。呼び方は続柄の語一つ、順位は rank と同じ数）でない。原文の事実からは書かない。"
+                             "職員に補足メモの一行を足してもらう" % (where, intake.MEMO_FORM))
         if evidence and all(e["properties"].get("certainty") == "Inference" for e in evidence):
             ck.errors.append("%s: KeyPerson の根拠が推測（見立て）の記録だけ。キーパーソンは、希望や推測では書かない" % where)
         if any(e["ref"] in provided for e in evidence):
