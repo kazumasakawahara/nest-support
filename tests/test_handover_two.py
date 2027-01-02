@@ -119,9 +119,10 @@ def test_the_relation_is_chosen_by_its_record_kind_and_rank():
 
 def test_the_plan_names_each_line_with_its_rank_and_record():
     plan = ga.withdraw_plan(_world(relations=[_line(), _line(rank=2), _line(PER2, rank=None, kind="Parent")]))
-    assert plan["lines"] == [{"personId": PER, "kind": "KeyPerson", "rank": 1, "record": REC},
-                             {"personId": PER, "kind": "KeyPerson", "rank": 2, "record": REC},
-                             {"personId": PER2, "kind": "Parent", "rank": None, "record": REC}]
+    # 2027-01-02 河原さん（台帳 G-180）：一本ずつを、始まりの日・終わりの日まで見て選ぶ（項目 since・until を足した）
+    assert plan["lines"] == [{"personId": PER, "kind": "KeyPerson", "rank": 1, "record": REC, "since": None, "until": None},
+                             {"personId": PER, "kind": "KeyPerson", "rank": 2, "record": REC, "since": None, "until": None},
+                             {"personId": PER2, "kind": "Parent", "rank": None, "record": REC, "since": None, "until": None}]
     assert plan["relations"] == [{"personId": PER, "kind": "KeyPerson"}, {"personId": PER, "kind": "KeyPerson"},
                                  {"personId": PER2, "kind": "Parent"}], "返事に出す形は、前のまま"
     assert ga.withdraw_plan(_world("NgAction"))["lines"] == []
@@ -164,6 +165,93 @@ def test_what_the_live_test_puts_in_passes_the_gate_check():
     out = gv.validate(live.second_line_request(STAFF, CLIENT, PER, 2))
     assert out["ok"], out["errors"]
     out = gv.validate(live.second_line_request(STAFF, CLIENT, PER, 1, since="2027-02-01"))
+    assert out["ok"], out["errors"]
+
+
+# ---- 同じ人・同じ種類・同じ順位の線が二本、同じ記録だけを根拠にしていても取り消せる（2027-01-02 河原さん。台帳 G-180） ----
+
+def _relation_audits(tx):
+    return [p["props"] for q, p in tx.queries if "CREATE (a:AuditLog)" in q and p["props"]["targetLabel"] == "RELATED_TO"]
+
+
+def test_the_relation_is_chosen_by_its_days_too():
+    q = _flat(ga.SET_RELATION_INACTIVE)
+    assert "coalesce(toString(r.since), '') = $since" in q and "coalesce(toString(r.until), '') = $until" in q
+
+
+def test_one_who_ended_and_came_back_on_one_record_can_be_withdrawn(monkeypatch):
+    """順位 1 で一度終わった線と、戻った線が、同じ記録だけを根拠にしている"""
+    world = _world(relations=[_line(since="2026-01-01", until="2026-06-30"), _line(since="2026-10-01")], today=TODAY)
+    plan = ga.withdraw_plan(world)
+    assert [(x["since"], x["until"]) for x in plan["lines"]] == [("2026-01-01", "2026-06-30"), ("2026-10-01", None)]
+    out, tx = _decide(world, monkeypatch=monkeypatch)
+    assert out["ok"], out["errors"]
+    sets = [p for q, p in tx.sets if q == ga.SET_RELATION_INACTIVE]
+    assert [(p["since"], p["until"], p["n"]) for p in sets] == [("2026-01-01", "2026-06-30", 1), ("2026-10-01", "", 1)]
+    assert len(_relation_audits(tx)) == 2, "監査の記録は、外した線の数だけ"
+
+
+def _same_lines_tx(monkeypatch, world, found):
+    from tests.test_withdraw_gate import CHP, NOW, STAFF, WHY, _Driver, _Tx
+    monkeypatch.setattr(ga, "withdraw_world", lambda tx, change_id, row=None: world)
+    tx = _Tx()
+    plain = tx.run
+
+    def run(query, **p):
+        if query == ga.SET_RELATION_INACTIVE:
+            tx.sets.append((query, p))
+            return [{"n": found if p["n"] == found else 0}]   # 本物の照会と同じ：本数が合うときだけ書く
+        if "p.payload AS payload" in query:
+            c, t = world["change"], world["target"]
+            return [{"kind": c["kind"], "targetLabel": c["targetLabel"], "targetId": c["targetId"], "payload": c["payload"],
+                     "label": t["label"], "id": t["id"], "status": t["status"], "mine": t["mine"],
+                     "validTo": None, "validFrom": None, "node": {}, "registered": 0}]
+        return plain(query, **p)
+    tx.run = run
+    return ga.approve_withdraw(_Driver(tx), STAFF, {"label": "ChangeProposal", "id": CHP}, "req-1", WHY, now=NOW), tx
+
+
+def test_two_lines_that_cannot_be_told_apart_go_together(monkeypatch):
+    """日付まで同じ二本：同じ組の本数を数え、その数と合うことを確かめて外す"""
+    world = _world(relations=[_line(), _line()])
+    out, tx = _same_lines_tx(monkeypatch, world, found=2)
+    assert out["ok"], out["errors"]
+    sets = [p for q, p in tx.sets if q == ga.SET_RELATION_INACTIVE]
+    assert [p["n"] for p in sets] == [2], "同じ組は一度に、本数を添えて"
+    assert len(_relation_audits(tx)) == 2
+
+
+@pytest.mark.parametrize("found", [1, 3])
+def test_a_different_number_of_lines_stops_everything(monkeypatch, found):
+    """計画に無い線（ほかに有効な根拠があって残す線）に当たる・本数が違う → 全部をやめる"""
+    world = _world(relations=[_line(), _line()])
+    out, tx = _same_lines_tx(monkeypatch, world, found=found)
+    assert not out["ok"] and "続柄" in out["errors"][0] and "何も変えていない" in out["errors"][0]
+
+
+def test_the_write_changes_nothing_unless_the_number_matches():
+    q = _flat(ga.SET_RELATION_INACTIVE)
+    assert "WITH collect(r) AS found" in q and "WHERE size(found) = $n" in q, "本数が違えば、一本も書かない"
+
+
+def test_the_count_of_those_taken_counts_only_the_line_of_today():
+    """終わった線と今の線の二本を外すとき、今のキーパーソンから引くのは 1"""
+    rel = [_line(since="2026-01-01", until="2026-06-30"), _line(since="2026-10-01")]
+    assert ga.withdraw_plan(_world(relations=rel, today=TODAY, counts=_counts(KeyPerson=1)))["emptied"] == ["KeyPerson"]
+    assert ga.withdraw_plan(_world(relations=rel, today=TODAY, counts=_counts(KeyPerson=2)))["emptied"] == []
+
+
+def test_a_line_kept_by_other_evidence_is_not_in_the_plan():
+    kept = _line(since="2026-10-01", evidence=[{"id": REC, "status": "Active"}, {"id": "REC-" + "8" * 26, "status": "Active"}])
+    plan = ga.withdraw_plan(_world(relations=[_line(since="2026-01-01", until="2026-06-30"), kept]))
+    assert [(x["since"], x["until"]) for x in plan["lines"]] == [("2026-01-01", "2026-06-30")] and plan["kept"]["facts"] == 1
+
+
+def test_the_two_line_request_of_the_live_test_passes_the_gate_check():
+    from nest.gate import validate as gv
+    from tests import test_handover_two_live as live
+    from tests.test_withdraw_gate import CLIENT, STAFF
+    out = gv.validate(live.returned_request(STAFF, CLIENT))
     assert out["ok"], out["errors"]
 
 

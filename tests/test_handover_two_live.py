@@ -90,6 +90,39 @@ def test_withdrawing_one_record_takes_only_the_line_that_stands_on_it(driver, se
     assert "0 件になる" not in SEEN[change], "終わった順位 1 の線を外しても、今のキーパーソン（順位 2）は減らない"
 
 
+# ---- 一度終わって戻った話が、一つの記録に書かれている（2027-01-02 河原さん。台帳 G-180） ----
+
+def returned_request(admin, client_id):
+    """順位 1 で一度終わった線と、戻った線（今も続く）を、同じ人・同じ記録に結ぶ"""
+    word = uuid.uuid4().hex[:8]
+    client, text = {"label": "Client", "id": client_id}, "架空の話 %s：母によると、この人は一度キーパーソンをやめ、また戻った" % word
+    line = {"kind": "KeyPerson", "certainty": "Hearsay", "evidenceRecordIds": ["rec"], "status": "Active", "rank": 1}
+    return {"requestId": "req-" + uuid.uuid4().hex, "actorStaffId": admin,
+            "nodes": [H("rec", "Record", {"kind": "Interview", "text": text, "quote": text, "certainty": "Hearsay", "informantKind": "Family"}),
+                      H("p", "Person", {})],
+            "relationships": [{"type": "ABOUT", "from": "rec", "to": client},
+                              {"type": "AUTHORED_BY", "from": "rec", "to": {"label": "Staff", "id": admin}},
+                              {"type": "RELATED_TO", "from": "p", "to": client, "properties": dict(line, since=DAY(-300), until=DAY(-100))},
+                              {"type": "RELATED_TO", "from": "p", "to": client, "properties": dict(line, since=DAY(-30))}]}
+
+
+def test_one_who_ended_and_came_back_on_one_record_is_withdrawn_whole(driver, setup):  # noqa: F811
+    from nest.gate import write as gw
+    done = gw.submit(returned_request(setup["admin"], setup["client"]), driver)
+    assert done["ok"], done["errors"]
+    person, rec = done["ids"]["p"], done["ids"]["rec"]
+    assert _lines(driver, setup, person) == [{"rank": 1, "status": "Active"}, {"rank": 1, "status": "Active"}]
+
+    change, out, _ = _withdraw(setup, rec)
+    assert out["ok"] and out["decision"] == "withdrawn", out
+    assert _lines(driver, setup, person) == [{"rank": 1, "status": "Inactive"}, {"rank": 1, "status": "Inactive"}]
+    assert _q(driver, "MATCH (r:Record {recordId: $id}) RETURN r.status AS s", id=rec) == [{"s": "Inactive"}]
+    audits = _q(driver, "MATCH (a:AuditLog {action: 'Inactivate', targetLabel: 'RELATED_TO', targetId: $p}) RETURN count(a) AS n", p=person)
+    assert audits == [{"n": 2}], "監査の記録は、外した線の数だけ"
+    assert "この後、有効なキーパーソンは 0 件になる" in SEEN[change] or "今のキーパーソンは 0 件になる" in SEEN[change], \
+        "今の線（戻った線）が外れて、今のキーパーソンは 0 件"
+
+
 # ---- 開始前の人は、今の人の後ろに並ぶ ----
 
 from tests.test_expire_live import _read, _skill_queries  # noqa: E402

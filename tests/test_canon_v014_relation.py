@@ -25,8 +25,8 @@ REC06 = [
     "- AI が案に出す新しい人（`Person`）に、本人との続柄（`RELATED_TO.kind`）を書けるのは、原文に続柄が書いてあるときだけ"
     "（「母」「姉」「主治医」「近所の人」）。推し量って書かない",
     "- 案に書ける値は、親族の 8 つ（`Parent`・`Child`・`Spouse`・`Partner`・`Sibling`・`Grandparent`・`Grandchild`・`OtherRelative`）"
-    "と `PrimaryDoctor`・`Neighbor`。`KeyPerson`・`Helper`・`OtherSupporter` は判断や役割の評価を含むので案に書けず、入口の点検が止める。"
-    "`KeyPerson` は職員が決める",
+    "と `PrimaryDoctor`・`Neighbor`、それに下の場合の `KeyPerson`。`Helper`・`OtherSupporter` は判断や役割の評価を含むので案に書けず、"
+    "入口の点検が止める",   # 2027-01-02 河原さん（台帳 G-180）：キーパーソンを案に書ける場合ができた
     "- 根拠は、その続柄が読める引用の記録（同じ案の事実の `Record`）。確度は根拠の記録の確度を写し、それより強くしない",
     "- 新しい人を作る前に、照会口で既にいる人の続柄を読む。同じ続柄の人がいれば、同じ人として結ぶかを職員に尋ねる。"
     "続柄が同じでも同じ人とは決めない（D8）",

@@ -202,6 +202,35 @@ def exists(tx, label, oid):
     return list(tx.run("MATCH (n:%s {%s: $id}) RETURN count(n) AS n" % (label, key_of(label)), id=oid))[0]["n"] == 1
 
 
+# 順位の重なり（2027-01-02 河原さん。計画の 14 の直し 7。台帳 G-180）：同じ本人・同じ順位で、期間の重なる有効か未確定のキーパーソン。
+# 期間で見る（終わりの日が、新しい線の始まりより前の人とは重ならない。始まりの日の無い新しい線は、今日から）
+RANK_TAKEN = """MATCH (:Person)-[r:RELATED_TO {kind: 'KeyPerson'}]->(:Client {clientId: $client})
+WHERE r.rank = $rank AND r.status IN ['Active', 'Pending']
+  AND (r.until IS NULL OR r.until >= date($from))
+  AND ($until IS NULL OR r.since IS NULL OR r.since <= date($until))
+RETURN count(r) AS n"""
+
+
+def _check_ranks(tx, plan, errors):
+    """未確定で入るキーパーソン（AI が出した案）の順位が、期間の重なる人と重ならないか。職員が直接書く有効な線は見ない
+    （重なりは data-quality-agent の照会 7 が知らせる）。"""
+    seen = set()
+    for r in plan["relationships"]:
+        props = r["props"]
+        if r["type"] != "RELATED_TO" or props.get("kind") != "KeyPerson" or props.get("status") != "Pending":
+            continue
+        client, rank = r["to"][2], props.get("rank")
+        start = semantics.iso_day(props.get("since")) or plan["today"].isoformat()
+        until = semantics.iso_day(props.get("until"))
+        found = list(tx.run(RANK_TAKEN, client=client, rank=rank, **{"from": start, "until": until}))
+        taken = found[0]["n"] if found else 0
+        if taken or (client, rank) in seen:
+            errors.append("キーパーソンの順位 %s は、期間の重なる人が既にいる（有効か未確定。%d 人）。何も書いていない。職員に確かめる："
+                          "前の人と代わるのなら交代の案で出す。並ぶのなら、別の順位を職員に決めてもらう（Claude が番号を決めない）"
+                          % (rank, taken or 1))
+        seen.add((client, rank))
+
+
 def _apply(tx, plan):
     errors = []
     role = actor_role(tx, plan["actor"], errors)
@@ -225,6 +254,7 @@ def _apply(tx, plan):
                 warnings.append(_inactive_twin(row))
     _check_changes(tx, plan, errors, warnings)
     _check_held_facts(tx, plan, errors, warnings)
+    _check_ranks(tx, plan, errors)
     if errors:
         raise Rejected(errors)
     for node in plan["nodes"]:

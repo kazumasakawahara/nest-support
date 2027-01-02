@@ -228,6 +228,7 @@ def validate(req):
     _check_guardianship(ck, nodes_out)
     _check_concerns_person(ck, nodes_out, rels_out)
     _check_person_tied(ck, nodes_out, rels_out)
+    _check_key_person(ck, nodes_out, rels_out)
     _check_ngaction_evidence(ck, nodes_out, rels_out)
     _check_provided(ck, nodes_out, rels_out)
     _check_record_about(ck, nodes_out, rels_out)
@@ -319,6 +320,26 @@ def _check_ngaction_evidence(ck, nodes, rels):
         if not any(r["type"] == "EVIDENCED_BY" and r["from"] == n["ref"]
                    and (r["to"].get("label") if isinstance(r["to"], dict) else labels.get(r["to"])) == "Record" for r in rels):
             ck.errors.append("ノード %s: %sには根拠の記録（EVIDENCED_BY → Record）が要る%s" % (n["ref"], what, hint))
+
+
+def _check_key_person(ck, nodes, rels):
+    """AI 由来のキーパーソン（未確定で入る続柄）の点検（2027-01-02 河原さん。台帳 G-180）。受付（入口の点検）と同じものを、ゲートも止める：
+    順位が無い、根拠が推測（見立て）の記録だけ、他の機関の書面の記録を根拠にしている。"""
+    by_ref = {n["ref"]: n for n in nodes}
+    provided = {r["from"] for r in rels if r["type"] == "PROVIDED_BY"}
+    for i, r in enumerate(rels):
+        props = r["properties"]
+        if r["type"] != "RELATED_TO" or props.get("kind") != "KeyPerson" or props.get("status") != "Pending":
+            continue
+        where = "リレーション RELATED_TO（%s）" % (r["from"] if not isinstance(r["from"], dict) else r["from"].get("id"))
+        rank = props.get("rank")
+        if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+            ck.errors.append("%s: KeyPerson の順位（rank）が無いか、1 以上の整数でない。職員に順位を尋ねる" % where)
+        evidence = [by_ref[e] for e in props.get("evidenceRecordIds") or [] if e in by_ref]
+        if evidence and all(e["properties"].get("certainty") == "Inference" for e in evidence):
+            ck.errors.append("%s: KeyPerson の根拠が推測（見立て）の記録だけ。キーパーソンは、希望や推測では書かない" % where)
+        if any(e["ref"] in provided for e in evidence):
+            ck.errors.append("%s: KeyPerson の根拠が他の機関の書面の記録。キーパーソンを決めるのは自分の事業所。自分の記録で出す" % where)
 
 
 def _check_person_tied(ck, nodes, rels):

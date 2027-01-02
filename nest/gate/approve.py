@@ -44,26 +44,66 @@ EVIDENCE = ("MATCH (t:%s {%s: $id})-[:EVIDENCED_BY]->(e:Record) RETURN e.recordI
             "[(ea:AuditLog)-[:AUDIT_FOR]->(e) WHERE ea.action IN ['Inactivate', 'Reject'] | ea.action] AS ended ORDER BY id")
 # 人の続柄（正典 v0.14 §7。台帳 G-102）。未確定の続柄は、その人の承認・却下で一緒に変わる
 RELATIONS = """MATCH (p:Person {personId: $id})-[r:RELATED_TO]->(c:Client)
+WHERE $code IS NULL OR c.displayCode = $code
 OPTIONAL MATCH (e:Record) WHERE e.recordId IN r.evidenceRecordIds
 WITH r, c, e, EXISTS { (e)-[:PROVIDED_BY]->(:Organization) } AS provided, EXISTS { (e)-[:TOLD_BY]->() } AS told,
      [(ea:AuditLog)-[:AUDIT_FOR]->(e) WHERE ea.action IN ['Inactivate', 'Reject'] | ea.action] AS ended
 WITH r, c, collect(e {.recordId, .quote, .certainty, .informantKind, .status, .kind, provided: provided, told: told, ended: ended,
                        heardOn: toString(e.heardOn), aboutDate: toString(e.aboutDate), receivedOn: toString(e.receivedOn)}) AS evidence
-RETURN r.kind AS kind, r.status AS status, r.certainty AS certainty, c.displayCode AS code, evidence
+RETURN r.kind AS kind, r.status AS status, r.certainty AS certainty, c.displayCode AS code, evidence, r.rank AS rank
 ORDER BY kind, code"""
-RELATION_EVIDENCE = """MATCH (:Person {personId: $id})-[r:RELATED_TO {status: 'Pending'}]->(:Client)
+RELATION_EVIDENCE = """MATCH (:Person {personId: $id})-[r:RELATED_TO {status: 'Pending'}]->(c:Client)
+WHERE $code IS NULL OR c.displayCode = $code
 UNWIND r.evidenceRecordIds AS rid
 MATCH (e:Record {recordId: rid})
 RETURN DISTINCT e.recordId AS id, e.status AS status,
        [(ea:AuditLog)-[:AUDIT_FOR]->(e) WHERE ea.action IN ['Inactivate', 'Reject'] | ea.action] AS ended ORDER BY id"""
 CHANGE_RELATIONS = """MATCH (p:Person {personId: $id})-[r:RELATED_TO {status: 'Pending'}]->(c:Client)
+WHERE $code IS NULL OR c.displayCode = $code
 SET r.status = $status
 RETURN r.kind AS kind, r.status AS status, r.certainty AS certainty, c.displayCode AS code ORDER BY kind, code"""
 
 
-def relations(tx, person_id):
-    """人の続柄を、根拠の記録の引用つきで返す（承認の画面と承認の出力が使う）。"""
-    return [r.data() for r in tx.run(RELATIONS, id=person_id)]
+def relations(tx, person_id, code=None):
+    """人の続柄を、根拠の記録の引用つきで返す（承認の画面と承認の出力が使う）。code（本人の仮名）を渡せば、その本人への続柄だけ。"""
+    return [r.data() for r in tx.run(RELATIONS, id=person_id, code=code)]
+
+
+# 人の承認・差し戻しは、開いている本人への続柄だけを変える（2027-01-02 河原さん。台帳 G-180。計画の 14 の直し 8）。
+# その人の未確定の続柄を、本人ごとに数える。本人の指定が無いとき、二人以上の本人へのものがあれば止める
+PERSON_SCOPE = """MATCH (p:Person {personId: $id})
+OPTIONAL MATCH (p)-[r:RELATED_TO {status: 'Pending'}]->(c:Client)
+RETURN p.status AS status, c.displayCode AS code, count(r) AS n"""
+MANY_CLIENTS = "Person %s の未確定の続柄が、二人以上の本人にある。開いている本人の仮名を渡して、一人ずつ決める。何も変えていない"
+NOT_HERE = "Person %s には、この本人への未確定の続柄が無い（ほかの本人への未確定の続柄が残っている）。何も変えていない"
+
+
+def person_scope(tx, person_id, code=None):
+    """人の状態と、未確定の続柄の数。返り値 {"status", "code"（開いている本人。決まらなければ None）, "here"（その本人への数）,
+    "elsewhere"（ほかの本人への数）, "many"（指定が無く、二人以上の本人にある）}。人が無ければ None。読むだけ。"""
+    rows = [dict(r) for r in tx.run(PERSON_SCOPE, id=person_id)]
+    if not rows:
+        return None
+    by_code = {r["code"]: r["n"] for r in rows if r["code"] is not None and r["n"]}
+    many = code is None and len(by_code) > 1
+    if code is None and len(by_code) == 1:
+        code = next(iter(by_code))
+    here = by_code.get(code, 0) if code is not None else 0
+    return {"status": rows[0]["status"], "code": code, "here": here, "elsewhere": sum(by_code.values()) - here, "many": many}
+
+
+def person_mode(scope, action):
+    """人を対象にした承認・差し戻しで、何を変えるか。返り値 (止める理由の型, 種類)。種類は person（人と、開いている本人への続柄）か
+    relations（続柄だけ。人の状態・人の承認の記録は変えない）。"""
+    if scope["many"]:
+        return MANY_CLIENTS, None
+    if scope["status"] == "Active":   # 有効な人に足した未確定の続柄（計画の 6 の (ウ)）
+        return (None, "relations") if scope["here"] else ("%s %s は Pending でない（Active）", None)
+    if scope["status"] != "Pending":
+        return "%%s %%s は Pending でない（%s）" % scope["status"], None
+    if action == "Reject" and scope["elsewhere"]:   # ほかの本人への続柄が残る：人は未確定のまま
+        return (None, "relations") if scope["here"] else (NOT_HERE, None)
+    return None, "person"
 PENDING_AROUND = """MATCH (c:Client {clientId: $c})
 CALL (c) {
   MATCH (c)--(n) WHERE n.status = 'Pending' RETURN n
@@ -253,10 +293,16 @@ RETURN 'Guardianship' AS domain, toString(i.startDate) AS day"""
 W_REVIEW_COUNTS = """MATCH (v:Review {status: 'Active'})-[:ABOUT]->(:Client {clientId: $client})
 RETURN v.domain AS domain, count(v) AS n"""
 SET_INACTIVE = "MATCH (t:%s {%s: $id}) WHERE t.status = 'Active' SET t.status = 'Inactive' RETURN count(t) AS n"
-# 外す続柄は一本だけ（2027-01-02 河原さん。計画の 14 の直し 3。台帳 G-179）：取り消す記録が根拠の一覧にあり、種類と順位が合う線。
-# 同じ人に同じ種類の線が二本あっても（順位 1 で終わり、順位 2 で続く、など）、もう一本には触らない
+# 外す続柄は、計画（lines）にある線だけ（2027-01-02 河原さん。計画の 14 の直し 3。台帳 G-179・G-180）：取り消す記録が根拠の一覧にあり、
+# 種類・順位・始まりの日・終わりの日が合う線。同じ人に同じ種類の線が二本あっても（順位 1 で終わり、順位 2 で続く、など）、もう一本には触らない。
+# 日付まで同じ線は見分けられないので、同じ組の本数（$n）を添え、見つかった本数が合うときだけ書く。合わなければ一本も書かない
+# （計画に無い線＝ほかに有効な根拠があって残す線に当たるとき、窓を出した時と本数が違うとき）
 SET_RELATION_INACTIVE = """MATCH (p:Person {personId: $id})-[r:RELATED_TO {status: 'Active'}]->(:Client {clientId: $client})
 WHERE r.kind = $kind AND $record IN r.evidenceRecordIds AND coalesce(r.rank, -1) = coalesce($rank, -1)
+  AND coalesce(toString(r.since), '') = $since AND coalesce(toString(r.until), '') = $until
+WITH collect(r) AS found
+WHERE size(found) = $n
+UNWIND found AS r
 SET r.status = 'Inactive' RETURN count(r) AS n"""
 SET_VALID_TO_AGAIN = "MATCH (t:%s {%s: $id}) WHERE t.status = 'Active' SET t.validTo = date($day) RETURN count(t) AS n"
 
@@ -369,7 +415,7 @@ def _expire_stays(item, record_id):
 def withdraw_plan(world):
     """取り消しの案を承認したときに、外すもの・決め直す終わりの日・残すものを決める（DB を使わない）。
     返り値 {"errors", "stops", "items"（対象が先頭）, "relations", "validTo", "unchanged", "restored", "expired", "kept", "emptied",
-    "unconfirmed", "later", "lines"}。lines は、外す続柄の一本ずつ（人・種類・順位・根拠の記録。relations と同じ順）。emptied は、今日のものが 0 件になる領域（外す数も残りの数も、今日のものだけで数える。2027-01-02 河原さん。
+    "unconfirmed", "later", "lines"}。lines は、外す続柄の一本ずつ（人・種類・順位・根拠の記録・始まりの日・終わりの日。relations と同じ順）。emptied は、今日のものが 0 件になる領域（外す数も残りの数も、今日のものだけで数える。2027-01-02 河原さん。
     台帳 G-177）。later は、その領域で、この後も残る「始まりの日が先」のものの始まりの日の一覧。restored は失効から有効に戻るもの、expired は有効から失効に変わるもの（後の失効の案を取り消して、過ぎた日に戻るとき）。
     止める理由に、事実の文・引用を入れない（ID だけ）。stops は、止める理由の種類（errors と同じ順。窓が日本語の文にするのに使う）。"""
     plan = {"errors": [], "stops": [], "items": [], "relations": [], "validTo": [], "unchanged": [], "restored": [], "expired": [],
@@ -455,7 +501,8 @@ def withdraw_plan(world):
                 plan["kept"]["facts"] += 1
             else:
                 plan["relations"].append({"personId": r["personId"], "kind": r["kind"]})
-                plan["lines"].append({"personId": r["personId"], "kind": r["kind"], "rank": r.get("rank"), "record": target_id})
+                plan["lines"].append({"personId": r["personId"], "kind": r["kind"], "rank": r.get("rank"), "record": target_id,
+                                      "since": r.get("since"), "until": r.get("until")})
                 count(_domain("RELATED_TO", kind=r["kind"]), _when(today, r.get("since"), r.get("until")), r.get("since"))
         for s in world.get("siblings") or []:
             if s.get("status") in ("Active", "Pending"):
@@ -560,12 +607,18 @@ def _apply_withdraw(tx, actor, plan, client, request_id, now, new_id):
             fail("%s %s" % (label, item["id"]))
         tx.run(gw.AUDIT_QUERY % (label, key), id=item["id"], actor=actor,
                props=gw.audit_props(new_id, now, "Inactivate", label, item["id"], request_id, "Human"))
-    for r in plan["lines"]:   # 一本ずつ。0 本・2 本以上なら、全部をやめる
-        done = list(tx.run(SET_RELATION_INACTIVE, id=r["personId"], client=client, kind=r["kind"], rank=r["rank"], record=r["record"]))
-        if not done or done[0]["n"] != 1:
-            fail("Person %s の続柄（一本に決まらない）" % r["personId"])
-        tx.run(gw.AUDIT_QUERY % ("Person", "personId"), id=r["personId"], actor=actor,
-               props=gw.audit_props(new_id, now, "Inactivate", "RELATED_TO", r["personId"], request_id, "Human"))
+    groups = {}   # 同じ組（人・種類・順位・記録・始まりの日・終わりの日）の本数。組の順は lines の順
+    for r in plan["lines"]:
+        key = (r["personId"], r["kind"], r["rank"], r["record"], r.get("since") or "", r.get("until") or "")
+        groups[key] = groups.get(key, 0) + 1
+    for (person, kind, rank, record, since, until), n in groups.items():   # 本数が合わなければ、全部をやめる
+        done = list(tx.run(SET_RELATION_INACTIVE, id=person, client=client, kind=kind, rank=rank, record=record,
+                           since=since, until=until, n=n))
+        if not done or done[0]["n"] != n:
+            fail("Person %s の続柄（外す線が、窓で確かめた本数と合わない）" % person)
+        for _ in range(n):   # 監査の記録は、外した線の数だけ
+            tx.run(gw.AUDIT_QUERY % ("Person", "personId"), id=person, actor=actor,
+                   props=gw.audit_props(new_id, now, "Inactivate", "RELATED_TO", person, request_id, "Human"))
     for v in plan["validTo"]:
         done = list(tx.run(SET_VALID_TO_AGAIN % (v["label"], gw.key_of(v["label"])), id=v["id"], day=v["after"]))
         if not done or done[0]["n"] != 1:
@@ -590,13 +643,14 @@ def _check(tx, action, actor, label, key, target_id):
     return [], rows[0]["origin"]
 
 
-def evidence_state(tx, label, key, target_id):
+def evidence_state(tx, label, key, target_id, code=None):
     """根拠の記録の状態。返り値は、いつも三つ（種類, 記録の ID の並び, 呼び名。2027-01-02 河原さん。台帳 G-176）。種類は pending（未確定がある）・rejected（有効なものが無く、すべて差し戻し済みか取り消し済み）・None（承認を止めない）。
     三つ目は、rejected のときの呼び名（取り消し済み・差し戻し済み・どちらか分からない）。
-    承認の窓（L-エ。2027-01-01 河原さん。台帳 G-163）が、窓を出す前に同じ点検をするのに使う。読むだけ。"""
+    承認の窓（L-エ。2027-01-01 河原さん。台帳 G-163）が、窓を出す前に同じ点検をするのに使う。読むだけ。
+    人は、code（開いている本人の仮名）を渡せば、その本人への未確定の続柄の根拠だけを見る（2027-01-02 河原さん。台帳 G-180）。"""
     rows = list(tx.run(EVIDENCE % (label, key), id=target_id))
     if label == "Person":  # 人は、未確定の続柄の根拠の記録を見る（人が話した記録は見ない。2026-11-12 河原さん）
-        rows = list(tx.run(RELATION_EVIDENCE, id=target_id))
+        rows = list(tx.run(RELATION_EVIDENCE, id=target_id, code=code))
     pending = [r["id"] for r in rows if r["status"] == "Pending"]
     if pending:
         return "pending", pending, None
@@ -623,9 +677,9 @@ def gone_word(ended):
     return "取り消し済み" if "Inactivate" in ended else "差し戻し済み" if "Reject" in ended else GONE_EITHER
 
 
-def _evidence_errors(tx, label, key, target_id):
+def _evidence_errors(tx, label, key, target_id, code=None):
     """承認の前に、根拠の記録の状態を確かめる。根拠の無い対象（記録・人など）は確かめることが無い。"""
-    state = evidence_state(tx, label, key, target_id)
+    state = evidence_state(tx, label, key, target_id, code)
     kind, found, word = state
     word = word or GONE_EITHER
     if kind == "pending":
@@ -643,24 +697,29 @@ def _self(tx, actor, label, target_id):
     return bool(rows and rows[0]["n"])
 
 
-def _change(tx, action, actor, label, key, target_id, request_id, now, new_id, reason=None):
-    done = list(tx.run("MATCH (t:%s {%s: $id}) WHERE t.status = 'Pending' SET t.status = '%s' RETURN count(t) AS n"
-                       % (label, key, NEW_STATUS[action]), id=target_id))
-    if not done or done[0]["n"] != 1:
-        raise gw.Rejected(["%s %s の状態を変えられなかった（同時に他の操作があった可能性）" % (label, target_id)])
-    props = gw.audit_props(new_id, now, action, label, target_id, request_id, "Human")
+def _change(tx, action, actor, label, key, target_id, request_id, now, new_id, reason=None, scope=None, mode="person"):
+    """状態を変え、監査の記録を書く。人は、開いている本人（scope["code"]）への未確定の続柄も一緒に変え、続柄ごとに記録を残す。
+    mode が relations のときは、続柄だけ（人の状態・人の承認の記録・承認の線は書かない。2027-01-02 河原さん。台帳 G-180）。"""
     self_approval = None
-    if action == "Approve":
-        self_approval = _self(tx, actor, label, target_id)
-        tx.run("MATCH (s:Staff {staffId: $actor}) MATCH (t:%s {%s: $id}) CREATE (s)-[:APPROVED {at: $at, selfApproval: $selfApproval}]->(t)"
-               % (label, key), actor=actor, id=target_id, at=now, selfApproval=self_approval)
-        props["selfApproval"] = self_approval
-    if reason is not None:
-        props["reason"] = reason
-    tx.run(gw.AUDIT_QUERY % (label, key), id=target_id, actor=actor, props=props)
+    if mode == "person":
+        done = list(tx.run("MATCH (t:%s {%s: $id}) WHERE t.status = 'Pending' SET t.status = '%s' RETURN count(t) AS n"
+                           % (label, key, NEW_STATUS[action]), id=target_id))
+        if not done or done[0]["n"] != 1:
+            raise gw.Rejected(["%s %s の状態を変えられなかった（同時に他の操作があった可能性）" % (label, target_id)])
+        props = gw.audit_props(new_id, now, action, label, target_id, request_id, "Human")
+        if action == "Approve":
+            self_approval = _self(tx, actor, label, target_id)
+            tx.run("MATCH (s:Staff {staffId: $actor}) MATCH (t:%s {%s: $id}) CREATE (s)-[:APPROVED {at: $at, selfApproval: $selfApproval}]->(t)"
+                   % (label, key), actor=actor, id=target_id, at=now, selfApproval=self_approval)
+            props["selfApproval"] = self_approval
+        if reason is not None:
+            props["reason"] = reason
+        tx.run(gw.AUDIT_QUERY % (label, key), id=target_id, actor=actor, props=props)
     changed = []
     if label == "Person":  # 正典 v0.14 §7：その人から張った未確定の続柄も一緒に変え、関係ごとに AuditLog を残す
-        changed = [r.data() for r in tx.run(CHANGE_RELATIONS, id=target_id, status=NEW_STATUS[action])]
+        changed = [r.data() for r in tx.run(CHANGE_RELATIONS, id=target_id, status=NEW_STATUS[action], code=(scope or {}).get("code"))]
+        if mode == "relations" and len(changed) != scope["here"]:
+            raise gw.Rejected(["Person %s の続柄の状態を変えられなかった（同時に他の操作があった可能性）。何も変えていない" % target_id])
         for _ in changed:
             rel_props = gw.audit_props(new_id, now, action, "RELATED_TO", target_id, request_id, "Human")
             if reason is not None:
@@ -682,16 +741,26 @@ def pending_dependents(tx, label, target_id):
     return [{"label": r["label"], "id": r["id"]} for r in tx.run(DEPENDENTS % keys, id=target_id)]
 
 
-def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None, expect=None, withdraw=False):
-    """全件を先に確かめ、一件でもだめなら何も変えない。"""
+def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None, expect=None, withdraw=False, code=None):
+    """全件を先に確かめ、一件でもだめなら何も変えない。code は、開いている本人の仮名（人を対象にしたときだけ使う）。"""
     errors = []
     gw.actor_role(tx, actor, errors)
-    origins, planned = [], {}
+    origins, planned, people = [], {}, {}
     if not errors:
         for label, key, target_id in targets:
-            errs, origin = _check(tx, action, actor, label, key, target_id)
+            scope = person_scope(tx, target_id, code) if label == "Person" else None
+            if scope:   # 人：何を変えるか（人と続柄か、続柄だけか）を先に決める
+                stop, mode = person_mode(scope, action)
+                errs = [stop % ((target_id,) if stop in (MANY_CLIENTS, NOT_HERE) else (label, target_id))] if stop else []
+                origin = None
+                if not errs:
+                    people[target_id] = (scope, mode)
+                    origin = (list(tx.run("MATCH (t:%s {%s: $id}) RETURN t.status AS status, t.origin AS origin" % (label, key),
+                                          id=target_id)) or [{"origin": None}])[0]["origin"]
+            else:
+                errs, origin = _check(tx, action, actor, label, key, target_id)
             if not errs and action == "Approve":
-                errs = _evidence_errors(tx, label, key, target_id)
+                errs = _evidence_errors(tx, label, key, target_id, scope["code"] if scope else None)
             if not errs and action == "Approve" and label == "ChangeProposal":
                 errs, planned[target_id] = _change_errors(tx, target_id, expect, reason, withdraw)
             elif not errs and withdraw:
@@ -702,11 +771,14 @@ def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None
         errors.append("AI 由来のものはまとめて承認・却下しない。一件ずつ、原文の引用と照らして決める（D9）")
     if errors:
         raise gw.Rejected(errors)
-    shown, selfs, related, changes = [], [], [], []
+    shown, selfs, related, changes, decided = [], [], [], [], []
     for label, key, target_id in targets:
         shown.extend(_quotes(tx, label, key, target_id))
         kept = reason.strip() if withdraw else reason  # 取り消しの理由は、前後の空白を落として残す
-        self_approval, changed = _change(tx, action, actor, label, key, target_id, request_id, now, new_id, kept)
+        scope, mode = people.get(target_id, (None, "person"))
+        self_approval, changed = _change(tx, action, actor, label, key, target_id, request_id, now, new_id, kept, scope, mode)
+        if scope:   # 返事には、変えた種類と、ほかの本人への未確定の続柄の件数だけ（仮名・ID は入れない）
+            decided.append({"decided": mode, "remaining": scope["elsewhere"]})
         selfs.append(self_approval)
         related.extend(changed)
         if planned.get(target_id) and "withdraw" in planned[target_id]:  # 取り消し（正典 v0.17 §7）
@@ -716,7 +788,7 @@ def _decide_all(tx, action, actor, targets, request_id, now, new_id, reason=None
             _apply_change(tx, planned[target_id])
             changes.append(planned[target_id])
     dependents = [d for label, _, target_id in targets for d in pending_dependents(tx, label, target_id)] if action == "Reject" else []
-    return shown, selfs, related, dependents, changes
+    return shown, selfs, related, dependents, changes, decided
 
 
 def _targets(raw, out):
@@ -738,24 +810,36 @@ def _targets(raw, out):
     return targets
 
 
-def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, out, reason=None, expect=None, withdraw=False):
+BAD_CODE = "開いている本人は、本人の仮名（C-と %d 字）で渡す。何も変えていない" % gw.DISPLAY_CODE_LENGTH
+
+
+def is_display_code(code):
+    body = code[2:] if isinstance(code, str) and code.startswith("C-") else ""
+    return len(body) == gw.DISPLAY_CODE_LENGTH and all(ch in ids.DISPLAY_ALPHABET for ch in body)
+
+
+def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, out, reason=None, expect=None, withdraw=False, code=None):
     if not ids.is_valid_id(actor, "STF"):
         out["errors"].append("actorStaffId %r は職員の ID（STF-…）でなければならない" % (actor,))
     if not request_id:
         out["errors"].append("requestId が無い")
     if not raw_targets:
         out["errors"].append("対象が無い")
+    if code is not None and not is_display_code(code):
+        out["errors"].append(BAD_CODE)
     targets = _targets(raw_targets or [], out)
     if out["errors"]:
         return out
     try:
         with driver.session(database=database) as s:
-            shown, selfs, related, dependents, changes = s.execute_write(
-                _decide_all, action, actor, targets, request_id, now or datetime.now(timezone.utc), new_id, reason, expect, withdraw)
+            shown, selfs, related, dependents, changes, decided = s.execute_write(
+                _decide_all, action, actor, targets, request_id, now or datetime.now(timezone.utc), new_id, reason, expect, withdraw, code)
     except gw.Rejected as e:
         out["errors"] = e.errors
         return out
     out.update(ok=True, shown=shown, count=len(targets), relations=related)
+    if len(decided) == 1:   # 人を一人：変えた種類（person・relations）と、ほかの本人への未確定の続柄の件数
+        out.update(decided[0])
     if action == "Reject":
         out["dependents"] = dependents
     if action == "Approve":
@@ -769,8 +853,11 @@ def _run(action, driver, actor, raw_targets, request_id, now, new_id, database, 
     return out
 
 
-def approve(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", expect=None):
+def approve(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", expect=None, client_code=None):
     """一件を承認する。出力の shown に、その事実の原文の引用を並べる。
+    client_code は、開いている本人の仮名（任意。人を対象にしたときだけ使う。2027-01-02 河原さん。台帳 G-180）：その本人への未確定の
+    続柄だけを変える。無いとき、未確定の続柄が二人以上の本人にあれば止める。有効な人は、未確定の続柄だけを承認する（出力の decided が
+    relations）。出力の remaining は、ほかの本人への未確定の続柄の件数。
     expect は、変更の案（ChangeProposal）を承認するときに、承認の画面が見た対象の今の終わりの日（{"validTo": 日付 | None}）。
     渡すと、書く直前に同じかを確かめ、違えば何も変えない。
     取り消しの案は、ここでは承認できない（理由が要る。approve_withdraw を使う）。"""
@@ -778,7 +865,7 @@ def approve(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new
     if not isinstance(target, dict):
         out["errors"].append("承認は一件ずつ（{label, id}）。一覧は渡せない")
         return out
-    return _run("Approve", driver, actor_staff_id, [target], request_id, now, new_id, database, out, expect=expect)
+    return _run("Approve", driver, actor_staff_id, [target], request_id, now, new_id, database, out, expect=expect, code=client_code)
 
 
 def approve_withdraw(driver, actor_staff_id, target, request_id, reason, now=None, new_id=ids.new_id, database="neo4j", expect=None):
@@ -794,8 +881,10 @@ def approve_withdraw(driver, actor_staff_id, target, request_id, reason, now=Non
                 withdraw=True)
 
 
-def reject(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", reason=None):
-    """一件を却下（差し戻し）する。reason は任意の一行（AuditLog の reason。名前を書かない）。"""
+def reject(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_id, database="neo4j", reason=None, client_code=None):
+    """一件を却下（差し戻し）する。reason は任意の一行（AuditLog の reason。名前を書かない）。
+    client_code は approve と同じ。人を対象にしたとき、ほかの本人への未確定の続柄が残っていれば、人の状態は変えず、開いている本人への
+    続柄だけを差し戻す（出力の decided が relations）。"""
     out = {"ok": False, "errors": [], "requestId": request_id, "action": "Reject", "target": target}
     if reason is not None and (not isinstance(reason, str) or not reason.strip() or "\n" in reason or "\r" in reason):
         out["errors"].append("差し戻しの理由は一行の文字列で書く（空・改行は不可）")
@@ -806,7 +895,7 @@ def reject(driver, actor_staff_id, target, request_id, now=None, new_id=ids.new_
     if not isinstance(target, dict):
         out["errors"].append("却下は一件ずつ（{label, id}）。一覧は渡せない")
         return out
-    return _run("Reject", driver, actor_staff_id, [target], request_id, now, new_id, database, out, reason)
+    return _run("Reject", driver, actor_staff_id, [target], request_id, now, new_id, database, out, reason, code=client_code)
 
 
 def approve_many(driver, actor_staff_id, targets, request_id, now=None, new_id=ids.new_id, database="neo4j"):

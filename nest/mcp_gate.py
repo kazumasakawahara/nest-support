@@ -123,11 +123,15 @@ REVIEW_NEXT = {
 }
 
 
+REMAINING = ("。remaining は、この人の、ほかの本人への未確定の続柄の件数。件数だけを職員に伝え、その本人を開いて review_item で確かめて"
+             "もらう（どの本人かは返らない。尋ねない・言い当てない）")
+
+
 def _review_next(out):
     if out.get("unknown"):
         return UNKNOWN
     if out.get("decision") in ("approved", "reject", "more", "rejected", "withdraw", "withdrawn"):
-        return REVIEW_NEXT[out["decision"]]
+        return REVIEW_NEXT[out["decision"]] + (REMAINING if out.get("remaining") else "")
     if out.get("first"):
         return REVIEW_NEXT["first"]
     if out.get("window") in ("busy", "unavailable"):
@@ -154,8 +158,11 @@ def _review_summary(out, no_target="本人の仮名か対象の ID を確かめ�
             "。一緒に取り消したものは %d 件" % extra if extra > 0 else "",
             "".join("（%s %s は有効に戻った）" % (r["label"], r["id"]) for r in out.get("restored") or [])
             + "".join("（%s %s は失効に変わった）" % (r["label"], r["id"]) for r in out.get("expired") or []))
-    return "%s：%s %s%s" % (out["code"], name, {"approved": "を承認した", "rejected": "を差し戻した"}.get(out.get("decision"), "は何も変えていない"),
-                          applied)
+    did = {"approved": "承認した", "rejected": "差し戻した"}.get(out.get("decision"))
+    rest = "。ほかの本人への未確定の続柄が %d 件残っている" % out["remaining"] if did and out.get("remaining") else ""
+    if did and out.get("decided") == "relations":  # 有効な人などの、続柄だけ（2027-01-02 河原さん。台帳 G-180）。人を承認したと言わない
+        return "%s：%s の続柄 %d 本を%s（人の状態は変えていない）%s" % (out["code"], name, out.get("relations") or 0, did, rest)
+    return "%s：%s %s%s%s" % (out["code"], name, "を" + did if did else "は何も変えていない", applied, rest)
 
 
 def _review(driver, code, target_id, token, open_resource=None):
@@ -323,6 +330,10 @@ def submit_proposal(code: str, original: str, proposal: dict) -> dict:
     続柄・関わり・面接記録は、この形では足せない。同じ記録を根拠に、同じ内容の事実が未確定・有効・失効であれば止まり、その ID が
     errors に出る。前に取り消した・差し戻した同じ内容があるとき、危険度の違う同じ禁忌があるときは、warnings に ID が出る（止まらない）。
     そのまま職員に伝える。危険度の違う同じ禁忌は、新しいほうが承認された後に、古いほうの取り消しの案を出す（先に取り消さない）。
+    新しい人（newPeople）をキーパーソンにする案も、ここから出す。その人の relation を一覧にして、続柄と KeyPerson を並べる
+    （[{"kind": "Sibling", "quote": …}, {"kind": "KeyPerson", "quote": …, "rank": 1}]）。書けるのは、自分の記録の案で、原文の事実か、
+    職員が足した補足メモの一行（キーパーソン：〈呼び方〉（順位 n））があるときだけ。rank は引用に書かれた順位と同じ数。書かれていなければ
+    職員に尋ねる（自分で決めない）。同じ順位で期間の重なる人がいると止まる（errors をそのまま職員に示す）。
     この道具が時間切れやつながりの切れで終わったら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target
     connections.probe("personal")
@@ -423,6 +434,9 @@ def review_item(code: str, target_id: str, continue_token: str = "") -> dict:
     尋ねない・言い当てようとしない。長い中身は何枚かの窓に分かれ、承認・差し戻しのボタンは最後の一枚にだけ出る。
     Return キーだけでは承認にも差し戻しにもならない（既定のボタンは「やめる」）。窓は 110 秒で閉じる。窓が開いている間は、ほかの窓の道具を呼ばない。
     decision が approved なら承認した。reject なら、まだ何も書いていない：next のとおりに reject_reason を呼ぶ。
+    人（PER-…）の承認で変わるのは、code の本人への続柄だけ。decided が relations のときは、有効な人の未確定の続柄だけを承認した
+    （人の状態は変えていない。summary のとおりに「続柄を承認した」と伝え、「人を承認した」と言わない）。remaining は、この人の、
+    ほかの本人への未確定の続柄の件数。件数だけを職員に伝え、その本人を開いて確かめてもらう（どの本人かは返らない。尋ねない）。
     失効の案（CHP-…）を承認すると、対象の禁忌・推奨ケアに終わりの日が書かれ、applied に対象のラベルと ID が返る（日付と事実の文は返らない）。
     取り消しの案（CHP-…）で職員が「承認する」を選んだときは、decision が withdraw で、まだ何も変えていない：next のとおりに、
     withdrawToken で withdraw_reason を呼ぶ（理由を打つ窓が出る）。窓には、一緒に取り消すものが一つずつ出る。
@@ -447,6 +461,9 @@ def reject_reason(code: str, reject_token: str) -> dict:
     reject_token は review_item が返した差し戻しの印（rejectToken。一度だけ、短い時間だけ有効）。
     理由が使えないとき（空・短すぎる・長すぎる・改行）は、書かずに止まり、どれで止まったか（reason）と新しい印が返る。
     decision が rejected なら差し戻した。dependents（その記録を根拠にする未確定の事実のラベルと ID）があれば、件数と ID を職員に伝える。
+    人（PER-…）の差し戻しで変わるのは、code の本人への続柄だけ。decided が relations のときは、続柄だけを差し戻した
+    （人の状態は変えていない：有効な人か、ほかの本人への未確定の続柄が残っている人）。remaining は、ほかの本人への未確定の続柄の件数。
+    件数だけを職員に伝える。
     「やめる」・窓を出せないときは、何も書かない。errors をそのまま職員に伝え、next のとおりにする。
     unknown が真なら、書かれたかどうかは分からない。出し直す前に、未確定の一覧で確かめる。"""
     from nest import connections, resource_target

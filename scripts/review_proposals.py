@@ -32,6 +32,7 @@
   uv run python scripts/review_proposals.py list --code C-……
   uv run python scripts/review_proposals.py show --id REC-…
   uv run python scripts/review_proposals.py approve --staff STF-… --id REC-…
+  uv run python scripts/review_proposals.py approve --staff STF-… --id PER-… --code C-……   （人は、開いている本人の仮名を必ず渡す）
   uv run python scripts/review_proposals.py reject --staff STF-… --id REC-… [--reason "…"]
   uv run python scripts/review_proposals.py list --rejected
   uv run python scripts/review_proposals.py list --withdrawn
@@ -50,7 +51,9 @@ from nest.gate import approve as ap  # noqa: E402
 from nest.gate import review_window  # noqa: E402
 from nest.gate import write as gw  # noqa: E402
 
-PENDING = """MATCH (n) WHERE n.status = 'Pending' AND labels(n)[0] IN $labels
+# 有効な人に足した未確定の続柄も、人の行として出す（2027-01-02 河原さん。台帳 G-180）
+PENDING = """MATCH (n) WHERE (n.status = 'Pending' OR (n:Person AND EXISTS { (n)-[:RELATED_TO {status: 'Pending'}]->(:Client) }))
+  AND labels(n)[0] IN $labels
 OPTIONAL MATCH (n)--(c:Client)
 OPTIONAL MATCH (n)<-[:TOLD_BY]-(:Record)-[:ABOUT]->(t:Client)
 OPTIONAL MATCH (n)-[:HAS_INVOLVEMENT]-(:Involvement)-[:CONCERNS]->(v:Client)
@@ -106,6 +109,7 @@ def parse(argv):
         s = sub.add_parser(name)
         s.add_argument("--staff", required=True, help="決める職員の ID（STF-…）")
         s.add_argument("--id", required=True)
+        s.add_argument("--code", help="開いている本人の仮名（C-……）。人（PER-…）を決めるときは必ず渡す。その本人への続柄だけを変える")
         if name == "reject":
             s.add_argument("--reason", help="差し戻しの理由を一行（任意。名前を書かない）")
     s = sub.add_parser("withdraw", help="取り消しの案（CHP-…）を、理由を書いて承認する")
@@ -268,6 +272,8 @@ def _list(d, code=None, resource_driver=None, open_resource=None):
         line = "%s  %s  %s  %s  本人 %s" % (node_id, r["label"], r["origin"], when(r["at"]), "・".join(codes) or "―")
         if r["label"] == "Person":
             line += "  続柄 %s" % ("、".join("%s・%s" % (_relation_name(x["kind"]), x["status"]) for x in r.get("relations") or []) or "無い")
+            if r["node"].get("status") == "Active":
+                line += "  続柄だけが未確定（人は承認済み）"
         for o in r.get("providerOrgs") or []:  # 他の機関の書面の記録：職員が選んだ提供元
             line += "  提供元 %s" % ("%s・%s" % (_place(places, o), places[o]["detail"]) if o in places else "名前を引けない（%s）" % o)
         if r.get("providerOrgs"):  # 原文の名前と、職員が打った呼び名（正典 v0.15）。項目の無い古い線は「記録なし」
@@ -477,16 +483,26 @@ def _decide(d, a, label, resource_driver=None, open_resource=None):
     if a.cmd == "withdraw":  # 取り消しの案の承認（理由つき）。取り消しの案でなければ、ゲートが止める
         out = ap.approve_withdraw(d, a.staff, target, rid, a.reason)
     else:
-        out = ap.approve(d, a.staff, target, rid) if a.cmd == "approve" else ap.reject(d, a.staff, target, rid, reason=a.reason)
+        more = {"client_code": a.code} if label == "Person" else {}  # 人：開いている本人への続柄だけを変える（台帳 G-180）
+        out = (ap.approve(d, a.staff, target, rid, **more) if a.cmd == "approve"
+               else ap.reject(d, a.staff, target, rid, reason=a.reason, **more))
     if not out["ok"]:
         print("止めた：" + "；".join(out["errors"]))
         return 1
-    if a.cmd in ("approve", "withdraw"):
+    only_relations = out.get("decided") == "relations"  # 続柄だけを変えた（有効な人の未確定の続柄など）。人を承認したと言わない
+    if only_relations and a.cmd == "approve":
+        print("承認した：%s %s の続柄 %d 本（人の状態は変えていない）" % (label, a.id, len(out.get("relations") or [])))
+    elif only_relations:
+        print("差し戻した：%s %s の続柄 %d 本（人の状態は変えていない。理由：%s）" % (
+            label, a.id, len(out.get("relations") or []), a.reason or "―（書いていない）"))
+    elif a.cmd in ("approve", "withdraw"):
         print("承認した：%s %s → Active" % (label, a.id))
         if out.get("selfApproval"):
             print("自己承認（自分で登録したもの）として記録した（selfApproval）")
     else:
         print("差し戻した：%s %s → Inactive（理由：%s）" % (label, a.id, a.reason or "―（書いていない）"))
+    if out.get("remaining"):
+        print("ほかの本人への未確定の続柄が %d 件残っている（その本人の仮名を --code に渡して、もう一度決める）" % out["remaining"])
     for c in out.get("changes") or []:  # 失効の案を承認したとき：対象に書いた終わりの日
         print("終わりの日を書いた：%s %s の終わりの日（validTo）を %s に（前は %s）" % (c["label"], c["id"], c["validTo"], c.get("before") or "無い"))
     gone = out.get("withdrawn")
@@ -554,6 +570,14 @@ def main(argv=None, driver=None, resource_driver=None):
     if a.cmd != "list" and label_of(a.id) is None:
         print("止めた：%r は承認の対象の ID の形でない" % (a.id,))
         return 1
+    if a.cmd in ("approve", "reject"):
+        if a.code is not None and not is_display_code(a.code):
+            print("止めた：%r は本人の仮名（C-と 6 字）の形でない" % (a.code,))
+            return 1
+        if label_of(a.id) == "Person" and a.code is None:
+            print("止めた：人（PER-…）の承認・差し戻しには、開いている本人の仮名が要る（--code C-……）。その本人への続柄だけを変える。"
+                  "何も変えていない")
+            return 1
     if driver is not None:
         return _run(driver, a, resource_driver)
     from nest import connections, resource_target

@@ -39,6 +39,7 @@ def test_the_decision_prints_the_relations_that_changed_together(capsys, monkeyp
     from nest.gate import approve as ap
     monkeypatch.setattr(ap, "approve", lambda *a, **kw: {"ok": True, "shown": [], "selfApproval": False,
                                                          "relations": [dict(RELATION, status="Active")]})
-    assert _script().main(["approve", "--staff", "STF-" + "0" * 26, "--id", PER], driver=FakeDriver()) == 0
+    # 2027-01-02 河原さん（台帳 G-180）：人を決めるときは、開いている本人の仮名を渡す（呼び方だけの直し。確かめは前のまま）
+    assert _script().main(["approve", "--staff", "STF-" + "0" * 26, "--id", PER, "--code", CODE], driver=FakeDriver()) == 0
     out = capsys.readouterr().out
     assert "続柄も Active にした：本人 %s の%s（Parent）" % (CODE, semantics.enum_names()["clientRelationKind"]["Parent"]) in out

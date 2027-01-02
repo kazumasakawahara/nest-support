@@ -78,3 +78,17 @@ docker compose --env-file ~/.config/nest/neo4j-redesign.env down
 - 正典の版は変えていません（v0.18 のまま）
 - 合流したら、claude.ai に入れ直すスキルは 4 本：emergency-protocol・visit-prep・neo4j-support-db・data-quality-agent。（二）の残りでもスキルを変えるので、（二）の終わりにまとめて入れ直してもかまいません
 
+## 7. （二）の二つ目の区切り（台帳 G-180。計画の 35〜41）を確かめる
+
+0〜1 と同じ命令で流します（`git pull` の後）。クラウドでは 3435 合格・320 省略・ずれ 0 でした。**人が本物の窓で見るものは、この区切りにもありません**（窓は、四つ目の後に一つの通しで 2 回）。合流もしません。
+
+- 足した DB を使う試験は 8 本（まだ一度も流していない）：`tests/test_handover_two_live.py` の終わりの 1 本（一度終わって戻った人の線二本を、記録の取り消しで両方外す）、`tests/test_person_open_client_live.py` の 3 本（二人の本人に関係のある人を、一人ずつ承認・差し戻しする）、`tests/test_key_person_live.py` の 4 本（補足メモの一行から、新しい人がキーパーソンになる。同じ順位で期間の重なる人がいると止まる）
+- **本物の DB で初めて流す書き方が六つあります。** 落ちたら、試験の名前と、`E` で始まる行を教えてください
+  - 続柄を、本数を数えて外す（`nest/gate/approve.py` の `SET_RELATION_INACTIVE`）：`… AND coalesce(toString(r.since), '') = $since AND coalesce(toString(r.until), '') = $until WITH collect(r) AS found WHERE size(found) = $n UNWIND found AS r SET r.status = 'Inactive' RETURN count(r) AS n`
+  - この本人への未確定の続柄と、ほかの本人への本数（`PERSON_SCOPE`）
+  - 本人で絞る条件（`RELATIONS`・`RELATION_EVIDENCE`・`CHANGE_RELATIONS`）：`WHERE $code IS NULL OR c.displayCode = $code`
+  - 端末の未確定の一覧（`scripts/review_proposals.py` の `PENDING`）：`n.status = 'Pending' OR (n:Person AND EXISTS { (n)-[:RELATED_TO {status: 'Pending'}]->(:Client) })`
+  - 窓が、有効な人を対象として読む照会（`nest/gate/review_window.py` の `PERSON_NODE`）
+  - 順位の重なり（`nest/gate/write.py` の `RANK_TAKEN`）：`(r.until IS NULL OR r.until >= date($from)) AND ($until IS NULL OR r.since IS NULL OR r.since <= date($until))`
+- 正典の版は変えていません（v0.18 のまま）。`scripts/apply_schema.py --write` は要りません
+- スキルは narrative-extractor を変えました（守ること 13）。入れ直しは、四つ目の後の合流のときにまとめて

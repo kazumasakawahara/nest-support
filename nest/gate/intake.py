@@ -164,6 +164,15 @@ FACT_KEYS = {"quote", "text", "recordKind", "certainty", "providerCertainty", "i
 PERSON_KEYS = {"ref", "familyName", "givenName", "familyNameKana", "givenNameKana", "relation"}
 # 新しい人と本人との続柄（2026-11-12 河原さん。SEMANTICS SEM-REC-06。台帳 G-102）。案に書けるのは親族の 8 つと主治医・近隣だけ
 RELATION_KEYS = {"kind", "quote"}
+# 新しい人をキーパーソンにする（2027-01-02 河原さん。台帳 G-180。SEMANTICS SEM-REC-06）。書けるのは、自分の記録の案で、原文に事実として
+# 書いてあるときか、補足メモに決まった一行があるときだけ。順位は引用に書かれた数字（Claude が番号を決めない）
+KEY_PERSON_KEYS = RELATION_KEYS | {"rank"}
+MEMO_HEAD = "キーパーソン"
+MEMO_FORM = "キーパーソン：〈呼び方〉（順位 n）"
+MEMO_LINE = re.compile(r"^キーパーソン[：:](?P<who>(?:(?!順位)[^（）()0-9０-９])+?)(?:[（(]順位(?P<rank>[0-9]+)[）)])?$")   # 空白を除いた後の形
+RANK_IN_QUOTE = re.compile(r"順位([0-9]+)")
+# 希望・推測の言い方（原文の事実として読めない）。補足メモの一行には当てない（職員が決めて書いた一行）
+NOT_A_FACT_WORDS = ("ほしい", "欲しい", "希望", "したい", "つもり", "かもしれ", "だろう", "と思う", "らしい", "予定", "検討")
 PROPOSABLE_RELATIONS = ("Parent", "Child", "Spouse", "Partner", "Sibling", "Grandparent", "Grandchild", "OtherRelative",
                         "PrimaryDoctor", "Neighbor")
 RELATION_REDO = "続柄を書かない案で出し直せる。その人は本人と結ばれないので、後で結ぶ必要がある"
@@ -331,38 +340,98 @@ def relation_words_in(quote):
     return found
 
 
+def _relations_of(person):
+    """新しい人の relation を一覧で返す（一つのオブジェクトも、一覧も受ける）。形が違えば None。"""
+    rel = person.get("relation")
+    if isinstance(rel, dict):
+        return [rel]
+    if isinstance(rel, list) and 1 <= len(rel) <= 2 and all(isinstance(x, dict) for x in rel):
+        return rel
+    return None
+
+
+def _key_person_problem(p, rel, others, facts_by_quote):
+    """キーパーソンの一件を書けない理由（書ければ None）。others は、同じ人のほかの続柄（姉など）。"""
+    if p.get("documentKind") != "OwnCaseRecord":
+        return "他の機関の書面だけを根拠に、キーパーソンは書けない。キーパーソンを決めるのは自分の事業所。自分の記録（補足メモ）で出す"
+    quote, rank = rel.get("quote"), rel.get("rank")
+    fact = facts_by_quote.get(_norm(quote)) if isinstance(quote, str) else None
+    if fact is None:
+        return "quote は案の事実の引用のどれか（根拠の記録に結ぶ）"
+    if fact.get("certainty") == "Inference":
+        return "根拠が推測（見立て）だけ。キーパーソンは、希望や推測では書かない"
+    text = _norm(quote)
+    memo = text.startswith(MEMO_HEAD)
+    found = MEMO_LINE.match(text) if memo else None
+    if memo and not found:
+        return "補足メモの書き方が違う。職員に、一行を「%s」の形で書き直してもらう（Claude が書き直さない）" % MEMO_FORM
+    if not memo and any(w in text for w in NOT_A_FACT_WORDS):
+        return ("引用が、希望・推測の言い方（%s）。原文に事実として書いてあるときだけ書ける。職員が決めたことなら、補足メモに「%s」の"
+                "一行を足してもらう" % ("・".join(w for w in NOT_A_FACT_WORDS if w in text), MEMO_FORM))
+    ask = "職員に順位を尋ね、補足メモに「%s」の一行を書いてもらう（Claude が番号を決めない）" % MEMO_FORM
+    if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+        return "順位（rank）が無いか、1 以上の整数でない。%s" % ask
+    written = found.group("rank") if memo else (RANK_IN_QUOTE.search(text) or [None, None])[1]
+    if written is None:
+        return "順位が引用に書かれていない。%s" % ask
+    if int(written) != rank:
+        return "順位 %d が、引用に書かれた順位（%s）と違う。引用のとおりに書く" % (rank, written)
+    if not others:
+        return "キーパーソンにする新しい人には、続柄（姉・母など）も一緒に書く（relation を二つの一覧にする。その人がだれかを照らすため）"
+    who = found.group("who") if memo else text
+    words = {v for _, v in relation_words_in(who)}
+    if not any(o.get("kind") in words for o in others):
+        return ("%sと、この人の続柄（%s）が合わない。別の人のことなら、その人の名札に書く" % (
+            "補足メモの呼び方" if memo else "引用の続柄の語", "・".join(str(o.get("kind")) for o in others)))
+    return None
+
+
 def _check_relations(p, errors):
-    """newPeople の relation（続柄）の点検（SEM-REC-06）。止めるときは理由に止まった語と、出し直し方を出す。"""
+    """newPeople の relation（続柄）の点検（SEM-REC-06）。止めるときは理由に止まった語と、出し直し方を出す。
+    relation は、一つのオブジェクトか、二つまでの一覧（姉などの続柄一つ＋KeyPerson 一つ。2027-01-02 河原さん。台帳 G-180）。"""
     quotes = {_norm(f.get("quote")) for f in p.get("facts") or [] if isinstance(f.get("quote"), str)}
+    facts_by_quote = {_norm(f.get("quote")): f for f in p.get("facts") or [] if isinstance(f, dict) and isinstance(f.get("quote"), str)}
     kinds = canon.load(SCHEMA)["enums"]["clientRelationKind"]
     for person in p.get("newPeople") or []:
         if not isinstance(person, dict) or "relation" not in person:
             continue
         where = "newPeople の %s の relation" % person.get("ref")
-        rel = person["relation"]
-        if not isinstance(rel, dict):
-            errors.append("%s は {kind, quote} のオブジェクト。%s" % (where, RELATION_REDO))
+        rels = _relations_of(person)
+        if rels is None:
+            errors.append("%s は {kind, quote} のオブジェクト（キーパーソンにするときは、続柄と KeyPerson の二つの一覧）。%s" % (where, RELATION_REDO))
             continue
-        for k in sorted(set(rel) - RELATION_KEYS):
-            errors.append("%s に %s という項目は無い（確度は書かない。根拠の記録から写す。直さずに止める）" % (where, k))
-        kind, quote = rel.get("kind"), rel.get("quote")
-        if kind not in kinds:
-            errors.append("%s の kind %r は案に書ける続柄の値（%s）のどれか。%s" % (where, kind, "・".join(PROPOSABLE_RELATIONS), RELATION_REDO))
+        keys = [r for r in rels if r.get("kind") == "KeyPerson"]
+        others = [r for r in rels if r.get("kind") != "KeyPerson"]
+        if len(keys) > 1 or len(others) > 1:
+            errors.append("%s の一覧は、続柄一つと KeyPerson 一つまで。%s" % (where, RELATION_REDO))
             continue
-        if kind not in PROPOSABLE_RELATIONS:
-            errors.append("%s の kind %s は判断や役割の評価を含むので案に書けない（KeyPerson は職員が決める）。%s" % (where, kind, RELATION_REDO))
-            continue
-        if not isinstance(quote, str) or _norm(quote) not in quotes:
-            errors.append("%s の quote は案の事実の引用のどれか（根拠の記録に結ぶ）。%s" % (where, RELATION_REDO))
-            continue
-        found = relation_words_in(quote)
-        if kind not in {v for _, v in found}:
-            if found:
-                errors.append("%s の続柄 %s：引用の続柄の語は %s で、%s の語が無い。%s" % (
-                    where, kind, "・".join("「%s」（%s）" % (w, v) for w, v in found), kind, RELATION_REDO))
-            else:
-                errors.append("%s の続柄 %s：続柄の語が引用に無い（原文に続柄が書いてあるときだけ書く。語の一覧は SEMANTICS SEM-REC-06）。%s"
-                              % (where, kind, RELATION_REDO))
+        for rel in rels:
+            allowed = KEY_PERSON_KEYS if rel.get("kind") == "KeyPerson" else RELATION_KEYS
+            for k in sorted(set(rel) - allowed):
+                errors.append("%s に %s という項目は無い（確度は書かない。根拠の記録から写す。直さずに止める）" % (where, k))
+            kind, quote = rel.get("kind"), rel.get("quote")
+            if kind not in kinds:
+                errors.append("%s の kind %r は案に書ける続柄の値（%s）のどれか。%s" % (where, kind, "・".join(PROPOSABLE_RELATIONS), RELATION_REDO))
+                continue
+            if kind == "KeyPerson":
+                problem = _key_person_problem(p, rel, others, facts_by_quote)
+                if problem:
+                    errors.append("%s の kind KeyPerson は、このままでは案に書けない：%s。%s" % (where, problem, RELATION_REDO))
+                continue
+            if kind not in PROPOSABLE_RELATIONS:
+                errors.append("%s の kind %s は判断や役割の評価を含むので案に書けない（KeyPerson は職員が決める）。%s" % (where, kind, RELATION_REDO))
+                continue
+            if not isinstance(quote, str) or _norm(quote) not in quotes:
+                errors.append("%s の quote は案の事実の引用のどれか（根拠の記録に結ぶ）。%s" % (where, RELATION_REDO))
+                continue
+            found = relation_words_in(quote)
+            if kind not in {v for _, v in found}:
+                if found:
+                    errors.append("%s の続柄 %s：引用の続柄の語は %s で、%s の語が無い。%s" % (
+                        where, kind, "・".join("「%s」（%s）" % (w, v) for w, v in found), kind, RELATION_REDO))
+                else:
+                    errors.append("%s の続柄 %s：続柄の語が引用に無い（原文に続柄が書いてあるときだけ書く。語の一覧は SEMANTICS SEM-REC-06）。%s"
+                                  % (where, kind, RELATION_REDO))
 
 
 def receiver_certainty(provider):
@@ -1011,12 +1080,13 @@ def _request(p, original, actor_staff_id, request_id, provider_org_id, estimate=
             rels.append({"type": "TOLD_BY", "from": ref, "to": {"label": "Person", "id": told} if told.startswith("PER-") else told})
     fact_refs = {_norm(f["quote"]): "fact-%d" % n for n, f in enumerate(facts, start=1)}
     for person in p.get("newPeople") or []:  # 続柄は根拠の記録の確度を写す。強くしない（SEM-REC-06）。状態はゲートが Pending にする
-        rel = person.get("relation")
-        if rel:
+        for rel in _relations_of(person) or []:   # 続柄一つと、キーパーソン一つまで（台帳 G-180）
             evidence = fact_refs[_norm(rel["quote"])]
             certainty = next(n for n in nodes if n["ref"] == evidence)["properties"]["certainty"]
-            rels.append({"type": "RELATED_TO", "from": person["ref"], "to": client,
-                         "properties": {"kind": rel["kind"], "certainty": certainty, "evidenceRecordIds": [evidence]}})
+            props = {"kind": rel["kind"], "certainty": certainty, "evidenceRecordIds": [evidence]}
+            if rel["kind"] == "KeyPerson":
+                props["rank"] = rel["rank"]
+            rels.append({"type": "RELATED_TO", "from": person["ref"], "to": client, "properties": props})
     orgs = {provider_org_id: "provider"} if p["documentKind"] == "ProvisionDocument" else {}
     for n, inv in enumerate(p.get("involvements") or [], start=1):
         ref = "involvement-%d" % n
