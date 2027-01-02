@@ -68,7 +68,7 @@ def test_the_tool_reads_the_database_itself_and_makes_the_paper(driver, fictiona
     assert not is_error, said
     assert _all(driver) == before, "DB に書かない"
     reply = json.loads(said)
-    assert (reply["made"], reply["items"], reply["withKnown"], reply["unknown"], reply["withView"], reply["records"]) == (True, 27, 1, 26, 1, 1)
+    assert (reply["made"], reply["items"], reply["withKnown"], reply["unknown"], reply["withView"], reply["records"]) == (True, 28, 1, 27, 1, 1)
     assert mark not in said and "エビ" not in said and fictional["r0"] not in said, "返事は所在と件数だけ"
     files = list(out.iterdir())
     assert [str(f) for f in files] == [reply["path"]] and files[0].suffix == ".pdf"

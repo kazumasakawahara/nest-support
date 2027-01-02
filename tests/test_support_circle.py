@@ -1,6 +1,6 @@
 """L-3「支援の輪の確認事項」を本人ごとに出す（2027-01-02 河原さん。計画 docs/proposals/2027-01-02-l3-support-circle-plan.md の 4）。
 
-DB を使わない。コードの受け持ち：27 項目を元の文のまま全部並べる／答えの欄を空ける／仮名だけ／「未確認」と「確認済み（0 件）」を分ける／
+DB を使わない。コードの受け持ち：28 項目（元の一覧 v1.1。2027-01-02 15:30 河原さん。台帳 G-189）を元の文のまま全部並べる／答えの欄を空ける／仮名だけ／「未確認」と「確認済み（0 件）」を分ける／
 失効した禁忌は「失効（日付）」／確認した日と立場を添える／DB に書かない。
 2027-01-02 14:04 河原さん（台帳 G-187）：照会口の道具 support_circle_pdf にした。禁忌・確認の状況・件数・根拠の記録の確度などは道具が DB から読み、
 Claude が渡すのは、本人の仮名と、項目ごとの材料（文と recordId）だけ。ここでは、DB から読んだもの（world）を手で作って確かめる。
@@ -16,12 +16,12 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-SOURCE = REPO / "nest" / "data" / "support-circle-v1.0.md"
+SOURCE = REPO / "nest" / "data" / "support-circle-v1.1.md"
 SAMPLE = REPO / "tests" / "data" / "support_circle_kakuu.json"
 SKILL = REPO / "claude-skills" / "support-circle-check" / "SKILL.md"
 TODAY = dt.date(2027, 1, 2)
 CODE = "C-7K3M9Q"
-EMPTY_BOX = "□ はい　□ いいえ"
+EMPTY_BOX = "□ はい　□ 一部　□ いいえ　□ 当てはまらない"
 UNKNOWN = "記録からは分からない"
 VIEW = "記録者の見立て（案）"
 
@@ -91,13 +91,15 @@ def body_of(html):
 # ---- 1. 元の文 ----
 
 def test_the_copy_of_the_source_is_the_recorded_one_and_has_seven_chapters_and_twenty_seven_items(sc):
-    assert hashlib.sha256(SOURCE.read_bytes()).hexdigest() == "fefa5168dfe794a01e66075b47c51da4c5da1ed674cda5d9a7b5aa1745265eb3"
+    assert hashlib.sha256(SOURCE.read_bytes()).hexdigest() == "4fabe6a6df049c3a23ddcdd895bdb41fb5bf88789c7e08793d92187540095c6b"
     chapters = sc.chapters()
     assert [c["no"] for c in chapters] == [1, 2, 3, 4, 5, 6, 7]
-    assert [len(c["items"]) for c in chapters] == [3, 4, 3, 4, 4, 4, 5]
+    assert [len(c["items"]) for c in chapters] == [3, 5, 3, 4, 4, 4, 5]
     ids = [i["id"] for c in chapters for i in c["items"]]
-    assert len(ids) == 27 == len(set(ids)) and ids[0] == "1-1" and ids[-1] == "7-5"
-    assert chapters[0]["title"] == "輪の網羅 —— 決定が起きる場面に、受け手がいるか"
+    assert len(ids) == 28 == len(set(ids)) and ids[0] == "1-1" and ids[-1] == "7-5"
+    assert chapters[0]["title"] == "本人の意思を聞く人が、場面ごとにいるか" and [i["id"] for i in chapters[1]["items"]] == ["2-1", "2-2", "2-3", "2-4", "2-5"]
+    assert "**職員**" in chapters[1]["items"][2]["text"] and "**事業所**" in chapters[1]["items"][3]["text"] and sc.VERSION == "v1.1"
+    assert not (REPO / "nest" / "data" / "support-circle-v1.0.md").exists()
     source = SOURCE.read_text(encoding="utf-8")
     for c in chapters:
         for i in c["items"]:
@@ -106,7 +108,7 @@ def test_the_copy_of_the_source_is_the_recorded_one_and_has_seven_chapters_and_t
                 assert "  > %s\n" % i["note"] in source
 
 
-# ---- 2〜4. 27 項目・答えの欄・材料の無い項目・見立て・メモ ----
+# ---- 2〜4. 28 項目・答えの欄・材料の無い項目・見立て・メモ ----
 
 def test_all_twenty_seven_items_are_there_in_the_words_of_the_source_even_with_no_material(sc):
     html = page(sc)
@@ -117,12 +119,12 @@ def test_all_twenty_seven_items_are_there_in_the_words_of_the_source_even_with_n
             assert i["text"].replace("**", "") in text, i["id"]
             if i["note"]:
                 assert i["note"].replace("**", "") in text
-    assert html.count('class="item"') == 27
+    assert html.count('class="item"') == 28
 
 
 def test_the_answer_is_left_empty_in_every_item_and_nothing_ticks_it(sc):
     for html in (page(sc), sample_page(sc)):
-        assert text_of(html).count(EMPTY_BOX) == 27
+        assert text_of(html).count(EMPTY_BOX) == 28
         for mark in ("☑", "✓", "✔", "■ はい", "checked"):
             assert mark not in html, mark
 
@@ -146,15 +148,15 @@ def test_one_piece_of_material_is_a_sentence_and_a_record_id_only(sc, extra):
 def test_an_item_without_material_says_so_in_one_line_and_has_no_empty_view_box(sc):
     html = page(sc, {"1-1": {"known": [{"text": "キーパーソンは母。"}]}})
     text = text_of(html)
-    assert text.count(UNKNOWN) == 26 and "キーパーソンは母。" in text
+    assert text.count(UNKNOWN) == 27 and "キーパーソンは母。" in text
     assert html.count('class="view"') == 0, "見立ての無い項目に、空の欄を出さない"
-    assert html.count('class="known none"') == 26
+    assert html.count('class="known none"') == 27
 
 
 def test_every_item_has_a_line_for_the_staff_to_write_a_memo(sc):
     for html in (page(sc), sample_page(sc)):
-        assert html.count('class="memo"') == 27
-        assert text_of(html).count("メモ：") == 27
+        assert html.count('class="memo"') == 28
+        assert text_of(html).count("メモ：") == 28
 
 
 def test_the_view_appears_only_in_its_own_box(sc):
@@ -267,7 +269,7 @@ def test_zero_contraindications_are_confirmed_only_with_a_review_and_the_day_and
     for over in ({}, {"reviews": [review()]}):
         text = text_of(page(sc, **over))
         assert "禁忌：未確認" in text and "確認済み（0 件）" not in text
-    assert "なし" not in text_of(page(sc)).split("1. 輪の網羅")[0].replace("根拠の記録なし", "")
+    assert "なし" not in text_of(page(sc)).split("1. 本人の意思を聞く人")[0].replace("根拠の記録なし", "")
 
 
 def test_the_status_is_said_with_the_number_and_not_with_a_condition(sc):
@@ -390,6 +392,28 @@ def test_the_records_behind_the_contraindications_are_numbered_and_listed_too(sc
 def test_special_characters_stay_as_characters(sc):
     html = page(sc, {"1-1": {"known": [{"text": "<script>alert(1)</script> & 母"}], "view": "<b>太字</b>"}})
     assert "<script>" not in html and "&lt;script&gt;" in html and "&lt;b&gt;太字&lt;/b&gt;" in html
+
+
+def test_the_answer_has_four_empty_boxes_on_its_own_line_below_the_question(sc):
+    """2027-01-02 15:30 河原さんの直し 2：四つの欄。空けたまま。問いが長くても、読みにくく折り返さない（問いの下の行に置く）"""
+    html = page(sc)
+    first = html[html.index('id="item-1-1"'):html.index('id="item-1-2"')]
+    assert re.search(r'<div class="q">.*?</div>\s*<div class="answer">□ はい　□ 一部　□ いいえ　□ 当てはまらない</div>', first, re.S)
+    assert re.search(r"\.answer\s*{[^}]*white-space:\s*nowrap", html)
+    assert "「一部」のときは、何が足りないかをメモに書きます" in text_of(html)
+
+
+def test_the_list_of_numbers_and_ids_is_not_cut_across_pages(sc):
+    assert re.search(r"\.refs\s*{[^}]*break-inside:\s*avoid", sample_page(sc))
+
+
+def test_the_tool_describes_the_new_list(sc):
+    from nest import mcp_personal
+    doc = mcp_personal.support_circle_pdf.__doc__
+    assert "7 章 28 項目" in doc and "27 項目" not in doc
+    body = (REPO / "nest" / "support_circle.py").read_text(encoding="utf-8")
+    assert "27 項目" not in body and "27 の項目" not in body and "v1.0" not in body
+    assert "28 項目に無い番号" in "".join(sc.check(CODE, {"9-9": {}}))
 
 
 def test_the_line_for_the_writer_and_the_day_does_not_wrap(sc):
@@ -527,7 +551,7 @@ def test_the_tool_makes_the_pdf_and_tells_the_place_and_the_numbers_only(monkeyp
     files = sorted(p.name for p in out.iterdir())
     assert len(files) == 1 and files[0].endswith(".pdf") and CODE in files[0], "HTML は残さない"
     assert reply["made"] is True and reply["path"] == str(out / files[0])
-    assert (reply["items"], reply["withKnown"], reply["withView"], reply["unknown"], reply["records"]) == (27, 2, 1, 25, 1)
+    assert (reply["items"], reply["withKnown"], reply["withView"], reply["unknown"], reply["records"]) == (28, 2, 1, 26, 1)
     for word in ("母", "背後", "本人が話した", P1, R1):
         assert word not in said, "返事に中身を入れない（所在と件数だけ）"
     page_ = (out / files[0]).read_bytes().decode("utf-8")
@@ -561,7 +585,7 @@ def test_a_material_in_a_wrong_shape_is_stopped_before_the_database_is_read(monk
 def test_the_tool_works_with_no_material_at_all(monkeypatch, tmp_path):
     _, is_error, said, out = tool(monkeypatch, tmp_path, {"display_code": CODE})
     assert not is_error, said
-    assert json.loads(said)["unknown"] == 27
+    assert json.loads(said)["unknown"] == 28
 
 
 def test_when_the_pdf_cannot_be_made_the_html_stays_and_the_reply_says_so(monkeypatch, tmp_path):
@@ -611,10 +635,11 @@ def test_the_skill_says_who_does_what():
     s = SKILL.read_text(encoding="utf-8")
     assert s.startswith("---\nname: support-circle-check\n")
     for words in ("答えを付けない", "はい・いいえ", "記録からは分からない", "記録者の見立て（案）", "DB に入れない", "名前を書かない",
-                  "続柄と人の ID", "`submit_proposal` を呼ばない", "support_circle_pdf", "27 項目", "read_personal_cypher",
+                  "続柄と人の ID", "`submit_proposal` を呼ばない", "support_circle_pdf", "28 項目", "read_personal_cypher", "`2-1`〜`2-5`", "一部", "当てはまらない",
+                  "同じ機関が複数の関わりを担っていないか", "一人や一か所に頼りすぎていないか", "前回からどう変わったか",
                   "未確認", "確認済み（0 件）", "失効", "承認済み", "文と `recordId`", "所在と件数"):
         assert words in s, words
-    for gone in ("scripts/support_circle.py", "そのまま**写して添える", "材料のファイル"):
+    for gone in ("27 項目", "輪の網羅", "`2-1`〜`2-4`", "scripts/support_circle.py", "そのまま**写して添える", "材料のファイル"):
         assert gone not in s, gone
     assert not _skill_queries("support-circle-check"), "禁忌と確認の状況は道具が読む。スキルに照会を写さない"
 
@@ -626,7 +651,7 @@ def test_the_fictional_sample_renders(sc):
     html = sample_page(sc)
     text = text_of(html)
     assert "本人：C-7K3M9Q" in text and "作った日：2027-01-02" in text
-    assert text.count(UNKNOWN) == 27 - len(s["items"])
+    assert text.count(UNKNOWN) == 28 - len(s["items"])
     assert html.count('class="view"') == sum(1 for i in s["items"].values() if i.get("view"))
 
 

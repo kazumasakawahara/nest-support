@@ -4,8 +4,8 @@
 - Claude が渡すのは、本人の仮名と、項目ごとの材料（文と recordId、見立ての案）だけ
 - 禁忌・確認の状況・今の件数は、ここが DB から直接読む。根拠の記録の確度・情報源・聞いた日・出どころも、recordId からここが読む
 - 材料にしてよいのは、この本人の、承認済み（Active）の記録だけ。違えば止める（どの理由かは言い分けない）
-- 27 項目（7 章）を、元の文のまま全部並べる（元の文は nest/data/support-circle-v1.0.md。一字も変えない）
-- 答えの欄（はい・いいえ）は空ける。答えを受け取る所が無い（材料に、決めた形に無い項目があれば止める）
+- 28 項目（7 章）を、元の文のまま全部並べる（元の文は nest/data/support-circle-v1.1.md。公開の oya-inai-keikaku-soudan の cd4ac58 の写し。一字も変えない）
+- 答えの欄（はい・一部・いいえ・当てはまらない）は空ける。答えを受け取る所が無い（材料に、決めた形に無い項目があれば止める）
 - 本人は仮名だけ。実名・かな・電話・住所・生年月日の項目、文の中の電話番号・メール・生年月日の形、登録済みの実名などと同じ文字
   （read_quote と同じ照会 mcp_guard.SENSITIVE_VALUES で読む）があれば止める
 - 本文に長い ID を出さない。人は〔人1〕、記録は〔記録1〕の番号にし、番号と ID・確度・聞いた日・出どころの対応を最後に並べる
@@ -22,8 +22,8 @@ from pathlib import Path
 
 from nest import mcp_guard, pseudonym, semantics
 
-SOURCE = Path(__file__).resolve().parent / "data" / "support-circle-v1.0.md"
-VERSION = "v1.0"
+SOURCE = Path(__file__).resolve().parent / "data" / "support-circle-v1.1.md"
+VERSION = "v1.1"
 OUT_DIR = Path.home() / "nest-output" / "support-circle"   # 手元の決まったフォルダ（持ち主だけが読める）
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PDF_SECONDS = 60
@@ -36,7 +36,7 @@ KNOWN_KEYS = ("text", "recordId")
 SHAPES = ("メール", "電話番号", "生年月日")   # 文の中に見つけたら止める形（nest/pseudonym.py の規則のうち、この三つ）
 DOMAINS = (("NgAction", "禁忌"), ("CarePreference", "推奨ケア"), ("KeyPerson", "キーパーソン"), ("Guardianship", "後見"),
            ("Certificate", "手帳・受給者証"), ("CareRole", "親の担ってきた役割"))
-EMPTY_ANSWER = "□ はい　□ いいえ"
+EMPTY_ANSWER = "□ はい　□ 一部　□ いいえ　□ 当てはまらない"
 UNKNOWN = "記録からは分からない"
 VIEW = "記録者の見立て（案）"
 NO_EVIDENCE = "根拠の記録なし"
@@ -195,7 +195,7 @@ def check(code, items):
     for item_id, item in items.items():
         where = "項目 %s" % item_id
         if item_id not in known_ids:
-            errors.append("%s は、27 項目に無い番号（1-1 から 7-5 まで）" % where)
+            errors.append("%s は、28 項目に無い番号（1-1 から 7-5 まで）" % where)
             continue
         if not isinstance(item, dict):
             errors.append("%s の形が違う" % where)
@@ -398,10 +398,10 @@ h2 { font-size: 12pt; margin: 4mm 0 1mm; padding-bottom: 0.5mm; border-bottom: 1
 .sign { white-space: nowrap; margin-bottom: 2mm; }
 .notice, .safety, .refs { border: 0.8pt solid #666; padding: 2mm 3mm; margin: 2mm 0; font-size: 9.5pt; }
 .notice ul, .safety ul, .refs ul { margin: 0.5mm 0; padding-left: 5mm; }
-.item { border-bottom: 0.6pt solid #999; padding: 1.5mm 0 2mm; break-inside: avoid; }
-.q { display: flex; justify-content: space-between; gap: 4mm; font-weight: bold; }
-.no { display: inline-block; min-width: 9mm; }
-.answer { white-space: nowrap; font-weight: normal; font-size: 11pt; }
+.item { border-bottom: 0.6pt solid #999; padding: 1mm 0 1.5mm; break-inside: avoid; }
+.q { font-weight: bold; padding-left: 9mm; text-indent: -9mm; }
+.no { display: inline-block; min-width: 9mm; text-indent: 0; }
+.answer { white-space: nowrap; font-size: 11pt; margin: 0.5mm 0 0.5mm 9mm; }
 .note { font-size: 9pt; color: #444; margin: 0 0 0.5mm 9mm; }
 .known, .view, .memo { margin-left: 9mm; }
 .label { font-size: 9pt; font-weight: bold; color: #333; }
@@ -409,7 +409,8 @@ h2 { font-size: 12pt; margin: 4mm 0 1mm; padding-bottom: 0.5mm; border-bottom: 1
 .ev { font-size: 8.5pt; color: #555; }
 .view { border-left: 2pt solid #999; padding-left: 2mm; margin-top: 0.5mm; }
 .memo { display: flex; gap: 1mm; margin-top: 1mm; font-size: 9pt; color: #333; }
-.memo .line { flex: 1; border-bottom: 0.5pt dotted #666; min-height: 6mm; }
+.memo .line { flex: 1; border-bottom: 0.5pt dotted #666; min-height: 5mm; }
+.refs { break-inside: avoid; }
 .refs li { font-size: 8.5pt; word-break: break-all; }
 .foot { font-size: 8.5pt; color: #555; margin-top: 3mm; }"""
 
@@ -434,7 +435,7 @@ def render(code, world, items, today=None):
            '<div class="meta">本人：%s　／　作った日：%s</div>' % (_e(code), today.isoformat()),
            '<div class="sign">答えを書いた人：＿＿＿＿＿＿＿＿＿＿　書いた日：＿＿＿＿年＿＿月＿＿日</div>',
            '<div class="notice"><ul>'
-           "<li>27 の項目は、元の一覧の文のままです。<strong>答えの欄は空けてあります。職員が読んで、紙に書きます。</strong>Claude もプログラムも、答えを付けていません。</li>"
+           "<li>28 の項目は、元の一覧の文のままです。<strong>答えの欄は空けてあります。職員が読んで、紙に書きます。</strong>Claude もプログラムも、答えを付けていません。「一部」のときは、何が足りないかをメモに書きます。</li>"
            "<li>「記録から分かること」は、承認済みの記録から Claude が短くまとめたものです。材料が無い項目は、その旨を一行で書いています。読んで、違っていれば直してください。</li>"
            "<li>「%s」は、Claude が書いた案です。事実ではありません。<strong>DB には入っていない</strong>ので、残すかどうかは職員が決めます。</li>"
            "<li>〔人1〕〔記録1〕などの番号は、最後の「番号と ID の対応」で引けます。</li>"
@@ -452,7 +453,7 @@ def render(code, world, items, today=None):
         for item in chapter["items"]:
             given = items.get(item["id"]) or {}
             out.append('<div class="item" id="item-%s">' % item["id"])
-            out.append('<div class="q"><div><span class="no">%s</span>%s</div><div class="answer">%s</div></div>'
+            out.append('<div class="q"><span class="no">%s</span>%s</div>\n<div class="answer">%s</div>'
                        % (item["id"], _bold(item["text"]), EMPTY_ANSWER))
             if item["note"]:
                 out.append('<div class="note">%s</div>' % _bold(item["note"]))
@@ -479,7 +480,7 @@ def render(code, world, items, today=None):
     if not refs.seen:
         out.append("<li>この紙に、番号は出ていません。</li>")
     out.append("</ul></div>")
-    out.append('<div class="foot">元の一覧：支援の輪の確認事項 %s（7 章 27 項目）。本人は仮名で表しています。'
+    out.append('<div class="foot">元の一覧：支援の輪の確認事項 %s（7 章 28 項目）。本人は仮名で表しています。'
                "連絡先・氏名・住所は、この紙には出ません。手元の台帳で確かめてください。</div>" % VERSION)
     out.append("</body></html>")
     return "\n".join(out)
