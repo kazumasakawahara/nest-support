@@ -5,6 +5,8 @@ description: HTMLファイルをPDFに変換するスキル。ヘッドレスChr
 
 # HTML to PDF 変換スキル
 
+**呼ぶ言い方：**「この HTML を PDF にしてください」
+
 MacのChromeをヘッドレスモードで使い、HTMLファイルをPDFに**全自動**で変換する。
 印刷ダイアログやユーザーの手動操作は不要。
 

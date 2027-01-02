@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>頼み方の紙</title>
+<style>
+  @page { size: A4; margin: 10mm 12mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+         font-size: 10.5pt; line-height: 1.42; color: #111; }
+  h1 { font-size: 16pt; margin: 0 0 2mm; }
+  h1 small { font-size: 10.5pt; font-weight: normal; }
+  .rule { border: 2.5px solid #111; padding: 2.5mm 4mm; font-size: 13pt; font-weight: bold; margin: 0 0 2mm; }
+  .lead { margin: 0 0 2mm; }
+  section { border-top: 1px solid #888; padding: 1.4mm 0 1mm; break-inside: avoid; }
+  h2 { font-size: 12pt; margin: 0 0 1mm; }
+  ul { margin: 0; padding-left: 5mm; }
+  li { margin: 0; }
+  .say { font-weight: bold; }
+  .first { font-weight: bold; margin: 0 0 1mm; }
+  .next { margin: 1mm 0 0; }
+  .next b { font-weight: normal; border: 1px solid #555; padding: 0 1.5mm; margin-right: 1.5mm; font-size: 9.5pt; }
+  .memo { margin: 1mm 0 0; }
+  pre { margin: 1mm 0; padding: 1.5mm 3mm; border: 1px dashed #555; font-family: inherit; font-size: 10.5pt; line-height: 1.45; }
+</style>
+</head>
+<body>
+<h1>頼み方の紙 <small>Claude に、そのまま言える文</small></h1>
+<p class="rule">名前や住所を会話に書かない。本人は「C-」で始まる仮名で言う。</p>
+<p class="lead">下の「C-……」の所に、本人の仮名を入れて言います。</p>
+
+<section>
+<h2>1. 本人のことを聞く</h2>
+<ul>
+<li><span class="say">「C-…… のことを教えてください」</span></li>
+<li><span class="say">「明日 C-…… を訪問します。訪問の前に確かめることを教えてください」</span></li>
+</ul>
+<p class="next"><b>次に起こること</b>記録にあることが、してはいけないこと（禁忌）から順に出ます。まだ承認していないものには「未確定」と付きます。</p>
+</section>
+
+<section>
+<h2>2. 緊急のとき</h2>
+<p class="first">急ぐときは、先に 119・110 などへ連絡します。連絡先は、手元の緊急連絡カードで確かめます。</p>
+<ul>
+<li><span class="say">「C-…… が倒れました。緊急の情報を出してください」</span></li>
+</ul>
+<p class="next"><b>次に起こること</b>してはいけないことが最初に出て、次に落ち着く関わり方、支える人の順に出ます。名前と電話番号は出ません。</p>
+</section>
+
+<section>
+<h2>3. 記録を入れる</h2>
+<ul>
+<li><span class="say">「C-…… の面談記録を入力します」</span>（続けて、名前を伏せた記録を貼るか、ファイルを添えます）</li>
+<li><span class="say">「C-…… の初回面接をします。聞くことを案内してください」</span></li>
+</ul>
+<p class="next"><b>次に起こること</b>Claude が仮名を言い直して確かめます。「はい」と答えると、記録は「未確定」で入ります。承認するまで確定しません。</p>
+</section>
+
+<section>
+<h2>4. 確かめて承認する</h2>
+<ul>
+<li><span class="say">「C-…… の未確定を、一件ずつ確かめます」</span></li>
+</ul>
+<p class="next"><b>次に起こること</b>Mac の画面に確かめの窓が出ます。引用を読んで、窓の中で承認か差し戻しを選びます。もとの記録を先に、その後に禁忌などを確かめます。</p>
+</section>
+
+<section>
+<h2>5. 間違いや、変わったことを直す</h2>
+<ul>
+<li>はじめから間違いだったとき（別の人の話・読み違い）：<span class="say">「C-…… に、間違って入れたものがあります。取り消しの案を出してください」</span></li>
+<li>前は正しかったが、今は当てはまらないとき：<span class="say">「C-…… の禁忌に、もう当てはまらないものがあります。終わりの日を付けてください」</span>（いつまでかを、年・月・日で伝えます）</li>
+<li>キーパーソンが替わるとき：<span class="say">「C-…… のキーパーソンが替わります。補足メモを書きます」</span>（続けて、下の形で書きます）</li>
+</ul>
+<p class="memo">補足メモの決まった書き方（一行目に書いた人の職種と日付。二行目は【確認済み】まで、形を変えずに書きます）</p>
+<pre>補足メモ（相談支援専門員、2027年3月20日）
+キーパーソンの交代：母から姉へ（順位 1、2027年4月1日から）【確認済み】</pre>
+<p class="memo">終わるだけのときの二行目は「キーパーソンの終わり：母（順位 1、2027年3月31日まで）【確認済み】」。</p>
+<p class="next"><b>次に起こること</b>案が「未確定」で入ります。確かめの窓で承認するまで、何も変わりません。取り消しのときは、理由を打つ窓が続けて出ます（理由は会話に書きません）。</p>
+</section>
+
+<section>
+<h2>6. 紙を作る</h2>
+<ul>
+<li><span class="say">「C-…… の支援の輪の確認事項を出してください」</span></li>
+<li><span class="say">「C-…… のエコマップを作ってください」</span></li>
+</ul>
+<p class="next"><b>次に起こること</b>確認事項は PDF になり、Mac の中の置き場所が返ります。答えの欄は空いていて、職員が紙に書きます。エコマップは会話の中に図で出ます。</p>
+</section>
+</body>
+</html>

@@ -5,6 +5,8 @@ description: 親なき後支援の個人の側の DB（nest-support）を読む�
 
 # neo4j-support-db：個人の側を読む
 
+**呼ぶ言い方：**「C-…… のことを教えてください」
+
 ## 概要
 
 個人の側の DB（127.0.0.1:37687）を、MCP の包み `nest-personal` で読む（計画 N-27a。ADR-001 D6・D11-2）。
